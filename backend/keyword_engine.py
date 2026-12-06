@@ -4,6 +4,7 @@ The deterministic, rule-based part of our hybrid analysis.
 Extracts keywords from job descriptions and matches them against resumes.
 """
 
+import functools
 import re
 from collections import Counter, defaultdict
 
@@ -15,40 +16,36 @@ from collections import Counter, defaultdict
 
 TECHNICAL_SKILLS = {
     # Cloud & Infrastructure
-    "aws", "azure", "gcp", "google cloud", "amazon web services", "cloud computing",
+    "aws", "azure", "gcp", "cloud computing",
     "ec2", "s3", "lambda", "rds", "vpc", "iam", "cloudformation", "cloudwatch",
-    "terraform", "pulumi", "ansible", "puppet", "chef", "infrastructure as code", "iac",
-    # Containers & Orchestration
-    "docker", "kubernetes", "k8s", "containers", "ecs", "eks", "fargate",
+    "terraform", "pulumi", "ansible", "puppet", "chef", "infrastructure as code", # Containers & Orchestration
+    "docker", "kubernetes", "containers", "ecs", "eks", "fargate",
     "openshift", "helm", "container orchestration",
     # CI/CD & DevOps
-    "ci/cd", "cicd", "jenkins", "github actions", "gitlab ci", "circleci",
+    "ci/cd", "jenkins", "github actions", "gitlab ci", "circleci",
     "devops", "devsecops", "continuous integration", "continuous delivery",
     "continuous deployment", "argocd", "spinnaker",
     # Programming Languages
-    "python", "javascript", "typescript", "java", "c#", "c++", "go", "golang",
-    "rust", "ruby", "php", "swift", "kotlin", "scala", "r", "matlab",
+    "python", "javascript", "typescript", "java", "c#", "c++", "go", "rust", "ruby", "php", "swift", "kotlin", "scala", "r", "matlab",
     "bash", "shell scripting", "powershell",
     # Web & Frontend
-    "react", "reactjs", "react.js", "angular", "vue", "vuejs", "vue.js",
-    "next.js", "nextjs", "node.js", "nodejs", "express", "html", "css",
+    "react", "angular", "vue", "next.js", "node.js", "express", "html", "css",
     "tailwind", "bootstrap", "sass", "webpack", "vite",
     # Backend & APIs
-    "rest", "restful", "graphql", "api", "apis", "microservices",
+    "rest", "graphql", "apis", "microservices",
     "serverless", "flask", "django", "spring boot", "fastapi",
     # Data & Databases
     "sql", "nosql", "postgresql", "mysql", "mongodb", "dynamodb", "redis",
     "elasticsearch", "cassandra", "oracle", "database", "data modeling",
     "etl", "data pipeline", "data warehouse", "redshift", "bigquery",
-    "snowflake", "apache spark", "spark", "tableau", "kafka", "airflow",
+    "snowflake", "spark", "tableau", "kafka", "airflow",
     # AI & ML
-    "machine learning", "deep learning", "artificial intelligence", "ai", "ml",
-    "nlp", "natural language processing", "computer vision", "tensorflow",
-    "pytorch", "scikit-learn", "llm", "large language model", "generative ai",
+    "machine learning", "deep learning", "ai", "nlp", "computer vision", "tensorflow",
+    "pytorch", "scikit-learn", "llm", "generative ai",
     # Security
     "security", "cybersecurity", "encryption", "oauth", "sso", "identity",
     "access management", "zero trust", "penetration testing", "siem",
-    "compliance", "gdpr", "hipaa", "soc2", "soc 2",
+    "compliance", "gdpr", "hipaa", "soc 2",
     # Monitoring & Observability
     "monitoring", "observability", "logging", "prometheus", "grafana",
     "datadog", "splunk", "new relic", "elk stack", "cloudtrail",
@@ -69,15 +66,13 @@ TECHNICAL_SKILLS = {
 
 SOFT_SKILLS = {
     "communication", "leadership", "teamwork", "collaboration", "problem solving",
-    "problem-solving", "critical thinking", "analytical", "attention to detail",
+    "critical thinking", "analytical", "attention to detail",
     "time management", "project management", "stakeholder management",
     "mentoring", "coaching", "presentation", "public speaking",
-    "negotiation", "conflict resolution", "decision making", "decision-making",
-    "adaptability", "flexibility", "creativity", "innovation",
+    "negotiation", "conflict resolution", "decision making", "adaptability", "flexibility", "creativity", "innovation",
     "strategic thinking", "strategic planning", "customer facing",
-    "cross-functional", "cross functional", "self-motivated", "self-starter",
-    "results-driven", "results driven", "detail-oriented", "detail oriented",
-    "fast-paced", "multitasking", "prioritization", "organizational",
+    "cross-functional", "self-motivated", "self-starter",
+    "results-driven", "fast-paced", "multitasking", "prioritization", "organizational",
     "interpersonal", "written communication", "verbal communication",
     "emotional intelligence", "relationship building",
 }
@@ -97,7 +92,7 @@ CERTIFICATIONS = {
     # Other
     "pmp", "prince2", "itil", "comptia", "cissp", "cism", "cisa",
     "ccna", "ccnp", "certified kubernetes", "cka", "ckad",
-    "scrum master", "csm", "safe", "togaf",
+    "csm", "safe", "togaf",
 }
 
 EDUCATION_KEYWORDS = {
@@ -177,42 +172,40 @@ _JD_SENTENCE_SPLIT = re.compile(
 # lower-case; this only changes display ("cdn" -> "CDN"). Terms not listed
 # are ordinary words and are shown as they are.
 KEYWORD_DISPLAY = {
-    "aws": "AWS", "azure": "Azure", "gcp": "GCP", "google cloud": "Google Cloud",
-    "amazon web services": "Amazon Web Services", "ec2": "EC2", "s3": "S3",
+    "aws": "AWS", "azure": "Azure", "gcp": "GCP", "ec2": "EC2", "s3": "S3",
     "lambda": "Lambda", "rds": "RDS", "vpc": "VPC", "iam": "IAM",
     "cloudformation": "CloudFormation", "cloudwatch": "CloudWatch",
     "terraform": "Terraform", "pulumi": "Pulumi", "ansible": "Ansible",
-    "puppet": "Puppet", "chef": "Chef", "iac": "IaC",
-    "docker": "Docker", "kubernetes": "Kubernetes", "k8s": "K8s", "ecs": "ECS",
+    "puppet": "Puppet", "chef": "Chef",
+    "docker": "Docker", "kubernetes": "Kubernetes", "ecs": "ECS",
     "eks": "EKS", "fargate": "Fargate", "openshift": "OpenShift", "helm": "Helm",
-    "ci/cd": "CI/CD", "cicd": "CI/CD", "jenkins": "Jenkins",
+    "ci/cd": "CI/CD", "jenkins": "Jenkins",
     "github actions": "GitHub Actions", "gitlab ci": "GitLab CI",
     "circleci": "CircleCI", "devops": "DevOps", "devsecops": "DevSecOps",
     "argocd": "Argo CD", "spinnaker": "Spinnaker",
     "python": "Python", "javascript": "JavaScript", "typescript": "TypeScript",
-    "java": "Java", "c#": "C#", "c++": "C++", "go": "Go", "golang": "Golang",
+    "java": "Java", "c#": "C#", "c++": "C++", "go": "Go",
     "rust": "Rust", "ruby": "Ruby", "php": "PHP", "swift": "Swift",
     "kotlin": "Kotlin", "scala": "Scala", "r": "R", "matlab": "MATLAB",
     "bash": "Bash", "powershell": "PowerShell",
-    "react": "React", "reactjs": "ReactJS", "react.js": "React.js",
-    "angular": "Angular", "vue": "Vue", "vuejs": "Vue.js", "vue.js": "Vue.js",
-    "next.js": "Next.js", "nextjs": "Next.js", "node.js": "Node.js",
-    "nodejs": "Node.js", "express": "Express", "html": "HTML", "css": "CSS",
+    "react": "React",
+    "angular": "Angular", "vue": "Vue",
+    "next.js": "Next.js", "node.js": "Node.js", "express": "Express", "html": "HTML", "css": "CSS",
     "tailwind": "Tailwind", "bootstrap": "Bootstrap", "sass": "Sass",
     "webpack": "Webpack", "vite": "Vite",
-    "rest": "REST", "restful": "RESTful", "graphql": "GraphQL", "api": "API",
+    "rest": "REST", "graphql": "GraphQL",
     "apis": "APIs", "flask": "Flask", "django": "Django",
     "spring boot": "Spring Boot", "fastapi": "FastAPI",
     "sql": "SQL", "nosql": "NoSQL", "postgresql": "PostgreSQL", "mysql": "MySQL",
     "mongodb": "MongoDB", "dynamodb": "DynamoDB", "redis": "Redis",
     "elasticsearch": "Elasticsearch", "cassandra": "Cassandra", "oracle": "Oracle",
     "etl": "ETL", "redshift": "Redshift", "bigquery": "BigQuery",
-    "snowflake": "Snowflake", "apache spark": "Apache Spark", "spark": "Spark",
+    "snowflake": "Snowflake", "spark": "Spark",
     "tableau": "Tableau", "kafka": "Kafka", "airflow": "Airflow",
-    "ai": "AI", "ml": "ML", "nlp": "NLP", "tensorflow": "TensorFlow",
+    "ai": "AI", "nlp": "NLP", "tensorflow": "TensorFlow",
     "pytorch": "PyTorch", "llm": "LLM", "generative ai": "generative AI",
     "oauth": "OAuth", "sso": "SSO", "siem": "SIEM", "gdpr": "GDPR",
-    "hipaa": "HIPAA", "soc2": "SOC 2", "soc 2": "SOC 2",
+    "hipaa": "HIPAA", "soc 2": "SOC 2",
     "prometheus": "Prometheus", "grafana": "Grafana", "datadog": "Datadog",
     "splunk": "Splunk", "new relic": "New Relic", "elk stack": "ELK Stack",
     "cloudtrail": "CloudTrail",
@@ -241,7 +234,7 @@ KEYWORD_DISPLAY = {
     "pmp": "PMP", "prince2": "PRINCE2", "itil": "ITIL", "comptia": "CompTIA",
     "cissp": "CISSP", "cism": "CISM", "cisa": "CISA", "ccna": "CCNA",
     "ccnp": "CCNP", "certified kubernetes": "Certified Kubernetes", "cka": "CKA",
-    "ckad": "CKAD", "scrum master": "Scrum Master", "csm": "CSM", "safe": "SAFe",
+    "ckad": "CKAD", "csm": "CSM", "safe": "SAFe",
     "togaf": "TOGAF",
     # Education
     "mba": "MBA", "phd": "PhD", "bsc": "BSc", "msc": "MSc", "b.s.": "B.S.",
@@ -272,21 +265,219 @@ EDUCATION_EQUIVALENCES = [
     {"mba", "degree"},
 ]
 
-# Other ways people write a recognised term (issue #31). Keys are canonical
-# terms from the vocabularies above; values are regexes, matched
-# case-insensitively on both the CV and the job description, that count as
-# that term. Both sides go through the same table, so "K8s" on a CV meets
-# "Kubernetes" in an ad and the other way round.
-TERM_ALIASES = {
-    "kubernetes": [r"(?<!\w)k8s(?!\w)"],
+# Skills, tools and registrations from common non-technical jobs (issue #30).
+# They score as technical skills or certifications, so a nursing or teaching
+# ad is matched on what it really asks for, not only on soft skills. Each is
+# a phrase people use for one requirement; single everyday words are left out.
+ROLE_SKILLS = {
+    # Health and care
+    "triage", "wound care", "medication administration", "patient care", "care planning",
+    "infection control", "clinical observations", "venepuncture", "cannulation", "catheterisation",
+    "safeguarding", "mental capacity act", "dementia care", "personal care", "moving and handling",
+    "end of life care", "dispensing", "controlled drugs", "patient records",
+    # Education
+    "national curriculum", "lesson planning", "behaviour management", "send", "phonics", "eyfs",
+    "key stage 1", "key stage 2", "differentiation", "ehcp", "child protection",
+    # Retail, hospitality and customer service
+    "visual merchandising", "stock control", "cash handling", "kpis", "p&l", "loss prevention",
+    "customer service", "complaint handling", "call handling", "food safety", "menu planning",
+    "allergen management", "mise en place", "rota planning",
+    # Finance, payroll and admin
+    "xero", "sage", "quickbooks", "vat returns", "month-end", "reconciliations", "management accounts",
+    "budgeting", "forecasting", "variance analysis", "accounts payable", "accounts receivable",
+    "purchase ledger", "sales ledger", "payroll", "paye", "hmrc", "auto-enrolment", "ifrs",
+    "financial reporting", "excel", "microsoft office", "diary management", "minute taking", "data entry",
+    # People and recruitment
+    "employee relations", "recruitment", "onboarding", "absence management", "employment law", "hris",
+    "candidate sourcing", "business development",
+    # Warehouse, logistics, trades and construction
+    "forklift", "picking and packing", "goods in", "stock rotation", "manual handling",
+    "health and safety", "risk assessment", "supply chain", "freight", "customs", "route planning",
+    "wms", "incoterms", "sap", "fault finding", "inspection and testing", "autocad",
+    "subcontractor management", "site management", "cdm",
+    # Legal and social work
+    "conveyancing", "land registry", "sdlt", "legal research", "case management", "care act",
+    "children act", "multi-agency working", "care proceedings",
+    # Sales, marketing, design and digital
+    "b2b", "lead generation", "account management", "cold calling", "crm", "salesforce", "hubspot",
+    "seo", "ppc", "google analytics", "google ads", "social media", "content marketing",
+    "email marketing", "mailchimp", "copywriting", "canva", "photoshop", "illustrator", "indesign",
+    "figma", "adobe creative cloud", "typography", "branding", "shopify", "conversion rate optimisation",
+    "event management", "supplier management", "power bi", "data visualisation", "dax",
+    "product roadmap", "user research", "a/b testing", "okrs", "user stories", "technical documentation",
+    "markdown", "style guide",
 }
-_ALIAS_PATTERNS = {term: re.compile("|".join(f"(?:{alias})" for alias in aliases), re.IGNORECASE)
+TECHNICAL_SKILLS |= ROLE_SKILLS
+
+ROLE_CERTIFICATIONS = {
+    "nmc registration", "qts", "dbs check", "cscs", "smsts", "sssts", "acca", "cima", "aat", "cipd",
+    "food hygiene certificate", "haccp", "18th edition", "nvq", "cilex", "gphc", "sia licence",
+    "first aid", "iosh", "nebosh", "driving licence", "hcpc", "social work england", "part p",
+}
+CERTIFICATIONS |= ROLE_CERTIFICATIONS
+
+KEYWORD_DISPLAY.update({
+    "send": "SEND", "eyfs": "EYFS", "ehcp": "EHCP", "kpis": "KPIs", "p&l": "P&L", "xero": "Xero",
+    "sage": "Sage", "quickbooks": "QuickBooks", "vat returns": "VAT returns", "paye": "PAYE",
+    "hmrc": "HMRC", "ifrs": "IFRS", "excel": "Excel", "microsoft office": "Microsoft Office",
+    "hris": "HRIS", "wms": "WMS", "sap": "SAP", "autocad": "AutoCAD", "cdm": "CDM",
+    "sdlt": "SDLT", "b2b": "B2B", "crm": "CRM", "salesforce": "Salesforce", "hubspot": "HubSpot",
+    "seo": "SEO", "ppc": "PPC", "google analytics": "Google Analytics", "google ads": "Google Ads",
+    "mailchimp": "Mailchimp", "canva": "Canva", "photoshop": "Photoshop", "illustrator": "Illustrator",
+    "indesign": "InDesign", "figma": "Figma", "adobe creative cloud": "Adobe Creative Cloud",
+    "shopify": "Shopify", "power bi": "Power BI", "dax": "DAX", "okrs": "OKRs", "a/b testing": "A/B testing",
+    "nmc registration": "NMC registration", "qts": "QTS", "dbs check": "DBS check", "cscs": "CSCS",
+    "smsts": "SMSTS", "sssts": "SSSTS", "acca": "ACCA", "cima": "CIMA", "aat": "AAT", "cipd": "CIPD",
+    "haccp": "HACCP", "nvq": "NVQ", "cilex": "CILEx", "gphc": "GPhC", "sia licence": "SIA licence",
+    "iosh": "IOSH", "nebosh": "NEBOSH", "hcpc": "HCPC", "social work england": "Social Work England",
+    "part p": "Part P", "key stage 1": "Key Stage 1", "key stage 2": "Key Stage 2",
+    "mental capacity act": "Mental Capacity Act", "care act": "Care Act", "children act": "Children Act",
+    "land registry": "Land Registry", "18th edition": "18th Edition",
+})
+
+# Other ways people write a recognised term (issue #31). Keys are canonical
+# vocabulary terms; values are regexes (case-insensitive, whole words) that
+# also count as that term. The CV and the job description go through the same
+# table, so "K8s" on a CV meets "Kubernetes" in an ad and the other way round.
+TERM_ALIASES = {
+    # Technical spellings and abbreviations
+    "kubernetes": [r"k8s"],
+    "postgresql": [r"postgres", r"psql"],
+    "javascript": [r"js", r"ecmascript", r"es6"],
+    "typescript": [r"ts"],
+    "node.js": [r"node\.?js"],
+    "react": [r"react\.?js"],
+    "vue": [r"vue\.?js"],
+    "next.js": [r"nextjs"],
+    "spark": [r"apache spark", r"pyspark"],
+    "aws": [r"amazon web services"],
+    "gcp": [r"google cloud(?: platform)?(?! certified)"],
+    "ci/cd": [r"cicd", r"ci\s*/\s*cd",
+              r"continuous integration\s*(?:and|&|/|,)\s*(?:continuous\s+)?(?:delivery|deployment)"],
+    "continuous integration": [r"ci\s*/\s*cd", r"cicd"],
+    "continuous delivery": [r"ci\s*/\s*cd", r"cicd"],
+    "rest": [r"restful"],
+    "apis": [r"api"],
+    "ai": [r"artificial intelligence"],
+    "machine learning": [r"ml"],
+    "nlp": [r"natural language processing"],
+    "llm": [r"llms", r"large language models?"],
+    "infrastructure as code": [r"iac"],
+    "soc 2": [r"soc2", r"soc ii"],
+    "go": [r"golang"],
+    # Non-technical spellings and plain words
+    "medication administration": [r"administer(?:ed|ing|s)? (?:\w+ )?(?:medication|medicines)",
+                                  r"medicines? administration", r"medication rounds?"],
+    "care planning": [r"care plans?"],
+    "clinical observations": [r"news2", r"vital signs", r"(?:patient|clinical) obs"],
+    "catheterisation": [r"catheteri[sz]ation", r"catheter care"],
+    "moving and handling": [r"manual handling of (?:patients|people|service users)", r"hoist(?:ing)?"],
+    "lesson planning": [r"plan(?:ned|ning|s)? (?:\w+ )?lessons", r"lesson plans?"],
+    "behaviour management": [r"behaviou?r management", r"manag(?:ed|ing|e) (?:pupils['’]? |classroom )?behaviou?r"],
+    "key stage 1": [r"ks1"],
+    "key stage 2": [r"ks2"],
+    "eyfs": [r"early years foundation stage"],
+    "ehcp": [r"education,? health and care plans?"],
+    "kpis": [r"kpi", r"key performance indicators?"],
+    "p&l": [r"profit and loss", r"p\s*and\s*l"],
+    "stock control": [r"stock management", r"inventory (?:control|management)", r"stock takes?", r"stocktak(?:e|es|ing)"],
+    "cash handling": [r"handl(?:ed|ing|e) cash", r"cashing up", r"till (?:management|work)"],
+    "customer service": [r"customer services", r"customer care", r"serv(?:ed|ing) customers"],
+    "complaint handling": [r"handl(?:ed|ing|e) (?:customer )?complaints", r"complaints? handling", r"resolv(?:ed|ing|e) complaints"],
+    "rota planning": [r"rotas?", r"staff scheduling"],
+    "food safety": [r"food hygiene"],
+    "allergen management": [r"allergens?"],
+    "vat returns": [r"vat"],
+    "month-end": [r"month end(?: close)?", r"period end"],
+    "reconciliations": [r"reconcil(?:ed|ing|iation|e)", r"bank recs?"],
+    "budgeting": [r"manag(?:ed|ing|e) (?:\w+ ){0,2}budgets?", r"budget (?:management|holder|setting)"],
+    "accounts payable": [r"purchase ledger", r"\bap\b(?= (?:and|&) ar)"],
+    "accounts receivable": [r"sales ledger", r"credit control"],
+    "auto-enrolment": [r"auto[- ]enrol(?:ment|led)?", r"pension enrolment"],
+    "microsoft office": [r"ms office", r"office 365", r"microsoft 365", r"microsoft word and excel"],
+    "minute taking": [r"tak(?:e|ing|en) minutes", r"took minutes"],
+    "diary management": [r"manag(?:ed|ing|e) (?:\w+ )?diar(?:y|ies)", r"calendar management"],
+    "recruitment": [r"talent acquisition", r"end[- ]to[- ]end recruiting"],
+    "candidate sourcing": [r"sourc(?:ed|ing|e) candidates", r"headhunting"],
+    "employee relations": [r"\ber\b(?= case)", r"disciplinar(?:y|ies)(?: and grievances?)?", r"grievances?"],
+    "absence management": [r"manag(?:ed|ing|e) absence", r"sickness absence"],
+    "forklift": [r"counterbalance", r"reach truck", r"flt"],
+    "picking and packing": [r"pick(?:ing)? (?:and|&) pack(?:ing)?", r"order picking"],
+    "manual handling": [r"lifting (?:and|&) carrying"],
+    "risk assessment": [r"risk assessments", r"rams"],
+    "inspection and testing": [r"testing and inspection", r"eicrs?", r"periodic inspections?"],
+    "subcontractor management": [r"manag(?:ed|ing|e) (?:\w+ )?(?:sub-?contractors|trades)"],
+    "cdm": [r"construction \(design and management\)", r"cdm 2015"],
+    "sdlt": [r"stamp duty(?: land tax)?"],
+    "multi-agency working": [r"multi[- ]agency", r"partner agencies"],
+    "case management": [r"caseloads?", r"case files?"],
+    "lead generation": [r"generat(?:ed|ing|e) leads", r"prospecting"],
+    "account management": [r"manag(?:ed|ing|e) (?:\w+ )?accounts", r"account manager"],
+    "crm": [r"customer relationship management"],
+    "seo": [r"search engine optimi[sz]ation"],
+    "ppc": [r"pay[- ]per[- ]click", r"paid search"],
+    "google analytics": [r"ga4", r"universal analytics"],
+    "social media": [r"instagram", r"tiktok", r"linkedin (?:ads|campaigns|content)"],
+    "adobe creative cloud": [r"adobe creative suite", r"creative cloud", r"adobe cc"],
+    "conversion rate optimisation": [r"conversion rate optimi[sz]ation", r"cro"],
+    "event management": [r"event planning", r"(?:planned|ran|organi[sz]ed|managed|delivered) (?:\w+ ){0,2}events"],
+    "data visualisation": [r"data visuali[sz]ation", r"dashboards?"],
+    "product roadmap": [r"roadmaps?"],
+    "a/b testing": [r"a/b tests?", r"split testing"],
+    "okrs": [r"okr", r"objectives and key results"],
+    "technical documentation": [r"documentation"],
+    "user research": [r"user interviews", r"usability testing"],
+    # Registrations and certificates
+    "nmc registration": [r"nmc(?: pin| registered| registrant)?", r"registered nurse \(rgn\)", r"rgn"],
+    "qts": [r"qualified teacher status"],
+    "dbs check": [r"(?:enhanced )?dbs", r"criminal records check"],
+    "cscs": [r"cscs card"],
+    "food hygiene certificate": [r"food hygiene (?:level [23]|certificate)", r"level [23] food (?:hygiene|safety)"],
+    "18th edition": [r"bs ?7671", r"18th edition wiring regulations"],
+    "first aid": [r"first aider", r"first aid at work"],
+    "sia licence": [r"sia (?:licen[cs]e|badge)"],
+    "driving licence": [r"full (?:uk )?(?:driving )?licen[cs]e", r"driving licen[cs]e"],
+    "csm": [r"certified scrum ?master", r"scrum master certif\w*"],
+    # Soft skills in plain words
+    "teamwork": [r"team ?work(?:ing)?", r"team player", r"work(?:ed|ing|s)? (?:closely |well )?(?:with|in|as part of|alongside) (?:a |the |my |our )?(?:\w+ ){0,2}team"],
+    "problem solving": [r"problem[- ]solv\w*", r"solv(?:ed|ing|e) (?:\w+ ){0,2}problems", r"sort(?:ed|ing) out (?:\w+ ){0,2}problems"],
+    "attention to detail": [r"detail[- ]oriented", r"eye for detail", r"careful and accurate", r"meticulous", r"high (?:level|degree) of accuracy"],
+    "leadership": [r"led (?:a |the )?(?:\w+ )?team", r"lead(?:ing|s)? (?:a |the )?(?:\w+ )?team", r"team lead(?:er)?",
+                   r"manag(?:ed|ing|e) (?:a |the )?team", r"supervis(?:ed|ing|e) (?:a |the )?(?:\w+ )?(?:team|staff)", r"line manag\w+"],
+    "stakeholder management": [r"manag(?:ed|ing|e) stakeholders", r"stakeholder (?:engagement|relationships|liaison)"],
+    "analytical": [r"analy[sz](?:ed|ing|e|is) (?:\w+ ){0,2}data", r"data analysis"],
+    "organizational": [r"organi[sz]ational", r"well[- ]organi[sz]ed", r"organi[sz]ation skills"],
+    "prioritization": [r"prioriti[sz](?:ed|ing|e|ation)"],
+    "decision making": [r"decision[- ]making"],
+    "cross-functional": [r"cross functional", r"multi[- ]disciplinary"],
+    "results-driven": [r"results driven"],
+    "time management": [r"manag(?:ed|ing|e) (?:my |own |their )?time", r"meet(?:ing)? (?:tight )?deadlines"],
+    "customer facing": [r"customer[- ]facing", r"front of house", r"public[- ]facing"],
+    "communication": [r"communicat\w*"],
+}
+_ALIAS_PATTERNS = {term: re.compile(r"(?<!\w)(?:" + "|".join(aliases) + r")(?!\w)", re.IGNORECASE)
                    for term, aliases in TERM_ALIASES.items()}
 
 
 def canonical_terms(text):
     """Canonical vocabulary terms that `text` names through an alias in TERM_ALIASES."""
     return {term for term, pattern in _ALIAS_PATTERNS.items() if pattern.search(text)}
+
+
+# Certifications whose names are also job titles or ordinary phrases
+# ("DevOps Engineer", "Solutions Architect"). They count only next to a word
+# that shows a qualification is meant (issue #29).
+_TITLE_LIKE_CERTS = {
+    "solutions architect", "devops engineer", "developer associate", "sysops administrator",
+    "data analytics", "database specialty", "security specialty", "machine learning specialty",
+    "advanced networking", "azure administrator", "azure solutions architect",
+    "professional cloud architect", "associate cloud engineer", "professional data engineer",
+}
+_CERT_CUE = re.compile(r"\b(?:certif\w*|accredit\w*|credentials?|exams?|qualifications?)\b", re.IGNORECASE)
+_CERT_LEVEL_AFTER = re.compile(r"\s*[-–—(,]?\s*(?:associate|professional|specialty)\b", re.IGNORECASE)
+# Words that can sit before "AI" without making it an employer's name.
+_AI_QUALIFIERS = {"generative", "gen", "conversational", "responsible", "applied", "agentic", "ethical",
+                  "enterprise", "open", "using", "with", "of", "in", "and", "or", "for", "on", "the", "about"}
 
 
 # Technical keywords that are also common English words.
@@ -352,17 +543,95 @@ def extract_keywords_from_text(text, *, strict=False):
                 - Strips EEO/legal boilerplate before extraction
                 - Disables stem matching for technical skills
                 - Uses case-sensitive/context patterns for ambiguous keywords
+                - Drops a term that only appears inside a longer one
+                  ("testing" in "penetration testing")
                 This prevents false positives like "scalable" → "scala" or
                 "rest of the team" → "rest".
     """
-    original_text = text  # preserve case for ambiguous keyword checks
+    return _extract(text, strict=strict)[0]
+
+
+# Terms that are everyday words in lower case, so they count only as written
+# ("SAFe", not "safe"; "SEND", not "send"), on the CV and in the job.
+_CASE_SENSITIVE_TERMS = {
+    "safe": re.compile(r"\bSAFe\b|(?i:\bscaled agile(?: framework)?\b)"),
+    "send": re.compile(r"\bSEND?\b|(?i:\bspecial educational needs\b)"),
+    "sage": re.compile(r"\bSage\b"),
+    "sap": re.compile(r"\bSAP\b"),
+    "excel": re.compile(r"\bExcel\b(?!\s+(?:at|in)\b)|(?i:\b(?:microsoft|ms) excel\b|\bexcel spreadsheets?\b)"),
+}
+# "REST APIs" asks for one thing, not REST and APIs separately.
+_COMPOUND_COVERS = {"apis": re.compile(r"(?:\brest(?:ful)?|\bgraphql)\s+apis?\b", re.IGNORECASE)}
+
+_VOCABULARY = (("technical_skills", TECHNICAL_SKILLS), ("soft_skills", SOFT_SKILLS),
+               ("certifications", CERTIFICATIONS))
+
+
+def _term_spans(term, category, lower, original, *, strict):
+    """Where `term` appears, as (start, end, how, matched text).
+
+    how is "same words", "word form" or "other wording". Case-sensitive
+    patterns read `original`; the rest read `lower`. In the job description
+    (strict) both are the same text; on a CV `lower` has denied skills blanked.
+    """
+    spans = []
+    if term in _CASE_SENSITIVE_TERMS:
+        spans = [(m.start(), m.end(), "same words", m.group(0)) for m in _CASE_SENSITIVE_TERMS[term].finditer(original)]
+    elif strict and category == "technical_skills" and term in _AMBIGUOUS_TECH:
+        spans = [(m.start(), m.end(), "same words", m.group(0)) for m in _AMBIGUOUS_TECH[term].finditer(original)]
+    else:
+        for index, pattern in enumerate(_compiled_patterns(term, category != "technical_skills")):
+            spans = [(m.start(), m.end(), "same words" if index == 0 else "word form", m.group(0))
+                     for m in pattern.finditer(lower)]
+            if spans:
+                break
+    if term in _ALIAS_PATTERNS and term not in _CASE_SENSITIVE_TERMS:
+        spans += [(m.start(), m.end(), "other wording", m.group(0)) for m in _ALIAS_PATTERNS[term].finditer(lower)]
+    if strict and term == "ai":
+        spans = [span for span in spans if not _employer_name_ai(original, span[0])]
+    if term in _TITLE_LIKE_CERTS:
+        spans = [span for span in spans if _has_cert_cue(lower, span)]
+    return spans
+
+
+@functools.lru_cache(maxsize=None)
+def _compiled_patterns(term, use_stemming):
+    """_keyword_patterns compiled once: the vocabulary is larger than re's own cache."""
+    return tuple(re.compile(pattern, re.IGNORECASE) for pattern in _keyword_patterns(term, use_stemming=use_stemming))
+
+
+def _employer_name_ai(text, start):
+    """True for "Halden AI is hiring" or "join Halden AI": a company name, not a skill."""
+    before = re.search(r"([A-Za-z]+)\s+$", text[max(0, start - 40):start])
+    if not before or not before.group(1)[0].isupper() or before.group(1).lower() in _AI_QUALIFIERS:
+        return False
+    after = text[start + 2:start + 20]
+    lead = text[max(0, start - len(before.group(0)) - 12):start - len(before.group(0))]
+    return bool(re.match(r"(?:['’]s\b|,?\s+(?:is|are|was|has|have|builds|helps|we)\b)", after) or
+                re.search(r"\b(?:at|join|about|with)\s*$", lead, re.IGNORECASE))
+
+
+def _has_cert_cue(text, span):
+    """A title-like certification is a qualification only with a certification word nearby."""
+    line_start = max(text.rfind("\n", 0, span[0]), max(text.rfind(m, 0, span[0]) for m in (". ", "; "))) + 1
+    line_end = min([index for index in (text.find("\n", span[1]), text.find(". ", span[1])) if index != -1]
+                   or [len(text)])
+    return bool(_CERT_CUE.search(text[line_start:line_end]) or _CERT_LEVEL_AFTER.match(text, span[1]))
+
+
+def _extract(text, *, strict=False):
+    """Keywords found in `text`, plus how and where each was found.
+
+    Returns (found, evidence). found is the dict extract_keywords_from_text
+    returns. evidence maps (category, term) to {"how", "text"}: the first
+    wording that counted, preferring the term's own words.
+    """
     if strict:
         text = _strip_jd_boilerplate(text)
-        original_text = text
-
-    text_lower = text.lower()
+    original = text  # case kept for case-sensitive terms
+    lower = text.lower()
     if not strict:
-        text_lower = _positive_evidence(text_lower)
+        lower = _positive_evidence(lower)
 
     found = {
         "technical_skills": set(),
@@ -371,36 +640,56 @@ def extract_keywords_from_text(text, *, strict=False):
         "education": set(),
         "action_verbs": set(),
     }
+    evidence, all_spans = {}, {}
+    for category, vocabulary in _VOCABULARY:
+        for term in vocabulary:
+            spans = _term_spans(term, category, lower, original, strict=strict)
+            if spans:
+                found[category].add(term)
+                all_spans[(category, term)] = spans
+                _, _, how, wording = min(spans, key=lambda span: (span[2] != "same words", span[0]))
+                evidence[(category, term)] = {"how": how, "text": wording.strip()}
 
-    # Technical skills: in strict mode, use case-sensitive patterns for
-    # ambiguous keywords and disable stemming to avoid false positives.
-    for skill in TECHNICAL_SKILLS:
-        if strict and skill in _AMBIGUOUS_TECH:
-            if _AMBIGUOUS_TECH[skill].search(original_text):
-                found["technical_skills"].add(skill)
-        else:
-            if _keyword_in_text(skill, text_lower, use_stemming=False):
-                found["technical_skills"].add(skill)
-
-    for skill in SOFT_SKILLS:
-        if _keyword_in_text(skill, text_lower):
-            found["soft_skills"].add(skill)
-
-    for cert in CERTIFICATIONS:
-        if _keyword_in_text(cert, text_lower):
-            found["certifications"].add(cert)
+    if strict:
+        for key in _covered_terms(all_spans, lower):
+            found[key[0]].discard(key[1])
+            evidence.pop(key, None)
 
     for edu in EDUCATION_KEYWORDS:
-        if _education_in_text(edu, text_lower, strict=strict):
+        if _education_in_text(edu, lower, strict=strict):
             found["education"].add(edu)
     if strict:
-        found["education_alternatives"] = _field_alternatives(text_lower)
+        found["education_alternatives"] = _field_alternatives(lower)
 
     for verb in ACTION_VERBS:
-        if _keyword_in_text(verb, text_lower):
+        if _keyword_in_text(verb, lower):
             found["action_verbs"].add(verb)
 
-    return found
+    return found, evidence
+
+
+def _covered_terms(all_spans, text):
+    """Job terms that only ever appear inside a longer recognised term.
+
+    "testing" inside "penetration testing", "AWS" inside "AWS Certified ...",
+    and an alias that reads the same words as a term named outright ("CI/CD"
+    is ci/cd, not also continuous integration and continuous delivery).
+    """
+    flat = [(start, end, how, key) for key, spans in all_spans.items() for start, end, how, _ in spans]
+    covered = []
+    for key, spans in all_spans.items():
+        compound = [m.span() for m in _COMPOUND_COVERS[key[1]].finditer(text)] if key[1] in _COMPOUND_COVERS else []
+
+        def inside(span):
+            start, end, how, _ = span
+            if any(c_start <= start and end <= c_end for c_start, c_end in compound):
+                return True
+            return any(other != key and o_start <= start and end <= o_end and
+                       ((o_end - o_start) > (end - start) or (how == "other wording" and o_how != "other wording"))
+                       for o_start, o_end, o_how, other in flat)
+        if all(inside(span) for span in spans):
+            covered.append(key)
+    return covered
 
 
 def _keyword_in_text(keyword, text, *, use_stemming=True):
@@ -412,8 +701,7 @@ def _keyword_in_text(keyword, text, *, use_stemming=True):
                       technical skills where stems cause false positives
                       (e.g., "scala" stem "scal" matching "scalable").
     """
-    return any(re.search(pattern, text, re.IGNORECASE)
-               for pattern in _keyword_patterns(keyword, use_stemming=use_stemming))
+    return any(pattern.search(text) for pattern in _compiled_patterns(keyword, use_stemming))
 
 
 def _keyword_patterns(keyword, *, use_stemming=True):
@@ -793,8 +1081,8 @@ def analyze_requirements(resume_text, job_description, match_results):
         # Limit candidates to contiguous tool names joined only by list syntax.
         positions = []
         for keyword in terms['technical_skills']:
-            for match in re.finditer(r'(?<!\w)' + re.escape(keyword) + r'(?!\w)', sentence, re.I):
-                positions.append((match.start(), match.end(), keyword))
+            for start, end, _, _ in _term_spans(keyword, 'technical_skills', sentence.lower(), sentence, strict=True):
+                positions.append((start, end, keyword))
         positions.sort(key=lambda item: (item[0], -item[1]))
         filtered = []
         for pos in positions:
@@ -885,23 +1173,13 @@ def locate_job_terms(job_description, match_results):
             spans.extend((start, end, keyword, category, label)
                          for start, end in _job_education_spans(keyword, scanned))
             continue
-        if category == "technical_skills" and keyword in _AMBIGUOUS_TECH:
-            patterns = [_AMBIGUOUS_TECH[keyword]]
-        else:
-            patterns = [re.compile(pattern, re.IGNORECASE) for pattern in
-                        _keyword_patterns(keyword, use_stemming=category != "technical_skills")]
-        for pattern in patterns:
-            found = False
-            for match in pattern.finditer(scanned):
-                start, end = match.span()
-                # Some context patterns consume a leading separator, e.g. " R".
-                while start < end and scanned[start] in " \t\r\n,;(/":
-                    start += 1
-                if start < end:
-                    spans.append((start, end, keyword, category, label))
-                    found = True
-            if found:
-                break  # same order as _keyword_in_text: exact form, then stem
+        # The same matcher as extraction, so a mark is exactly what counted.
+        for start, end, _, _ in _term_spans(keyword, category, scanned.lower(), scanned, strict=True):
+            # Some context patterns consume a leading separator, e.g. " R".
+            while start < end and scanned[start] in " \t\r\n,;(/":
+                start += 1
+            if start < end:
+                spans.append((start, end, keyword, category, label))
 
     # Longest term wins where two overlap ("google cloud" over "cloud"). A
     # term inside it ("aws" in "aws certified") gets its own mark within that
