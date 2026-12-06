@@ -647,7 +647,9 @@ def _extract(text, *, strict=False):
             if spans:
                 found[category].add(term)
                 all_spans[(category, term)] = spans
-                _, _, how, wording = min(spans, key=lambda span: (span[2] != "same words", span[0]))
+                start, end, how, wording = min(spans, key=lambda span: (span[2] != "same words", span[0]))
+                if len(original) == len(lower):
+                    wording = original[start:end]  # as the person wrote it
                 evidence[(category, term)] = {"how": how, "text": wording.strip()}
 
     if strict:
@@ -1007,17 +1009,22 @@ def calculate_match(resume_keywords, job_keywords):
 
     substantive_count = sum(len(job_keywords.get(category, ())) for category in
                             ("technical_skills", "soft_skills", "certifications", "education"))
+    # Soft skills appear in almost every ad, so on their own they say little
+    # about the job (issue #30): an estimate also needs two skills, tools,
+    # qualifications or registrations.
+    hard_count = sum(len(job_keywords.get(category, ())) for category in
+                     ("technical_skills", "certifications", "education"))
     results["score_status"] = "estimated"
     results["score_explanation"] = (
         "Custom weighted keyword-overlap estimate, not an employer ATS score or hiring prediction. "
         "Action verbs are informational and do not contribute to this match estimate."
     )
-    if substantive_count < 3:
+    if substantive_count < 3 or hard_count < 2:
         results["overall_score"] = None
         results["score_status"] = "insufficient_evidence"
         results["score_explanation"] = (
-            "Fewer than three substantive job-description terms were recognized. "
-            "The supported vocabulary is too limited to estimate this match reliably."
+            "Too few of this job's skills, tools or qualifications were recognised "
+            "to estimate this match reliably."
         )
     return results
 
@@ -1030,15 +1037,19 @@ def _positive_evidence(text):
     This is intentionally a lexical check, not a semantic understanding claim.
     """
     vocabulary = TECHNICAL_SKILLS | SOFT_SKILLS | CERTIFICATIONS | EDUCATION_KEYWORDS
-    term = r'(?<!\w)(?:' + '|'.join(re.escape(word) for word in sorted(vocabulary, key=len, reverse=True)) + r')(?!\w)'
+    words = [re.escape(word) for word in sorted(vocabulary, key=len, reverse=True)]
+    words += [alias for aliases in TERM_ALIASES.values() for alias in aliases]  # "No K8s experience"
+    term = r'(?<!\w)(?:' + '|'.join(words) + r')(?!\w)'
     terms = term + r'(?:\s*(?:,\s*(?:or\s+|and\s+)?|and\s+|or\s+|/)\s*' + term + r')*'
     experience = r'(?:experience|expertise|knowledge|proficiency|familiarity|skills?|certification)'
     prefix = (r"\b(?:no|without|lack(?:s|ed|ing)?)\s+(?:" + experience + r"\s+(?:in|with|of)\s+)?"
               r"|\b(?:never|haven['’]t|hasn['’]t|do\s+not|don['’]t|doesn['’]t)\s+(?:used?|worked\s+with|learned|known|know)\s+"
               r"|\bnot\s+(?:familiar|experienced|proficient)\s+(?:in|with)\s+")
-    text = re.sub(r'(?:' + prefix + r')' + terms + r'(?:\s+' + experience + r')?', ' ', text, flags=re.I)
+    # Blank with spaces of the same length, so positions still line up with the CV.
+    blank = lambda match: ' ' * len(match.group(0))
+    text = re.sub(r'(?:' + prefix + r')' + terms + r'(?:\s+' + experience + r')?', blank, text, flags=re.I)
     suffix = r"\s*[:—-]?\s*(?:no\s+" + experience + r"|not\s+(?:known|used|learned))\b"
-    return re.sub(terms + suffix, ' ', text, flags=re.I)
+    return re.sub(terms + suffix, blank, text, flags=re.I)
 
 
 # A list introduced as examples ("monitoring tools (A, B, C)", "such as A, B")
@@ -1144,6 +1155,55 @@ def analyze_requirements(resume_text, job_description, match_results):
             })
     recommendations.sort(key=lambda item: item.pop('_rank'))
     return recommendations
+
+
+_HOW_LABELS = {
+    "same words": "same words",
+    "word form": "another form of the word",
+    "other wording": "other wording",
+}
+
+
+def explain_match(resume_text, job_description, match_results):
+    """Why each job term is matched or missing: the "why" behind the score.
+
+    Returns {category: {term: {"status", "job_wording", "cv_wording", "how"}}}.
+    job_wording is how the job description puts it; cv_wording and how say
+    where the CV meets it ("K8s", other wording). Education terms met through
+    an equivalent qualification ("BEng" for "bachelor") have how
+    "equivalent qualification". Everything comes from the visitor's own text
+    in this request and is never stored or logged.
+    """
+    _, cv_evidence = _extract(resume_text)
+    _, job_evidence = _extract(job_description, strict=True)
+    resume_education = _expand_education(extract_keywords_from_text(resume_text)["education"])
+    explained = {}
+    for status, key in (("matched", "matched_keywords"), ("missing", "missing_keywords")):
+        for category, terms in match_results.get(key, {}).items():
+            if category == "action_verbs":
+                continue
+            for term in terms:
+                entry = {"status": status, "job_wording": job_evidence.get((category, term), {}).get("text", ""),
+                         "cv_wording": "", "how": ""}
+                if category == "education":
+                    spans = _job_education_spans(term, _strip_jd_boilerplate(job_description))
+                    if spans:
+                        stripped = _strip_jd_boilerplate(job_description)
+                        entry["job_wording"] = stripped[spans[0][0]:spans[0][1]]
+                if status == "matched":
+                    found = cv_evidence.get((category, term))
+                    direct = _education_pattern(term).search(resume_text) if category == "education" else None
+                    if found:
+                        entry["cv_wording"] = found["text"]
+                        entry["how"] = _HOW_LABELS[found["how"]]
+                    elif direct:
+                        same = direct.group(0).lower().startswith(term[:4])
+                        entry["cv_wording"] = direct.group(0)
+                        entry["how"] = "same words" if same else "equivalent qualification"
+                    elif category == "education" and term in resume_education:
+                        entry["how"] = "equivalent qualification"
+                explained.setdefault(category, {})[term] = entry
+    return explained
 
 
 def locate_job_terms(job_description, match_results):
