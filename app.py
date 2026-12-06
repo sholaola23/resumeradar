@@ -1133,6 +1133,10 @@ def email_report():
             if not summary:
                 summary = 'Your ATS scan report is ready.'
         summary = html_escape(summary)
+        # Only claim AI advice when the report really has it: on a no-AI day
+        # the PDF holds rule-based text only.
+        report_contents = ('keyword breakdowns, AI suggestions, and ATS formatting checks'
+                           if ai.get('ai_powered') else 'keyword breakdowns and ATS formatting checks')
 
         # Build the HTML email body
         html_body = f"""
@@ -1168,8 +1172,7 @@ def email_report():
 
                 <div style="background: #f3f4f6; padding: 16px; border-radius: 8px; margin-top: 24px;">
                     <p style="margin: 0; font-size: 13px; color: #6b7280;">
-                        Your full detailed report is attached as a PDF, including keyword breakdowns,
-                        AI suggestions, and ATS formatting checks.
+                        Your full detailed report is attached as a PDF, including {report_contents}.
                     </p>
                 </div>
             </div>

@@ -94,7 +94,12 @@ for (const [state, label] of [
       const call = page.waitForResponse(isApi('/api/generate/cover-letter'));
       await button.click();
       expect((await call).status()).toBe(state === 'budget-spent' ? 503 : 500);
-      await expect(page.locator('#coverLetterError')).toContainText('The cover letter key points above work without AI.');
+      await expect(page.locator('#coverLetterError')).toContainText(
+        state === 'budget-spent' ? 'temporarily unavailable' : 'Could not generate cover letter',
+      );
+      // The note above already says the key points work, so the error doesn't repeat it.
+      await expect(page.locator('#coverLetterError')).not.toContainText('key points above');
+      await expect(page.locator('#coverLetterAiNote')).toContainText('The key points above work without it.');
       await expect(button).toBeEnabled();
       await checkPage(page, `cover letter no AI ${state}`);
     });
@@ -129,6 +134,20 @@ for (const [state, label] of [
       await expect(page.locator('#toastMessage')).toContainText(`Report sent to ${address}`, { timeout: 20_000 });
       const report = (await outbox()).find((m) => m.to.includes(address) && /Your ResumeRadar Report/.test(m.subject));
       expect(report?.attachments).toEqual(['ResumeRadar_Report.pdf']);
+      expect(report?.html, 'the email must not claim AI advice').not.toContain('AI suggestions');
+    });
+
+    test('AI failing after an AI scan: the writer error says what still works', async ({ page, guard }) => {
+      guard.allowConsole.push(/status of 50[03]/);
+      // The scan runs with AI; the AI goes before the visitor asks for a letter.
+      expect((await page.request.post('/__user-check/ai/ok')).status()).toBe(200);
+      await scanPasted(page);
+      await expect(page.locator('#coverLetterAiNote')).toBeHidden();
+      expect((await page.request.post(`/__user-check/ai/${state}`)).status()).toBe(200);
+      const call = page.waitForResponse(isApi('/api/generate/cover-letter'));
+      await page.locator('#generateCoverLetterBtn').click();
+      expect((await call).status()).toBe(state === 'budget-spent' ? 503 : 500);
+      await expect(page.locator('#coverLetterError')).toContainText('The cover letter key points above work without AI.');
     });
 
     test('the draft writer works again once AI is back, and the note goes', async ({ page }) => {
@@ -239,6 +258,7 @@ test.describe('Report: download and email', () => {
     const report = (await outbox()).find((m) => m.to.includes(address) && /Your ResumeRadar Report/.test(m.subject));
     expect(report, 'report email in the fake outbox').toBeTruthy();
     expect(report.attachments).toEqual(['ResumeRadar_Report.pdf']);
+    expect(report.html).toContain('AI suggestions');
   });
 });
 

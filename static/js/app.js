@@ -1983,7 +1983,9 @@ Nice to Have
                     // whole, so say what still works. The route's catch-all 500
                     // ("Something went wrong") is not about AI, so it is left as is.
                     const aiFailed = resp.status === 503 || (resp.status === 500 && data.error && !/^Something went wrong/.test(data.error));
-                    if (aiFailed) message += ' The cover letter key points above work without AI.';
+                    // The note under the button already says it when it shows.
+                    const letterNote = document.getElementById('coverLetterAiNote');
+                    if (aiFailed && (!letterNote || letterNote.hidden)) message += ' The cover letter key points above work without AI.';
                     errorDiv.textContent = message;
                     errorDiv.style.display = 'block';
                     return;
