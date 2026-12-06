@@ -8,7 +8,7 @@ Every review of a change here checks the three rules below, whichever route runs
 - Nothing promises interviews or jobs.
 - AI prompts still tell the model not to invent experience, metrics or skills.
 - A change to how `backend/keyword_engine.py` scores must say why in the PR and update `tests/test_keyword_quality.py` to show the new score on a sample CV.
-- Checklist item: W2.
+- Checklist items: S1 and W2.
 
 ## 2. AI spend stays capped
 
