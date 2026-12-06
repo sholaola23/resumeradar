@@ -117,32 +117,36 @@ _COMPILED = {term: [re.compile(pattern, re.IGNORECASE) for pattern in patterns]
 _MAX_PHRASE = 60
 
 
-def _missing_terms(match_results):
+def _missing_terms(match_results, recommendations=None):
+    asked = None if recommendations is None else {(item["category"], item["keyword"]) for item in recommendations}
     for category, keywords in match_results.get("missing_keywords", {}).items():
         if category == "action_verbs":
             continue
         for keyword in keywords:
-            yield category, keyword
+            if asked is None or (category, keyword) in asked:
+                yield category, keyword
 
 
-# "No experience of triage yet", "never handled complaints": a denial earlier
-# on the same line, close to the phrase, means it is not evidence.
-_DENIAL = re.compile(r"\b(?:no|not|never|without|lack(?:s|ed|ing)?|haven['’]t|hasn['’]t|don['’]t|doesn['’]t)\b",
-                     re.IGNORECASE)
-_DENIAL_WINDOW = 40
+# "No experience of triage yet", "never handled complaints": a denial at most
+# three words before the phrase, with no punctuation between, means it is not
+# evidence. "Never missed a shift and handled complaints" is still evidence.
+_DENIAL_BEFORE = re.compile(
+    r"\b(?:no|not|never|without|lack(?:s|ed|ing)?|cannot|(?:haven|hasn|don|doesn|didn|wasn|weren|can|couldn)['’]t)"
+    r"\s+(?:[\w'’-]+\s+){0,2}$", re.IGNORECASE)
 
 
 def _first_claim(pattern, text):
     for found in pattern.finditer(text):
-        line_start = text.rfind("\n", 0, found.start()) + 1
-        before = text[max(line_start, found.start() - _DENIAL_WINDOW):found.start()]
-        if not _DENIAL.search(before):
+        if not _DENIAL_BEFORE.search(text[max(0, found.start() - 60):found.start()]):
             return found
     return None
 
 
-def find_bridges(resume_text, match_results):
+def find_bridges(resume_text, match_results, recommendations=None):
     """Return one bridge per missing job term that the CV may already show.
+
+    recommendations, when given (analyze_requirements output), limits bridges
+    to the terms the job actually asks for in a sentence.
 
     Each bridge: {"keyword", "display", "category", "cv_phrase", "suggestion"}.
     cv_phrase is the visitor's own wording, as written in their CV, so they can
@@ -151,7 +155,7 @@ def find_bridges(resume_text, match_results):
     """
     text = resume_text or ""
     bridges = []
-    for category, keyword in _missing_terms(match_results):
+    for category, keyword in _missing_terms(match_results, recommendations):
         for pattern in _COMPILED.get(keyword, ()):
             found = _first_claim(pattern, text)
             if not found:

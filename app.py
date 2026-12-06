@@ -674,7 +674,10 @@ def scan_resume():
 
         # 6c. Ranked fix list and career-changer wording, both rule-based (no AI).
         # Computed per request from this scan only; nothing is stored.
-        bridges = find_bridges(extracted_resume_text, match_results)
+        # Only terms with a source sentence in the job (the same ones the fix
+        # list holds), so a "not required" term never gets a bridge.
+        bridges = find_bridges(extracted_resume_text, match_results,
+                               match_results['priority_recommendations'])
         fix_inputs = (match_results['priority_recommendations'], resume_keywords, job_keywords,
                       match_results, ats_check, recruiter_tips)
         ranked_fixes = rank_fixes(*fix_inputs, bridges=bridges)

@@ -261,7 +261,7 @@ test.describe('Ranked fixes and career-changer mode', () => {
 
   test('the priorities list is ranked and career mode shows rewording first', async ({ page }) => {
     await page.goto('/');
-    await page.evaluate(() => localStorage.removeItem('resumeradar_career_mode'));
+    await page.evaluate(() => sessionStorage.removeItem('resumeradar_career_mode'));
     await page.locator('.tab-btn[data-tab="paste"]').click();
     await page.locator('#resumeText').fill(teacherCv);
     await page.locator('#jobDescription').fill(coordinatorJob);
@@ -280,8 +280,9 @@ test.describe('Ranked fixes and career-changer mode', () => {
     await expect(top.first()).toContainText(/Your CV says/);
     await checkPage(page, 'career mode');
 
-    // The choice is remembered in this browser only, and unticking restores the list.
-    expect(await page.evaluate(() => localStorage.getItem('resumeradar_career_mode'))).toBe('on');
+    // The choice lasts for this tab only (privacy page: visit settings go when the tab closes).
+    expect(await page.evaluate(() => sessionStorage.getItem('resumeradar_career_mode'))).toBe('on');
+    expect(await page.evaluate(() => localStorage.getItem('resumeradar_career_mode'))).toBeNull();
     await page.locator('#careerMode').uncheck();
     await expect(page.locator('#careerStatus')).toBeEmpty();
     await expect(top.first()).not.toContainText(/Your CV says/);

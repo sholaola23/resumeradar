@@ -86,6 +86,24 @@ class TransferableTableTests(unittest.TestCase):
         self.assertTrue(bridged(TEACHER_CV + "\n- Triaged incoming cases"))
         self.assertFalse(bridged(TEACHER_CV + "\n- No experience of triage yet"))
 
+    def test_a_denial_must_be_just_before_the_phrase(self):
+        match = {'missing_keywords': {'soft_skills': ['conflict resolution', 'prioritization']}}
+        found = lambda cv: {b['keyword'] for b in bridges.find_bridges(cv, match)}
+        self.assertEqual(found('- Never missed a shift and handled customer complaints daily'), {'conflict resolution'})
+        self.assertEqual(found('- Worked without supervision, triaged patients'), {'prioritization'})
+        self.assertEqual(found("- Didn't handle complaints"), set())
+        self.assertEqual(found('- No longer handled complaints'), set())
+
+    def test_terms_the_job_does_not_ask_for_get_no_bridge(self):
+        job = ("Requirements: Python, SQL, AWS, Docker, Kubernetes, Terraform, Java, React and Linux are essential. "
+               "Compliance experience is not required. Conflict resolution is nice to have.")
+        cv = TEACHER_CV + "\n- Health and safety checks"
+        data, _ = scan(cv, job)
+        keywords = {item['keyword'] for item in data['transferable_skills']}
+        self.assertNotIn('compliance', keywords)
+        recommended = {item['keyword'] for item in data['priority_recommendations']}
+        self.assertTrue(keywords <= recommended)
+
     def test_suggestion_never_promises_outcomes(self):
         data, _ = scan(TEACHER_CV, COORDINATOR_JOB)
         for item in data['transferable_skills'] + data['ranked_fixes'] + data['ranked_fixes_career']:

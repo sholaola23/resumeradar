@@ -1352,7 +1352,7 @@ Nice to Have
     let lastFixData = null;
 
     function careerModeOn() {
-        try { return localStorage.getItem(CAREER_MODE_KEY) === 'on'; } catch (e) { return false; }
+        try { return sessionStorage.getItem(CAREER_MODE_KEY) === 'on'; } catch (e) { return false; }
     }
 
     // One fix from the server's ranked list (or an older priority item) as a list item.
@@ -1380,7 +1380,7 @@ Nice to Have
             </li>`;
     }
 
-    function renderTopMissingKeywords(data) {
+    function renderTopMissingKeywords(data, fromToggle) {
         const card = document.getElementById('topMissingKeywords');
         const list = document.getElementById('topMissingList');
         if (!card || !list) return;
@@ -1389,20 +1389,21 @@ Nice to Have
         const career = careerModeOn();
         const toggle = document.getElementById('careerMode');
         if (toggle) toggle.checked = career;
-        const bridges = data.transferable_skills || [];
         const fixes = (career ? data.ranked_fixes_career : data.ranked_fixes) || data.priority_recommendations || [];
+        // Count only rewording fixes that made the list, so the message matches what is shown.
+        const rewords = fixes.filter(item => item.kind === 'reword').length;
         const status = document.getElementById('careerStatus');
         if (status) {
             status.textContent = !career ? ''
-                : bridges.length ? `Found ${bridges.length} ${bridges.length === 1 ? 'place' : 'places'} where your CV may already show what this job asks for. They are listed first.`
+                : rewords ? `Found ${rewords} ${rewords === 1 ? 'place' : 'places'} where your CV may already show what this job asks for, in other words. Each is moved up within its priority group.`
                 : 'No wording from another field matched the terms this job is missing. The list is unchanged.';
         }
         const more = document.getElementById('moreFixes');
         if (!fixes.length) {
             list.innerHTML = '';
             if (more) more.hidden = true;
-            // Keep the card for the toggle's answer, otherwise hide it.
-            card.style.display = career ? 'block' : 'none';
+            // Keep the card for the toggle's answer, and while focus is on the toggle.
+            card.style.display = career || fromToggle ? 'block' : 'none';
             return;
         }
         list.innerHTML = fixes.slice(0, 3).map(renderFix).join('');
@@ -1418,9 +1419,10 @@ Nice to Have
     const careerToggle = document.getElementById('careerMode');
     if (careerToggle) {
         careerToggle.addEventListener('change', () => {
-            try { localStorage.setItem(CAREER_MODE_KEY, careerToggle.checked ? 'on' : 'off'); } catch (e) { /* this visit only */ }
-            if (careerToggle.checked) trackEvent('career_mode_on');
-            if (lastFixData) renderTopMissingKeywords(lastFixData);
+            // Session storage: the privacy page promises visit settings go when the tab closes.
+            try { sessionStorage.setItem(CAREER_MODE_KEY, careerToggle.checked ? 'on' : 'off'); } catch (e) { /* this page only */ }
+            if (careerToggle.checked) trackOncePerScan('career_mode_on');
+            if (lastFixData) renderTopMissingKeywords(lastFixData, true);
         });
     }
 
