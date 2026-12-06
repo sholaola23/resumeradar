@@ -30,7 +30,7 @@ Who: every row is a job seeker on the public site, with no account, unless it sa
 | Privacy page | Open `/privacy` | The privacy promises, matching what the code does. | User check ("privacy page loads and passes axe"); Unit `test_site_copy.py`, `test_ai_log_privacy.py` | Live |
 | Role guides | Open `/ats-resume-checker/` and a role page | The hub lists roles; each role page loads. | User check ("role guides", "a role page") | Live |
 | Missing page | Open any unknown address | The branded 404 page. | User check ("missing page shows the 404 page") | Live |
-| CV builder (paid) | `/build`, `/api/build/*` | Every builder page, API and file returns 404, while `app.js` and `style.css` still load. Never switch it on. | User check ("builder routes are 404"); Unit `test_builder_disabled.py` | Off |
+| CV builder (paid) | `/build`, `/api/build/*` | Every builder page, API and file returns 404, while `app.js` and `style.css` still load. No page, role page, 404 page, email or report PDF links to it or shows a price. Never switch it on. | User check ("builder routes are 404"); Unit `test_builder_disabled.py` | Off |
 | Scan count | Home page and `/api/scan-count` | Shows the public scan count, also used on sholaoladipupo.com. | QA suite | Live |
 | AI spend limits | Any AI call | Daily cost and call caps, the 1-hour cache and per-route limits. When the budget is spent, users see rule-based suggestions or "temporarily unavailable". | User check (every AI flow runs the real budget code against the fake client); no test checks the caps themselves | Live. **Gap:** no test proves a spent budget stops calls. **PENDING:** the per-visitor daily tool limits key on the Cloudflare edge address, so they don't fire in production (see `CLAUDE.md`). |
 
