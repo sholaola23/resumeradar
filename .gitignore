@@ -15,3 +15,6 @@ dump.rdb
 .venv/
 tests/user-check/test-results/
 tests/user-check/playwright-report/
+.venv-eval/
+eval/.batch_id
+eval/.check_batch_id

@@ -272,6 +272,23 @@ EDUCATION_EQUIVALENCES = [
     {"mba", "degree"},
 ]
 
+# Other ways people write a recognised term (issue #31). Keys are canonical
+# terms from the vocabularies above; values are regexes, matched
+# case-insensitively on both the CV and the job description, that count as
+# that term. Both sides go through the same table, so "K8s" on a CV meets
+# "Kubernetes" in an ad and the other way round.
+TERM_ALIASES = {
+    "kubernetes": [r"(?<!\w)k8s(?!\w)"],
+}
+_ALIAS_PATTERNS = {term: re.compile("|".join(f"(?:{alias})" for alias in aliases), re.IGNORECASE)
+                   for term, aliases in TERM_ALIASES.items()}
+
+
+def canonical_terms(text):
+    """Canonical vocabulary terms that `text` names through an alias in TERM_ALIASES."""
+    return {term for term, pattern in _ALIAS_PATTERNS.items() if pattern.search(text)}
+
+
 # Technical keywords that are also common English words.
 # When extracting from JDs (strict mode), these need case-sensitive
 # or compound-context matching to avoid false positives like
