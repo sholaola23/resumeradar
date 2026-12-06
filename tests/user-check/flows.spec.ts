@@ -247,3 +247,43 @@ test.describe('Builder stays off', () => {
     }
   });
 });
+
+test.describe('Ranked fixes and career-changer mode', () => {
+  // Made-up teacher moving into project coordination; not a real person.
+  const teacherCv = [
+    'Sam Carter', 'sam@example.com | 07700 900123', 'Experience',
+    'Primary School Teacher, 2018 to 2025',
+    '- Taught classes of 30 pupils', '- Liaised with parents and external agencies',
+    '- Organised school trips for 200 families', '- Handled complaints from parents calmly',
+    '- Safeguarding lead', 'Education', 'BA Primary Education',
+  ].join('\n');
+  const coordinatorJob = 'Junior Project Coordinator. Requirements: stakeholder management, project management and strong communication are essential. You must have conflict resolution skills and experience with compliance. Experience with Jira is preferred.';
+
+  test('the priorities list is ranked and career mode shows rewording first', async ({ page }) => {
+    await page.goto('/');
+    await page.evaluate(() => localStorage.removeItem('resumeradar_career_mode'));
+    await page.locator('.tab-btn[data-tab="paste"]').click();
+    await page.locator('#resumeText').fill(teacherCv);
+    await page.locator('#jobDescription').fill(coordinatorJob);
+    await page.locator('#scanBtn').click();
+    await expectScanResults(page);
+
+    const top = page.locator('#topMissingList > li');
+    await expect(top).toHaveCount(3);
+    await expect(top.first()).toContainText(/required/);
+    await expect(top.first()).toContainText(/keyword match points/);
+    await expect(page.locator('#moreFixes')).toBeVisible();
+
+    await page.locator('#careerMode').check();
+    await expect(page.locator('#careerStatus')).toContainText(/Found \d+ places/);
+    await expect(top.first()).toContainText('Show');
+    await expect(top.first()).toContainText(/Your CV says/);
+    await checkPage(page, 'career mode');
+
+    // The choice is remembered in this browser only, and unticking restores the list.
+    expect(await page.evaluate(() => localStorage.getItem('resumeradar_career_mode'))).toBe('on');
+    await page.locator('#careerMode').uncheck();
+    await expect(page.locator('#careerStatus')).toBeEmpty();
+    await expect(top.first()).not.toContainText(/Your CV says/);
+  });
+});

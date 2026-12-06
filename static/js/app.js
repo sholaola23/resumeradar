@@ -1348,25 +1348,80 @@ Nice to Have
         trackOncePerScan('deep_results_unlocked');
     }
 
+    const CAREER_MODE_KEY = 'resumeradar_career_mode';
+    let lastFixData = null;
+
+    function careerModeOn() {
+        try { return localStorage.getItem(CAREER_MODE_KEY) === 'on'; } catch (e) { return false; }
+    }
+
+    // One fix from the server's ranked list (or an older priority item) as a list item.
+    function renderFix(item) {
+        const labels = [];
+        if (item.kind === 'format' || item.kind === 'evidence') {
+            labels.push(item.priority === 'critical' ? 'fix first' : item.kind === 'evidence' ? 'evidence' : 'layout');
+        } else {
+            labels.push(item.priority === 'unspecified' ? 'mentioned in job' : item.priority);
+            if (item.one_of && item.one_of.length) labels.push('one of several options');
+            if (item.mentions > 1) labels.push(`mentioned ${item.mentions} times`);
+            if (Number.isFinite(item.points) && item.points > 0) labels.push(`+${item.points.toFixed(1)} keyword match points`);
+        }
+        const name = escapeHtml(item.display || item.keyword || '');
+        let title;
+        if (item.kind === 'reword') title = `Show ${name} in your own experience`;
+        else if (item.kind === 'format' || item.kind === 'evidence') title = escapeHtml(item.title || '');
+        else title = name;
+        const reason = item.reason ? `<p>${escapeHtml(item.reason)}</p>` : '';
+        return `
+            <li class="top-missing-item fix-${escapeHtml(item.kind || 'add')}">
+                <strong class="top-missing-keyword">${title}</strong>
+                <span class="top-missing-category">${escapeHtml(labels.join(' · '))}</span>
+                <div class="recommendation-detail">${reason}<p>${escapeHtml(item.suggestion || '')}</p></div>
+            </li>`;
+    }
+
     function renderTopMissingKeywords(data) {
         const card = document.getElementById('topMissingKeywords');
         const list = document.getElementById('topMissingList');
         if (!card || !list) return;
+        lastFixData = data;
 
-        const recommendations = data.priority_recommendations || [];
-        if (!recommendations.length) { card.style.display = 'none'; return; }
-        list.innerHTML = recommendations.slice(0, 3).map(item => {
-            const labels = [item.priority === 'unspecified' ? 'Mentioned in job' : item.priority];
-            if (item.one_of && item.one_of.length) labels.push('one of several options');
-            if (item.mentions > 1) labels.push(`mentioned ${item.mentions} times`);
-            return `
-            <div class="top-missing-item">
-                <strong class="top-missing-keyword">${escapeHtml(item.display || item.keyword)}</strong>
-                <span class="top-missing-category">${escapeHtml(labels.join(' · '))}</span>
-                <div class="recommendation-detail"><p>${escapeHtml(item.reason)}</p><p>${escapeHtml(item.suggestion)}</p></div>
-            </div>`;
-        }).join('');
+        const career = careerModeOn();
+        const toggle = document.getElementById('careerMode');
+        if (toggle) toggle.checked = career;
+        const bridges = data.transferable_skills || [];
+        const fixes = (career ? data.ranked_fixes_career : data.ranked_fixes) || data.priority_recommendations || [];
+        const status = document.getElementById('careerStatus');
+        if (status) {
+            status.textContent = !career ? ''
+                : bridges.length ? `Found ${bridges.length} ${bridges.length === 1 ? 'place' : 'places'} where your CV may already show what this job asks for. They are listed first.`
+                : 'No wording from another field matched the terms this job is missing. The list is unchanged.';
+        }
+        const more = document.getElementById('moreFixes');
+        if (!fixes.length) {
+            list.innerHTML = '';
+            if (more) more.hidden = true;
+            // Keep the card for the toggle's answer, otherwise hide it.
+            card.style.display = career ? 'block' : 'none';
+            return;
+        }
+        list.innerHTML = fixes.slice(0, 3).map(renderFix).join('');
+        if (more) {
+            const rest = fixes.slice(3);
+            more.hidden = !rest.length;
+            document.getElementById('moreFixesList').innerHTML = rest.map(renderFix).join('');
+            document.getElementById('moreFixesSummary').textContent = `${rest.length} more to check`;
+        }
         card.style.display = 'block';
+    }
+
+    const careerToggle = document.getElementById('careerMode');
+    if (careerToggle) {
+        careerToggle.addEventListener('change', () => {
+            try { localStorage.setItem(CAREER_MODE_KEY, careerToggle.checked ? 'on' : 'off'); } catch (e) { /* this visit only */ }
+            if (careerToggle.checked) trackEvent('career_mode_on');
+            if (lastFixData) renderTopMissingKeywords(lastFixData);
+        });
     }
 
     function renderQuickWins(data) {
