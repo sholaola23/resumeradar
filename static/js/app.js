@@ -1325,7 +1325,7 @@ Nice to Have
         renderKeywords('missingKeywords', data.missing_keywords, 'missing');
 
         // Matched Keywords
-        renderKeywords('matchedKeywords', data.matched_keywords, 'matched');
+        renderKeywords('matchedKeywords', data.matched_keywords, 'matched', data.match_evidence);
         for (const id of ['missingKeywords', 'matchedKeywords']) {
             const card = document.getElementById(id).closest('.result-card');
             if (card) card.style.display = Number.isFinite(data.match_score) ? '' : 'none';
@@ -1700,7 +1700,7 @@ Nice to Have
         });
     }
 
-    function renderKeywords(containerId, keywords, type) {
+    function renderKeywords(containerId, keywords, type, evidence) {
         const container = document.getElementById(containerId);
         container.innerHTML = '';
 
@@ -1727,6 +1727,7 @@ Nice to Have
                         ? `<button type="button" class="keyword-tag keyword-jump ${type}" data-jd-keyword="${escapeHtml(w)}" aria-label="${escapeHtml(kw(w))}: show in job description">${escapeHtml(kw(w))}</button>`
                         : `<span class="keyword-tag ${type}">${escapeHtml(kw(w))}</span>`).join('')}
                 </div>
+                ${whyLines(category, words, evidence)}
             `;
             container.appendChild(section);
         }
@@ -1738,6 +1739,23 @@ Nice to Have
                     : 'No keyword matches found.'
             }</p>`;
         }
+    }
+
+    // Why a matched term counts when the CV words it differently from the
+    // job ("K8s" for Kubernetes). From the scan itself, so it shows with no AI.
+    function whyLines(category, words, evidence) {
+        const terms = (evidence && evidence[category]) || {};
+        const lines = words.map(w => {
+            const item = terms[w];
+            if (!item || item.status !== 'matched' || item.how === 'same words' || !item.how) return '';
+            const said = item.cv_wording
+                ? `your CV says “${escapeHtml(item.cv_wording)}”`
+                : 'your CV has an equivalent qualification';
+            return `<li><strong>${escapeHtml(kw(w))}</strong>: ${said}</li>`;
+        }).filter(Boolean);
+        return lines.length
+            ? `<ul class="keyword-why" aria-label="Matched in other words">${lines.join('')}</ul>`
+            : '';
     }
 
     // ============================================================
