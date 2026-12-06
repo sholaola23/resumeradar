@@ -61,8 +61,15 @@ This list is kept on the default branch, so a pull request can't change the rule
 
 **A1. An AI call skips the guards.**
 - Trigger: `backend/ai_analyzer.py`, `backend/cv_builder.py`, `backend/ai_budget.py`, `backend/ai_ratelimit.py`, `backend/ai_cache.py`, any new `anthropic` call, `@limiter` decorators or `AI_DAILY_*` settings.
-- Check: every AI call goes through `ai_budget` (fails closed at the daily cost and call caps) and a per-IP limit; no new route calls the AI without a limiter; defaults are not raised without a stated reason.
-- Source: PENDING (Shola pays the API bill personally from November 2026; no incident found).
+- Check: every AI call goes through `ai_budget` (fails closed at the daily cost and call caps) and a per-IP limit; no new route calls the AI without a limiter; defaults are not raised without a stated reason. Flask-Limiter and the per-visitor limits in `backend/ai_ratelimit.py` are keyed on `_client_ip()`, never `request.remote_addr`. A new or changed model in `backend/ai_analyzer.py` has its price in `_PRICING` in `backend/ai_budget.py`, and the PR says what it costs.
+- Source: PENDING (Shola pays the API bill personally from November 2026); `remote_addr` keying: PR #64 (27 Nov 2026), where the three free tools' limits never fired behind Cloudflare.
+
+### Scoring
+
+**S1. The score changes without a reason or a test.**
+- Trigger: `backend/keyword_engine.py`.
+- Check: the PR says why the score changes, and `tests/test_keyword_quality.py` is updated to show the new score on a sample CV. The score is still described as a keyword match estimate (see W2).
+- Source: PENDING (root `REVIEW.md`, run rules v17, 6 Dec 2026; no incident found).
 
 ### Wording and identity
 
