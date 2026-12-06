@@ -44,7 +44,8 @@ BLOCKED = [
 
 # A link, form or script redirect to /build or /build/..., on this site or by full URL.
 BUILDER_LINK = re.compile(
-    r"""(?:href|action|location(?:\.href)?)\s*=\s*["']?(?:https?://[^"'\s>]*)?/build(?:[/?#"'\s>]|$)"""
+    r"""(?:(?:href|action|location(?:\.href)?)\s*=\s*|(?:assign|replace|open)\(\s*)["']?"""
+    r"""(?:https?://[^"'\s>]*)?/build(?:[/?#"'\s>)]|$)"""
 )
 # A price such as £2, £4.99 or ₦1,500. Money in a CV example ("£40K of spend",
 # "a £1.2M migration") is not a price, so an amount ending in K, M or B is allowed.
@@ -84,8 +85,8 @@ class BuilderDisabledTest(unittest.TestCase):
             self.assertIsNone(BUILDER_LINK.search(text), f'{label} links to the builder')
             self.assertIsNone(PRICE.search(text), f'{label} shows a price')
 
-    def test_no_builder_links_on_role_pages_or_404(self):
-        pages = ['/ats-resume-checker/'] + [f'/ats-resume-checker/{slug}' for slug in app_module.ROLE_PAGES]
+    def test_no_builder_links_on_any_page_or_404(self):
+        pages = ['/', '/privacy', '/share', '/ats-resume-checker/'] + [f'/ats-resume-checker/{slug}' for slug in app_module.ROLE_PAGES]
         for path in pages:
             r = self.client.get(path)
             self.assertEqual(r.status_code, 200, path)
@@ -125,15 +126,25 @@ class BuilderDisabledTest(unittest.TestCase):
         self.assertIn('attachments', report)
 
         for label, params in (('confirm email', confirm), ('report email', report)):
-            self.assert_no_builder_upsell(f'{label} html', params['html'])
-            self.assert_no_builder_upsell(f'{label} text', params.get('text', ''))
+            for part in ('html', 'text'):
+                body = params.get(part, '')
+                self.assert_no_builder_upsell(f'{label} {part}', body)
+                # Emails link to nothing under /build, as a link or as plain text.
+                self.assertNotIn('/build', body, f'{label} {part}')
 
         r = self.client.post('/api/download-report', json=scan)
         self.assertEqual(r.status_code, 200)
-        pdf_text = ''.join(page.extract_text() for page in PdfReader(io.BytesIO(r.data)).pages)
+        pages = PdfReader(io.BytesIO(r.data)).pages
+        pdf_text = ''.join(page.extract_text() for page in pages)
         self.assertIn('resumeradar.sholastechnotes.com', pdf_text)
         self.assertNotIn('/build', pdf_text)
         self.assertIsNone(PRICE.search(pdf_text))
+        # Link targets too, since a link's visible text can differ from where it goes.
+        uris = [str(annot.get_object().get('/A', {}).get('/URI', ''))
+                for page in pages for annot in (page.get('/Annots') or [])]
+        self.assertTrue(any('resumeradar.sholastechnotes.com' in uri for uri in uris), uris)
+        for uri in uris:
+            self.assertNotIn('/build', uri)
 
     def test_resend_webhook_not_blocked(self):
         r = self.client.post('/api/build/webhook/resend', data=b'{}')
