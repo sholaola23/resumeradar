@@ -1043,6 +1043,12 @@ textarea::placeholder {
 @keyframes cl-spin {
     to { transform: rotate(360deg); }
 }
+.cl-ai-note[hidden] { display: none; }
+.cl-ai-note {
+    font-size: 13px;
+    color: var(--gray-600);
+    margin: 8px 0 0;
+}
 .cl-error {
     padding: 12px 16px;
     background: #fef2f2;

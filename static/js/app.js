@@ -1380,6 +1380,8 @@ Nice to Have
         const aiResting = !!suggestions && typeof suggestions === 'object' && !suggestions.ai_powered;
         const restNote = document.getElementById('aiRestNote');
         if (restNote) restNote.hidden = !aiResting;
+        const letterNote = document.getElementById('coverLetterAiNote');
+        if (letterNote) letterNote.hidden = !aiResting;
         if (!suggestions || aiResting) {
             card.style.display = 'none';
             return;
@@ -1812,24 +1814,21 @@ Nice to Have
     });
 
     function renderAISuggestions(suggestions) {
+        const card = document.getElementById('aiCard');
         const container = document.getElementById('aiSuggestions');
         const badge = document.getElementById('aiBadge');
         container.innerHTML = '';
 
-        if (suggestions.ai_powered) {
-            badge.textContent = 'AI-powered analysis';
-            badge.className = 'ai-badge powered';
-        } else {
-            badge.textContent = 'Rule-based analysis';
-            badge.className = 'ai-badge fallback';
-        }
+        // Without AI this card would only repeat the "Priorities for this
+        // job" card under another name. Hide it; the note under the score
+        // says AI advice is missing and that the rest of the report is whole.
+        // The rule-based text still goes into the copied report and the PDF.
+        const aiPowered = !!(suggestions && suggestions.ai_powered);
+        if (card) card.style.display = aiPowered ? '' : 'none';
+        if (!aiPowered) return;
 
-        if (suggestions.api_error) {
-            const notice = document.createElement('div');
-            notice.className = 'ai-item';
-            notice.innerHTML = `<p style="color: var(--warning);">${escapeHtml(suggestions.api_error)}</p>`;
-            container.appendChild(notice);
-        }
+        badge.textContent = 'AI-powered analysis';
+        badge.className = 'ai-badge powered';
 
         // Strengths
         if (suggestions.strengths && suggestions.strengths.length > 0) {
@@ -1978,10 +1977,21 @@ Nice to Have
                 if (!resp.ok || data.error) {
                     // Show the server's own text: a 429 can be the daily cap or
                     // the per-minute limit, and the server says which.
-                    errorDiv.textContent = data.error || 'Something went wrong. Please try again.';
+                    let message = data.error || 'Something went wrong. Please try again.';
+                    // A 503 is the AI budget; a 500 with the tool's own error is
+                    // a failed AI call. Either way the rest of the report is
+                    // whole, so say what still works. The route's catch-all 500
+                    // ("Something went wrong") is not about AI, so it is left as is.
+                    const aiFailed = resp.status === 503 || (resp.status === 500 && data.error && !/^Something went wrong/.test(data.error));
+                    if (aiFailed) message += ' The cover letter key points above work without AI.';
+                    errorDiv.textContent = message;
                     errorDiv.style.display = 'block';
                     return;
                 }
+
+                // AI is back, so the "AI was not available" note no longer holds.
+                const letterNote = document.getElementById('coverLetterAiNote');
+                if (letterNote) letterNote.hidden = true;
 
                 // Render cover letter — escape BEFORE converting newlines to markup
                 body.innerHTML = escapeHtml(data.cover_letter).replace(/\n\n/g, '</p><p>').replace(/\n/g, '<br>');

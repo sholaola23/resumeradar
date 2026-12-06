@@ -33,7 +33,7 @@ Playwright starts `serve.py` itself on port 5055 (change it with `USER_CHECK_POR
 
 To keep a screenshot of every checked page at both widths, add `USER_CHECK_SCREENSHOTS=shots`. In a cloud session, save them under `/mnt/project-files/<task>/` so QA can see them.
 
-To look around by hand, run `../../.venv/bin/python serve.py 5055` and open `http://127.0.0.1:5055`. The fake inbox is at `/__user-check/outbox`. These `/__user-check/` routes exist only in the launcher, never in production.
+To look around by hand, run `../../.venv/bin/python serve.py 5055` and open `http://127.0.0.1:5055`. The fake inbox is at `/__user-check/outbox`. To see the page with no AI, `curl -X POST http://127.0.0.1:5055/__user-check/ai/budget-spent` (or `down`; `ok` puts it back; each test reset also puts it back). These `/__user-check/` routes exist only in the launcher, never in production.
 
 ## 3. If the change adds or changes a flow
 

@@ -29,6 +29,10 @@ test.describe('Scan with a CV and a job description', () => {
     await expect(page.locator('#scoreHeading')).toContainText(/keyword coverage|match/i);
     await expect(page.locator('#aiSuggestions')).toContainText('Clear SQL and Python work'); // from the fake Claude reply
     await expect(page.locator('#matchedKeywords')).not.toBeEmpty();
+    // With AI working, no "AI is missing" wording shows.
+    await expect(page.locator('#aiRestNote')).toBeHidden();
+    await expect(page.locator('#coverLetterAiNote')).toBeHidden();
+    await expect(page.locator('#resultsJump a[href="#aiCard"]')).toBeVisible();
     await checkPage(page, 'results');
   });
 
@@ -49,6 +53,96 @@ test.describe('Scan with a CV and a job description', () => {
     await checkPage(page, 'scan error');
   });
 });
+
+// The scan must be fully useful when AI is not: the daily budget is spent,
+// or Claude fails (outage, timeout, missing key). AI advice is an extra.
+for (const [state, label] of [
+  ['budget-spent', 'the daily AI budget is spent'],
+  ['down', 'Claude is down'],
+] as const) {
+  test.describe(`Results with no AI: ${label}`, () => {
+    test.beforeEach(async ({ page }) => {
+      expect((await page.request.post(`/__user-check/ai/${state}`)).status()).toBe(200);
+    });
+
+    test('the report is complete and says plainly that AI advice is missing', async ({ page }) => {
+      await scanPasted(page);
+      await expect(page.locator('#aiRestNote')).toBeVisible();
+      await expect(page.locator('#aiRestNote')).toContainText('AI suggestions are not available right now');
+      await expect(page.locator('#aiRestNote')).toContainText('Everything else in this report works without AI');
+      // Everything that needs no AI is there.
+      await expect(page.locator('#scoreNumber')).toHaveText(/\d+%/);
+      await expect(page.locator('#topMissingKeywords')).toBeVisible();
+      await expect(page.locator('#missingKeywords')).not.toBeEmpty();
+      await expect(page.locator('#matchedKeywords')).not.toBeEmpty();
+      await expect(page.locator('#coverLetterPoints .cover-point')).not.toHaveCount(0);
+      await expect(page.locator('#atsFormatting')).not.toBeEmpty();
+      // Nothing claims AI, and the AI card (which would only repeat the
+      // priorities) and its jump link are gone.
+      await expect(page.locator('#aiCard')).toBeHidden();
+      await expect(page.locator('#resultsJump a[href="#aiCard"]')).toBeHidden();
+      await expect(page.locator('#results')).not.toContainText(/AI-powered|Rule-based analysis|temporarily unavailable/);
+      await checkPage(page, `results no AI ${state}`);
+    });
+
+    test('the cover letter writer says it needs AI and what still works', async ({ page, guard }) => {
+      guard.allowConsole.push(/status of 50[03]/);
+      await scanPasted(page);
+      await expect(page.locator('#coverLetterAiNote')).toBeVisible();
+      const button = page.locator('#generateCoverLetterBtn');
+      await button.scrollIntoViewIfNeeded();
+      const call = page.waitForResponse(isApi('/api/generate/cover-letter'));
+      await button.click();
+      expect((await call).status()).toBe(state === 'budget-spent' ? 503 : 500);
+      await expect(page.locator('#coverLetterError')).toContainText('The cover letter key points above work without AI.');
+      await expect(button).toBeEnabled();
+      await checkPage(page, `cover letter no AI ${state}`);
+    });
+
+    test('the PDF report still downloads', async ({ page }) => {
+      await scanPasted(page);
+      const download = page.waitForEvent('download');
+      await page.locator('#downloadReportBtn').click();
+      const path = await (await download).path();
+      const { readFileSync } = await import('node:fs');
+      expect(readFileSync(path).subarray(0, 4).toString()).toBe('%PDF');
+    });
+
+    test('the report email still sends once confirmed', async ({ page, context }) => {
+      const address = `no-ai.${state}.${test.info().project.name}@example.com`;
+      await scanPasted(page);
+      await page.locator('#emailReportBtn').click();
+      await page.locator('#emailInput').fill(address);
+      await page.locator('#sendEmailBtn').click();
+      await expect(page.locator('#emailWaitText')).toContainText(address);
+      const outbox = async () => (await (await page.request.get('/__user-check/outbox')).json()) as any[];
+      const confirm = (await outbox()).find((m) => m.to.includes(address) && /Confirm/.test(m.subject));
+      const token = /confirm-email\?t=([^\s"&]+)/.exec(confirm?.text ?? '')?.[1];
+      expect(token, 'confirm link in the email').toBeTruthy();
+      const inbox = await context.newPage();
+      await inbox.goto(`/confirm-email?t=${token}`);
+      await inbox.getByRole('button').first().click();
+      await expect(inbox.locator('body')).toContainText(/confirmed/i);
+      await inbox.close();
+      await page.bringToFront();
+      await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+      await expect(page.locator('#toastMessage')).toContainText(`Report sent to ${address}`, { timeout: 20_000 });
+      const report = (await outbox()).find((m) => m.to.includes(address) && /Your ResumeRadar Report/.test(m.subject));
+      expect(report?.attachments).toEqual(['ResumeRadar_Report.pdf']);
+    });
+
+    test('the draft writer works again once AI is back, and the note goes', async ({ page }) => {
+      await scanPasted(page);
+      await expect(page.locator('#coverLetterAiNote')).toBeVisible();
+      expect((await page.request.post('/__user-check/ai/ok')).status()).toBe(200);
+      const call = page.waitForResponse(isApi('/api/generate/cover-letter'));
+      await page.locator('#generateCoverLetterBtn').click();
+      expect((await call).status()).toBe(200);
+      await expect(page.locator('#coverLetterBody')).toContainText('Sample reply from the user check');
+      await expect(page.locator('#coverLetterAiNote')).toBeHidden();
+    });
+  });
+}
 
 test.describe('Cover letter', () => {
   test('writes a cover letter from the scan', async ({ page }) => {
