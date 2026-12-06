@@ -34,9 +34,6 @@ on:
     # when GitHub is least busy and nobody is merging.
     - cron: '43 2 * * *'
   workflow_dispatch:
-  # TEMPORARY for the proof runs, removed before review.
-  push:
-    branches: [claude/project-thread-w8fgxg]
 
 permissions:
   contents: read
@@ -79,7 +76,7 @@ jobs:
     # Runs after both, whatever they did, unless the run was cancelled. Only
     # for runs of master: a "Run workflow" on another branch must not open or
     # close master's issue.
-    if: ${{ !cancelled() && (github.ref == 'refs/heads/master' || github.ref == 'refs/heads/claude/project-thread-w8fgxg') }}
+    if: ${{ !cancelled() && github.ref == 'refs/heads/master' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
