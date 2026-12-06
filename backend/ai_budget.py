@@ -63,7 +63,8 @@ def _today_key():
 
 
 def _get_cost_limit():
-    """Daily cost limit in USD. Default $5.00."""
+    """Daily cost limit in USD, from AI_DAILY_COST_LIMIT_USD (5.00 on Render).
+    Falls back to 50.00 when unset or invalid."""
     try:
         return float(os.getenv("AI_DAILY_COST_LIMIT_USD", "50.00"))
     except (ValueError, TypeError):
@@ -71,7 +72,8 @@ def _get_cost_limit():
 
 
 def _get_call_limit():
-    """Daily call count limit. Default 500."""
+    """Daily call count limit, from AI_DAILY_CALL_LIMIT. Falls back to 5000
+    when unset or invalid."""
     try:
         return int(os.getenv("AI_DAILY_CALL_LIMIT", "5000"))
     except (ValueError, TypeError):
