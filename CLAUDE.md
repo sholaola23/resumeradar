@@ -76,7 +76,7 @@ CI (`.github/workflows/ci.yml`) runs on every PR and every push to `master`: a g
 - A/B tests count only anonymous totals in this app's own Redis, with no new analytics tool. Each runs until a minimum number of scans that is set before it starts, and the privacy page must still hold.
 - The files decide the level. `CLAUDE.md`, `REVIEW.md`, `docs/feature-map.md` and any spec file are never level 0, and a docstring-only change keeps its file's level (a docstring in `backend/ai_budget.py` is level 3).
 
-## Claude review
+## Claude and Grok reviews
 
 A comment starting `@claude-qa review` on a PR, from Shola's account (typed, or posted through the Claude GitHub app), runs `.github/workflows/resumeradar-claude-review.yml`. It calls the Claude API through `.github/scripts/claude_review.py` with read-only tools, against the checklist in `.claude/skills/resumeradar-final-review/SKILL.md` read from `master`, never from the PR. It signs in by workload identity federation, so no key is stored. It bills the "ResumeRadar GitHub reviews" workspace, which has a $60 monthly spend limit. Because the workflow and checklist are read from `master`, a change to either only takes effect after merge.
 
@@ -92,4 +92,4 @@ Grok (`@grok-qa review`) posts its verdict from a separate bot account through t
 - The "Live smoke check" run on `master` is red: the deploy failed or is stuck (it never reported the commit), or the release broke a live check. Read the run log; if the site is broken, open a revert PR straight away and tell Shola.
 - `/api/health` shows `"ai_enabled": false`: `ANTHROPIC_API_KEY` is not set (the check only looks for the key, not whether it works), and scans fall back to rule-based suggestions.
 - Users see "This tool is temporarily unavailable due to high demand" (`BUDGET_EXCEEDED_MESSAGE` in `backend/ai_budget.py`): the daily AI budget is spent. A 429 with "Daily limit reached (N per day). Try again tomorrow." means a per-visitor tool limit is spent. Both are the guards working, not bugs to fix by raising limits.
-- A review comment says the review failed (sign-in, spend limit, timeout). What to do next follows "Claude review" in shola-project-run-rules.
+- A review comment says the review failed (sign-in, spend limit, timeout). What to do next follows "Claude review" in shola-project-run-rules. Treat a failed Grok review the same way: report it to Shola, don't retry it.
