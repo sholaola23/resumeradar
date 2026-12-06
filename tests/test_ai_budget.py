@@ -159,6 +159,11 @@ class _RedisTestCase(unittest.TestCase):
         self.redis.flushdb()  # Only our private Unix-socket Redis instance.
         ai_budget.init(self.redis)
         self.addCleanup(ai_budget.init, None)
+        ai_budget._down_until = 0.0
+        self.addCleanup(setattr, ai_budget, '_down_until', 0.0)
+        no_wait = patch.object(ai_budget, '_RETRY_DELAY_SECONDS', 0)
+        no_wait.start()
+        self.addCleanup(no_wait.stop)
         ai_cache.init(None)
         env = patch.dict(os.environ, {'ANTHROPIC_API_KEY': 'fake-test-key',
                                       'AI_DAILY_COST_LIMIT_USD': f'{CAP:.2f}'})
@@ -173,6 +178,9 @@ class _RedisTestCase(unittest.TestCase):
 
     def recorded_cost(self):
         return float(self.redis.get(f'{ai_budget._COST_PREFIX}{ai_budget._today_key()}') or 0)
+
+    def in_flight(self):
+        return float(self.redis.get(f'{ai_budget._INFLIGHT_PREFIX}{ai_budget._today_key()}') or 0)
 
     def recorded_calls(self):
         return int(self.redis.get(f'{ai_budget._BUDGET_PREFIX}{ai_budget._today_key()}') or 0)
@@ -198,6 +206,7 @@ class LoadTest(_RedisTestCase):
         self.assertLessEqual(self.recorded_cost(), CAP + 1e-9)
         self.assertGreaterEqual(self.recorded_cost() + 1e-9, fake.billed,
                                 'the budget recorded less than was billed')
+        self.assertAlmostEqual(self.in_flight(), 0.0, places=6)
         # Once the cap is reached, the next call is refused before Claude.
         sent = fake.sent
         with patch.object(ai_analyzer, 'make_client', fake):
@@ -256,11 +265,53 @@ class ReservationTest(_RedisTestCase):
             self._create(FakeClaude(server_error_rate=1.0))
         self.assertGreater(self.recorded_cost(), 0)
 
-    def test_a_request_turned_away_gives_its_cost_back(self):
+    def test_a_request_turned_away_gives_its_cost_back_and_retries_once(self):
+        fake = FakeClaude(overloaded_rate=1.0)
         with self.assertRaises(APIStatusError):
-            self._create(FakeClaude(overloaded_rate=1.0))
+            self._create(fake)
+        self.assertEqual(fake.sent, 2)
         self.assertEqual(self.recorded_cost(), 0)
-        self.assertEqual(self.recorded_calls(), 1)
+        self.assertEqual(self.recorded_calls(), 2)
+
+    def test_one_overload_then_an_answer(self):
+        fake = FakeClaude()
+        real_create = fake.create
+        calls = []
+
+        def create(**kw):
+            calls.append(1)
+            if len(calls) == 1:
+                raise _status_error(529)
+            return real_create(**kw)
+        fake.create = create
+        self.assertIsNotNone(self._create(fake))
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(self.recorded_calls(), 2)
+        self.assertAlmostEqual(self.in_flight(), 0.0, places=9)
+
+    def test_a_bad_request_is_not_retried(self):
+        calls = []
+
+        def create(**_):
+            calls.append(1)
+            raise _status_error(400)
+        fake = types.SimpleNamespace(messages=types.SimpleNamespace(create=create))
+        with self.assertRaises(APIStatusError):
+            self._create(fake)
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(self.recorded_cost(), 0)
+
+    def test_calls_still_running_do_not_count_as_spent(self):
+        # Worst-case reservations of calls in flight block the cap, but must not
+        # push scans onto the economy model before money is spent.
+        held = [ai_budget.reserve('claude-sonnet-5', 'x' * 20000, 3000) for _ in range(45)]
+        self.assertTrue(all(held))
+        self.assertGreater(self.recorded_cost(), 0.6 * CAP)
+        self.assertEqual(ai_budget.spent_fraction(), 0.0)
+        for r in held:
+            ai_budget.settle(r, 1000, 200)
+        self.assertAlmostEqual(ai_budget.spent_fraction(),
+                               45 * ai_budget._estimate_cost(1000, 200, 'claude-sonnet-5') / CAP, places=9)
 
     def test_a_reply_without_usage_keeps_the_worst_case(self):
         fake = types.SimpleNamespace(messages=types.SimpleNamespace(
@@ -283,6 +334,12 @@ class ReservationTest(_RedisTestCase):
         fake = FakeClaude()
         self.assertIsNone(self._create(fake))
         self.assertEqual(fake.sent, 0)
+        # Later requests are refused at once for a few seconds, not after
+        # another connect timeout each.
+        start = time.monotonic()
+        self.assertIsNone(self._create(fake))
+        self.assertEqual(ai_budget.spent_fraction(), 1.0)
+        self.assertLess(time.monotonic() - start, 0.1)
 
     def test_redis_down_at_startup_refuses_then_recovers(self):
         # The client is made while the server is down, as at a bad boot, and
@@ -292,6 +349,7 @@ class ReservationTest(_RedisTestCase):
         ai_budget.init(client)
         fake = FakeClaude()
         self.assertIsNone(self._create(fake))
+        ai_budget._down_until = 0.0  # skip the few seconds' back-off
         late = _start_redis(sock)
         try:
             self.assertIsNotNone(self._create(fake))
@@ -319,12 +377,12 @@ class NoRedisTest(unittest.TestCase):
         # boot: the budget must keep a client (and so refuse), not drop to None.
         code = ('import app; from backend import ai_budget, ai_ratelimit; '
                 'print(app._redis_client is None, ai_budget._redis is not None, '
-                'ai_ratelimit._redis is not None, ai_budget.reserve("claude-sonnet-5", "hi", 10))')
+                'ai_budget.reserve("claude-sonnet-5", "hi", 10))')
         env = {'PATH': os.environ.get('PATH', ''), 'REDIS_URL': 'redis://127.0.0.1:1/0',
                'PYTHONPATH': REPO}
         out = subprocess.run([sys.executable, '-c', code], cwd=REPO, env=env,
                              capture_output=True, text=True, timeout=120)
-        self.assertEqual(out.stdout.strip().splitlines()[-1], 'True True True None', out.stderr[-2000:])
+        self.assertEqual(out.stdout.strip().splitlines()[-1], 'True True None', out.stderr[-2000:])
 
 
 class SettingsTest(unittest.TestCase):

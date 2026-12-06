@@ -1,6 +1,6 @@
 # ResumeRadar
 
-A free CV checker, live at https://resumeradar.sholastechnotes.com. A job seeker uploads or pastes a CV and pastes a job description. They get a keyword match estimate, matched and missing keywords, AI suggestions, and free cover-letter, bullet and summary tools. It is Shola's personal project.
+A free CV checker, live at https://resumeradar.sholastechnotes.com. A job seeker uploads or pastes a CV and pastes a job description. They get a keyword match estimate, matched and missing keywords, AI suggestions, and a free cover-letter tool (the bullet and summary tools are off with the builder). It is Shola's personal project.
 
 Process (review levels, reviews, merging, feature map) follows shola-project-run-rules. This file adds only what is specific to this repo. If anything here conflicts with that skill, the skill wins: flag the line and fix it in a small PR.
 
@@ -24,7 +24,7 @@ cd tests/user-check && bun install && bun run typecheck && bun x playwright test
 PORT=5011 FLASK_ENV=production .venv/bin/python app.py
 ```
 
-After a local run, scan a sample CV on `/` and check `/build` returns 404. The user check does this and more: the `resumeradar-verify` skill says how to run it, and `docs/feature-map.md` lists every flow and the test that covers it. Its launcher, `tests/user-check/serve.py`, fakes Claude, Resend and Beehiiv, runs a private Redis and refuses any connection off the machine; production never imports it. Tests need no API keys and no Redis service, but `tests/test_repeat_downloads.py` starts its own `redis-server`, so the binary must be installed.
+After a local run, scan a sample CV on `/` and check `/build` returns 404. The user check does this and more: the `resumeradar-verify` skill says how to run it, and `docs/feature-map.md` lists every flow and the test that covers it. Its launcher, `tests/user-check/serve.py`, fakes Claude, Resend and Beehiiv, runs a private Redis and refuses any connection off the machine; production never imports it. Tests need no API keys and no Redis service, but `tests/test_repeat_downloads.py` and `tests/test_ai_budget.py` start their own `redis-server`, so the binary must be installed.
 
 CI (`.github/workflows/ci.yml`) runs on every PR and every push to `master`: a gitleaks secret scan over the commit's history (confirmed-dead findings go in `.gitleaksignore`, each with how it was confirmed), the first three test commands above, and the user check (Playwright at 375px and 1280px with axe), all with no keys.
 

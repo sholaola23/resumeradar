@@ -212,9 +212,9 @@ _beehiiv_semaphore = threading.Semaphore(50)
 # Set REDIS_URL in Render env vars (from Upstash free tier).
 # Falls back to in-memory counting if Redis is unavailable.
 _redis_client = None
-# The AI spend guards keep this client even when Redis is down at startup.
-# redis-py reconnects on the next command, so they count again once Redis is
-# back, and ai_budget refuses AI calls until then instead of running uncapped.
+# The AI budget keeps this client even when Redis is down at startup.
+# redis-py reconnects on the next command, so it counts again once Redis is
+# back, and refuses AI calls until then instead of running uncapped.
 _ai_redis_client = None
 _REDIS_KEY = 'resumeradar:scan_count'
 
@@ -249,7 +249,7 @@ audit_log.init(_redis_client)
 ai_cache.init(_redis_client)
 ai_budget.init(_ai_redis_client)
 ai_metrics.init(_redis_client)
-ai_ratelimit.init(_ai_redis_client)
+ai_ratelimit.init(_redis_client)
 bundle_credits.init(_redis_client)
 funnel_metrics.init(_redis_client)
 feedback.init(_redis_client)
