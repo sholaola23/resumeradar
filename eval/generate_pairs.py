@@ -10,6 +10,7 @@ Run (from the repo root, in a separate venv so production pins stay untouched):
     .venv-eval/bin/python eval/generate_pairs.py check-submit      # second, independent labelling of every pair
     .venv-eval/bin/python eval/generate_pairs.py check-collect     # writes eval/pairs.check.jsonl
     EVAL_SET=fresh ... (any command above)                         # held-out set: every other role, new ads, eval/pairs.fresh.*
+    EVAL_SET=fresh2 ... (any command above)                        # final check: the other half of the roles, eval/pairs.fresh2.*
 
 Credentials come from the environment (ANTHROPIC_API_KEY or an `ant auth login`
 profile). Nothing here reads or prints a key.
@@ -178,14 +179,17 @@ CHECK_MAX_TOKENS = 12000
 
 # EVAL_SET=fresh makes a second, held-out set: every other role, with a new ad
 # and new CVs, written to pairs.fresh.*. It is only ever scored, never tuned on.
-FRESH = os.environ.get("EVAL_SET") == "fresh"
-PREFIX = "pairs.fresh" if FRESH else "pairs"
-BATCH_FILE, CHECK_BATCH_FILE = (".fresh_batch_id", ".fresh_check_batch_id") if FRESH else (".batch_id", ".check_batch_id")
+# EVAL_SET=fresh2 does the same with the other half of the roles, for a final check.
+EVAL_SET = os.environ.get("EVAL_SET", "")
+FRESH = EVAL_SET in ("fresh", "fresh2")
+PREFIX = f"pairs.{EVAL_SET}" if FRESH else "pairs"
+BATCH_FILE, CHECK_BATCH_FILE = (f".{EVAL_SET}_batch_id", f".{EVAL_SET}_check_batch_id") if FRESH else (".batch_id", ".check_batch_id")
+FRESH_ROLES = ROLES[1::2] if EVAL_SET == "fresh2" else ROLES[::2]
 
 
 def build_requests():
     requests = []
-    for slug, title, kind in (ROLES[::2] if FRESH else ROLES):
+    for slug, title, kind in (FRESH_ROLES if FRESH else ROLES):
         prompt = (f"Role: {title} ({kind}).\n"
                   f"Write one job ad for this role and four CVs against it, one of each variant, "
                   f"in this order: {', '.join(VARIANTS)}. Return JSON matching the schema.")

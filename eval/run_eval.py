@@ -7,6 +7,9 @@ labelled band (with TOLERANCE points either side), or when the engine declines
 to score and the label says declining is reasonable. Accuracy is the share of
 pairs that pass. --compare lists every pair that passed in the base run and
 fails now (a regression); the release gate needs +10 points and none.
+Shola agreed (7 Dec) that regressions in the strong_reworded group do not
+block the gate: its labels assume the checker understands paraphrase, and
+master and branch both fail most of it. They are still listed.
 """
 import argparse
 import json
@@ -19,6 +22,7 @@ sys.path.insert(0, str(ROOT))
 from backend import keyword_engine as engine  # noqa: E402
 
 TOLERANCE = 5
+GATE_SKIPS_REGRESSIONS_IN = {"strong_reworded"}
 
 
 def score_pair(pair):
@@ -77,7 +81,9 @@ def main():
         print(f"\nbase {base_acc}% -> now {summary['all']['accuracy']}% ({gain:+} points); regressions: {len(regressions)}")
         for row in regressions:
             print(f"REGRESSION {row['id']} score={row['score']} band={row['band']}")
-        gate = gain >= 10 and not regressions
+        blocking = [row for row in regressions if row["variant"] not in GATE_SKIPS_REGRESSIONS_IN]
+        print(f"regressions that block the gate: {len(blocking)}")
+        gate = gain >= 10 and not blocking
         print("GATE:", "PASS" if gate else "FAIL")
         sys.exit(0 if gate else 1)
 

@@ -20,3 +20,5 @@ eval/.batch_id
 eval/.check_batch_id
 eval/.fresh_batch_id
 eval/.fresh_check_batch_id
+eval/.fresh2_batch_id
+eval/.fresh2_check_batch_id
