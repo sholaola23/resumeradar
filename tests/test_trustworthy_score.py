@@ -294,5 +294,75 @@ class MorePlainWording(unittest.TestCase):
         self.assertNotIn("cash handling", cv("I haven't handled cashing up yet.")["technical_skills"])
 
 
+class QualificationChoicesAndTrades(unittest.TestCase):
+
+    def test_one_certification_from_a_choice_is_enough(self):
+        result = match("CIMA qualified. Budgeting and forecasting. Excel.",
+                       "Essential: CIMA, ACCA or ACA qualified. Budgeting, forecasting and Excel.")
+        self.assertEqual(result["missing_keywords"]["certifications"], [])
+        self.assertEqual(result["category_scores"]["certifications"]["score"], 100)
+
+    def test_a_certification_named_in_parts_counts_once(self):
+        jd = ("Requirements\n- Python, Docker and Linux\n- AWS Certified Solutions Architect - Associate "
+              "or Certified Kubernetes Administrator (CKA)\n- NEBOSH certificate")
+        found = job(jd)
+        self.assertIn(frozenset({"aws certified", "solutions architect", "certified kubernetes", "cka"}),
+                      found["certification_alternatives"])
+        result = match("Python, Docker and Linux. NEBOSH certificate.", jd)
+        # Two requirements (the cloud certificate and NEBOSH), one met.
+        self.assertEqual(result["category_scores"]["certifications"]["score"], 50.0)
+
+    def test_certifications_joined_by_and_are_both_asked_for(self):
+        self.assertEqual(job("IOSH and NEBOSH required.")["certification_alternatives"], [])
+
+    def test_the_electricians_ecs_card_is_its_own_requirement(self):
+        found = job("Essential: JIB/ECS Gold Card, 18th Edition and fault finding.")
+        self.assertIn("ecs card", found["certifications"])
+        self.assertNotIn("ecs", found["technical_skills"])
+
+    def test_inspecting_and_testing_is_one_requirement(self):
+        found = job("Inspecting and testing installations. Fault finding. Consumer unit changes and rewires.")
+        self.assertIn("inspection and testing", found["technical_skills"])
+        self.assertNotIn("testing", found["technical_skills"])
+        self.assertTrue({"consumer units", "rewires", "fault finding"} <= found["technical_skills"])
+
+    def test_teaching_and_design_terms(self):
+        self.assertTrue({"eal", "assessment for learning"} <= job("Pupils with EAL. Use assessment for learning.")["technical_skills"])
+        self.assertNotIn("eal", job("A real deal for the right person.")["technical_skills"])
+        found = job("Work within brand guidelines and prepare print-ready artwork. Adobe After Effects.")["technical_skills"]
+        self.assertTrue({"brand guidelines", "print-ready artwork", "motion graphics"} <= found)
+
+
+class MoreGapsAndPlainWords(unittest.TestCase):
+
+    def test_courses_and_plans_are_not_held_yet(self):
+        lines = {"Currently working towards QTS.": "qts",
+                 "Working through Terraform Associate material.": "terraform",
+                 "Applied for a salaried route leading to QTS.": "qts",
+                 "I'm beginning to learn InDesign.": "indesign",
+                 "I don't have a degree yet.": "degree",
+                 "No experience completing EICRs yet.": "inspection and testing",
+                 "Inspection and testing: working towards the exam.": "inspection and testing"}
+        for line, term in lines.items():
+            with self.subTest(line=line):
+                self.assertNotIn(term, all_terms(cv(line)))
+
+    def test_a_date_range_is_not_presentation_skills(self):
+        self.assertNotIn("presentation", cv("Office Manager, 2021 to present")["soft_skills"])
+        self.assertNotIn("presentation", cv("Office Manager, 2021 – present")["soft_skills"])
+        self.assertIn("presentation", cv("Confident to present to the board.")["soft_skills"])
+
+    def test_office_work_in_plain_words(self):
+        lines = {"Manage the meeting room booking calendar.": "diary management",
+                 "Enter visitor details onto the booking system.": "data entry",
+                 "Confident with Word and Outlook.": "microsoft office",
+                 "I explain things clearly in person and in writing.": "verbal communication",
+                 "Able to manage my own day.": "time management"}
+        for line, term in lines.items():
+            with self.subTest(line=line):
+                self.assertIn(term, all_terms(cv(line)))
+        self.assertIn("written communication", cv("Clear in writing.")["soft_skills"])
+
+
 if __name__ == "__main__":
     unittest.main()
