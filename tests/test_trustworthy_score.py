@@ -269,5 +269,30 @@ class TighterAndWiderTerms(unittest.TestCase):
         self.assertIn("excel", cv("Excel: advanced.")["technical_skills"])
 
 
+class MorePlainWording(unittest.TestCase):
+
+    def test_plain_ways_of_saying_common_requirements(self):
+        lines = {"Dealt with patient complaints calmly.": "complaint handling",
+                 "Handle concerns and complaints from families.": "complaint handling",
+                 "I am kind, organised and patient.": "organizational",
+                 "Liaise with GPs and district nurses.": "communication",
+                 "Work closely alongside care assistants.": "teamwork",
+                 "Calm and friendly telephone manner.": "verbal communication",
+                 "Typing at 45 wpm.": "data entry",
+                 "Level 3 Diploma in Adult Care.": "nvq",
+                 "Kept daily care notes up to date.": "record keeping",
+                 "Did the morning medicine rounds.": "medication administration",
+                 "Use Microsoft Word and Outlook every day.": "microsoft office"}
+        for line, term in lines.items():
+            with self.subTest(line=line):
+                self.assertIn(term, all_terms(cv(line)))
+
+    def test_organised_as_a_verb_is_not_a_trait(self):
+        self.assertNotIn("organizational", cv("Organised the summer fair.")["soft_skills"])
+
+    def test_have_not_handled_is_a_denial(self):
+        self.assertNotIn("cash handling", cv("I haven't handled cashing up yet.")["technical_skills"])
+
+
 if __name__ == "__main__":
     unittest.main()

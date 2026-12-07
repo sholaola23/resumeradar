@@ -382,7 +382,7 @@ TERM_ALIASES = {
     "go": [r"golang"],
     # Non-technical spellings and plain words
     "medication administration": [r"administer(?:ed|ing|s)? (?:\w+ )?(?:medication|medicines)",
-                                  r"medicines? administration", r"medication rounds?"],
+                                  r"medicines? administration", r"medicat(?:ion|ions) rounds?", r"medicines? rounds?", r"drug rounds?"],
     "care planning": [r"care plans?"],
     "clinical observations": [r"news2", r"vital signs", r"(?:patient|clinical) obs"],
     "catheterisation": [r"catheteri[sz]ation", r"catheter care"],
@@ -398,7 +398,8 @@ TERM_ALIASES = {
     "stock control": [r"stock management", r"inventory (?:control|management)", r"stock takes?", r"stocktak(?:e|es|ing)"],
     "cash handling": [r"handl(?:ed|ing|e) cash", r"cashing up", r"till (?:management|work)"],
     "customer service": [r"customer services", r"customer care", r"serv(?:ed|ing) customers"],
-    "complaint handling": [r"handl(?:ed|ing|e) (?:customer )?complaints", r"complaints? handling", r"resolv(?:ed|ing|e) complaints"],
+    "complaint handling": [r"handl(?:ed|ing|e) (?:customer )?complaints", r"complaints? handling", r"resolv(?:ed|ing|e) complaints",
+                           r"deal(?:t|s|ing)? with (?:\w+ ){0,2}complaints", r"handl(?:ed|ing|es?) (?:\w+ ){0,3}complaints"],
     # A bare "rota" is usually a shift pattern ("Monday to Saturday rota"), not planning one.
     "rota planning": [r"(?:plan|build|built|writ|wrote|draw|drew|manag|ran|run|creat|prepar|organi[sz]|set)\w* "
                       r"(?:\w+ ){0,3}rotas?", r"rotas? (?:planning|management|building)", r"rota planner",
@@ -412,7 +413,7 @@ TERM_ALIASES = {
     "accounts payable": [r"purchase ledger", r"\bap\b(?= (?:and|&) ar)"],
     "accounts receivable": [r"sales ledger", r"credit control"],
     "auto-enrolment": [r"auto[- ]enrol(?:ment|led)?", r"pension enrolment"],
-    "microsoft office": [r"ms office", r"office 365", r"microsoft 365", r"microsoft word and excel"],
+    "microsoft office": [r"ms office", r"office 365", r"microsoft 365", r"microsoft (?:word|outlook|excel|powerpoint)"],
     "minute taking": [r"tak(?:e|ing|en) minutes", r"took minutes"],
     "diary management": [r"manag(?:ed|ing|e) (?:\w+ )?diar(?:y|ies)", r"calendar management"],
     "recruitment": [r"talent acquisition", r"end[- ]to[- ]end recruiting"],
@@ -455,7 +456,8 @@ TERM_ALIASES = {
     "anti-money laundering": [r"anti money laundering", r"\baml\b"],
     "immediate life support": [r"\bils\b"],
     "psm": [r"professional scrum master"],
-    "record keeping": [r"record[- ]keeping", r"(?:kept|keep|keeping|maintain\w*) (?:accurate |clear |up-to-date )?records"],
+    "record keeping": [r"record[- ]keeping", r"(?:kept|keep|keeping|maintain\w*) (?:accurate |clear |up-to-date )?records",
+                       r"(?:care|daily|clinical|visit|case|patient|medication) (?:records|notes)"],
     "performance tuning": [r"query (?:tuning|optimi[sz]ation)", r"tun(?:ed|ing|e) (?:\w+ ){0,2}queries"],
     "high availability": [r"\bha\b(?= (?:clusters?|setup|pairs?))"],
     # Registrations and certificates
@@ -470,21 +472,28 @@ TERM_ALIASES = {
     "driving licence": [r"full (?:uk )?(?:driving )?licen[cs]e", r"driving licen[cs]e"],
     "csm": [r"certified scrum ?master", r"scrum master certif\w*"],
     # Soft skills in plain words
-    "teamwork": [r"team ?work(?:ing)?", r"team player", r"work(?:ed|ing|s)? (?:closely |well )?(?:with|in|as part of|alongside) (?:a |the |my |our )?(?:\w+ ){0,2}team"],
+    "teamwork": [r"team ?work(?:ing)?", r"team player", r"work(?:ed|ing|s)? (?:closely |well )?(?:with|in|as part of|alongside) (?:a |the |my |our )?(?:\w+ ){0,3}team",
+                 r"work(?:ed|ing|s)? (?:closely )?alongside"],
     "problem solving": [r"problem[- ]solv\w*", r"solv(?:ed|ing|e) (?:\w+ ){0,2}problems", r"sort(?:ed|ing) out (?:\w+ ){0,2}problems"],
     "attention to detail": [r"detail[- ]oriented", r"eye for detail", r"careful and accurate", r"meticulous", r"high (?:level|degree) of accuracy"],
-    "leadership": [r"led (?:a |the )?(?:\w+ )?team", r"lead(?:ing|s)? (?:a |the )?(?:\w+ )?team", r"team lead(?:er)?",
+    "leadership": [r"led (?:a |the )?(?:\w+ )?team", r"ran (?:a |the )?(?:\w+ ){0,2}team", r"lead(?:ing|s)? (?:a |the )?(?:\w+ )?team", r"team lead(?:er)?",
                    r"manag(?:ed|ing|e) (?:a |the )?team", r"supervis(?:ed|ing|e) (?:a |the )?(?:\w+ )?(?:team|staff)", r"line manag\w+"],
     "stakeholder management": [r"manag(?:ed|ing|e) stakeholders", r"stakeholder (?:engagement|relationships|liaison)"],
     "analytical": [r"analy[sz](?:ed|ing|e|is) (?:\w+ ){0,2}data", r"data analysis"],
-    "organizational": [r"organi[sz]ational", r"well[- ]organi[sz]ed", r"organi[sz]ation skills"],
+    "organizational": [r"organi[sz]ational", r"well[- ]organi[sz]ed", r"organi[sz]ation skills",
+                       # "kind, organised and calm", "keep the diary organised"; not "organised the event"
+                       r"organi[sz]ed(?=\s*(?:[,.;)]|and\b|$))"],
     "prioritization": [r"prioriti[sz](?:ed|ing|e|ation)"],
     "decision making": [r"decision[- ]making"],
     "cross-functional": [r"cross functional", r"multi[- ]disciplinary"],
     "results-driven": [r"results driven"],
     "time management": [r"manag(?:ed|ing|e) (?:my |own |their )?time", r"meet(?:ing)? (?:tight )?deadlines"],
     "customer facing": [r"customer[- ]facing", r"front of house", r"public[- ]facing"],
-    "communication": [r"communicat\w*"],
+    "communication": [r"communicat\w*", r"liais(?:e|ed|es|ing) with"],
+    "verbal communication": [r"(?:tele)?phone manner"],
+    "data entry": [r"\d+ ?wpm", r"typing speed"],
+    # NVQs were replaced by QCF and RQF diplomas at the same levels.
+    "nvq": [r"(?:qcf|rqf) (?:level|diploma)", r"level [1-4] diploma in"],
 }
 _ALIAS_PATTERNS = {term: re.compile(r"(?<!\w)(?:" + "|".join(aliases) + r")(?!\w)", re.IGNORECASE)
                    for term, aliases in TERM_ALIASES.items()}
@@ -1201,7 +1210,7 @@ def _positive_evidence(text):
     prefix = (r"\b(?:no|without|lack(?:s|ed|ing)?)\s+" + kind + r"(?:" + experience + r"\s+(?:in|with|of)\s+)?"
               r"|\b(?:never|haven['’]t|hasn['’]t|have\s+not|has\s+not|do\s+not|don['’]t|doesn['’]t|did\s+not|"
               r"didn['’]t|not\s+yet|yet\s+to)\s+(?:yet\s+)?(?:used?|worked\s+with|learned|known|know|written|"
-              r"write|done|held|hold|had|been\s+trained\s+in)\s+" + article +
+              r"write|done|held|hold|had|handled|managed|been\s+trained\s+in)\s+" + article +
               r"|\b(?:did|does|do)\s+not\s+(?:include|involve|cover)\s+" + article +
               r"|\bnot\s+(?:yet\s+)?(?:familiar|experienced|proficient|trained|qualified|confident)\s+(?:in|with)\s+"
               r"|\bnot\s+(?:yet\s+)?(?:using|under)\s+"
