@@ -523,6 +523,84 @@ def _strip_jd_boilerplate(text):
     return text
 
 
+# Job ad sections. A term the ad only names when describing the employer, the
+# perks or how to apply ("send your CV to our recruitment team", "progression
+# to team leader") is not something the job asks for. A term named only under
+# "Desirable" is asked for, but less firmly than an essential one.
+_COMPANY_HEADING = re.compile(
+    r"about (?:us|the (?:company|business|organisation|organization|trust|practice|employer))|"
+    r"who we are|what we (?:can )?offer|what you(?:['’]ll| will) get|what['’]?s in it for you|"
+    r"(?:the |our )?benefits|perks|why (?:join|work)\b.*|our (?:offer|story|values|culture|company)|"
+    r"how to apply|to apply|the package|(?:salary|pay|rewards?) (?:and|&) benefits|rewards?")
+_ABOUT_EMPLOYER = re.compile(r"About [A-Z][\w&'’ -]*")  # "About Halden Logistics"
+_DESIRABLE_HEADING = re.compile(
+    r"(?:\w+ )?(?:desirable|nice[ -]to[ -]haves?|bonus points?|preferred)(?: \w+){0,2}|"
+    r"it would be (?:a )?(?:plus|great|nice|good) (?:if|to have)(?: \w+){0,3}|"
+    r"(?:also )?(?:helpful|advantageous|beneficial)(?: but not essential)?")
+_ROLE_HEADING = re.compile(
+    r"(?:(?:key|main|your|the|essential|required|minimum|core) )?"
+    r"(?:responsibilities|duties|requirements|role|skills|experience|qualifications|criteria)"
+    r"(?: (?:and|&) (?:responsibilities|duties|requirements|skills|experience|qualifications|knowledge|attributes))?|"
+    r"essential|about (?:you|the role|the job|this role|the team)|"
+    r"what you(?:['’]ll| will) (?:do|be doing|bring|need)|who you are|you will|you(?:['’]ll| will) need|"
+    r"person specification|the ideal candidate|what we(?:['’]re| are) looking for|what we need(?: from you)?|"
+    r"must[ -]haves?|role overview|the job")
+_APPLY_LINE = re.compile(r"\s*(?:to apply|how to apply|apply (?:now|today|online|by|with|through|via)|"
+                         r"send (?:your|us your|a) cv)\b", re.IGNORECASE)
+
+
+def _heading_kind(line):
+    """"company", "desirable" or "role" for a heading line; None for any other line."""
+    text = re.sub(r"^\s*#+\s*|[\s:*#]+$", "", line).strip()
+    if not text or len(text) > 60 or text[0] in "-•*–" or text[-1] in ".!?" or len(text.split()) > 8:
+        return None
+    lower = text.lower()
+    if _DESIRABLE_HEADING.fullmatch(lower):
+        return "desirable"
+    if _ROLE_HEADING.fullmatch(lower):
+        return "role"
+    if _COMPANY_HEADING.fullmatch(lower) or _ABOUT_EMPLOYER.fullmatch(text):
+        return "company"
+    return None
+
+
+def _job_section_kinds(text):
+    """(start, end, kind) for each part of a job ad that is not a plain requirement.
+
+    kind is "company" (who the employer is, the perks, how to apply) or
+    "desirable". The paragraphs between the title and the first heading are
+    about the employer when the ad goes on to set out its requirements under
+    headings. Plain ads without such headings are left alone.
+    """
+    lines, position = [], 0
+    for line in text.splitlines(keepends=True):
+        lines.append((position, position + len(line), line))
+        position += len(line)
+    kinds = [_heading_kind(line) for _, _, line in lines]
+    if "role" not in kinds and "desirable" not in kinds:
+        return [(start, end, "company") for (start, end, line), kind in zip(lines, kinds)
+                if kind is None and _APPLY_LINE.match(line)]
+    sections, current, seen_heading = [], "company", False
+    for index, ((start, end, line), kind) in enumerate(zip(lines, kinds)):
+        if kind:
+            current, seen_heading = kind, True
+            continue
+        if not seen_heading and index == 0:
+            continue  # the job title
+        if _APPLY_LINE.match(line):
+            sections.append((start, end, "company"))
+        elif current != "role":
+            sections.append((start, end, current))
+    return sections
+
+
+def _section_of(span, sections):
+    for start, end, kind in sections:
+        if start <= span[0] < end:
+            return kind
+    return "role"
+
+
 ACTION_VERBS = {
     "led", "managed", "developed", "designed", "implemented", "built",
     "created", "launched", "delivered", "improved", "optimized", "reduced",
@@ -656,10 +734,26 @@ def _extract(text, *, strict=False):
         for key in _covered_terms(all_spans, lower):
             found[key[0]].discard(key[1])
             evidence.pop(key, None)
+            all_spans.pop(key, None)
+        sections = _job_section_kinds(original)
+        found["desirable"] = set()
+        for key, spans in all_spans.items():
+            kinds = {_section_of(span, sections) for span in spans}
+            if kinds == {"company"}:
+                found[key[0]].discard(key[1])
+                evidence.pop(key, None)
+            elif "role" not in kinds:
+                found["desirable"].add(key[1])
 
     for edu in EDUCATION_KEYWORDS:
         if _education_in_text(edu, lower, strict=strict):
             found["education"].add(edu)
+            if strict:
+                kinds = {_section_of(span, sections) for span in _job_education_spans(edu, lower)}
+                if kinds == {"company"}:
+                    found["education"].discard(edu)
+                elif kinds and "role" not in kinds:
+                    found["desirable"].add(edu)
     if strict:
         found["education_alternatives"] = _field_alternatives(lower)
 
@@ -717,9 +811,13 @@ def _keyword_patterns(keyword, *, use_stemming=True):
     if use_stemming:
         # Stem variations for common word forms, e.g. "collaboration"
         # matches "collaborate", "collaborated", "collaborating"
-        stem = keyword.rstrip('esiond').rstrip('at').rstrip('ing')
+        # Only the last word takes another form, and only when at least four
+        # letters of it are left: "first aid" must not become "first a..."
+        # and match "first paid role".
+        head, _, last = keyword.rpartition(' ')
+        stem = last.rstrip('esiond').rstrip('at').rstrip('ing')
         if len(stem) >= 4:
-            patterns.append(r'\b' + re.escape(stem) + r'\w*\b')
+            patterns.append(r'\b' + re.escape((head + ' ' if head else '') + stem) + r'\w*\b')
     return patterns
 
 
@@ -845,6 +943,11 @@ def _expand_education(keywords):
     return expanded
 
 
+# How much a term listed only under "Desirable" counts against an essential one.
+DESIRABLE_WEIGHT = 0.75
+SMALL_CATEGORY_TERMS = 3
+
+
 def calculate_match(resume_keywords, job_keywords):
     """
     Calculate match percentage between resume and job description keywords.
@@ -865,6 +968,8 @@ def calculate_match(resume_keywords, job_keywords):
 
     total_job_keywords = 0
     total_matched = 0
+    desirable = job_keywords.get("desirable", set())
+    asked_weight = {}  # how many terms each category asks for, desirable ones counted at their weight
 
     # Weight categories differently (technical skills matter most for ATS)
     weights = {
@@ -937,14 +1042,19 @@ def calculate_match(resume_keywords, job_keywords):
         missing = job_set - resume_set
         extra = resume_set - job_set
 
+        # A term the ad lists only as desirable counts for less than an essential one.
+        def weight(terms):
+            return sum(DESIRABLE_WEIGHT if term in desirable else 1 for term in terms)
+        raw_ratio = weight(matched) / weight(job_set)
+        asked_weight[category] = weight(job_set)
+
         # Use a curved scoring formula for technical skills
         # This prevents the score from being too punishing when job descriptions
         # list 30+ specific technologies (nobody knows them all)
         if category == "technical_skills" and len(job_set) > 8:
-            raw_ratio = len(matched) / len(job_set)
             category_score = min(100, (raw_ratio ** 0.7) * 100)
         else:
-            category_score = (len(matched) / len(job_set)) * 100 if job_set else 100
+            category_score = raw_ratio * 100
 
         results["category_scores"][category] = {
             "score": round(category_score, 1),
@@ -970,7 +1080,12 @@ def calculate_match(resume_keywords, job_keywords):
                 for group in job_keywords.get("education_alternatives", [])
                 if len(group & original_job_edu) > 1)
             orig_matched = len(edu_matched_display)
-            category_score = (orig_matched / orig_total * 100) if orig_total else 100
+            # Missing qualifications the ad only lists as desirable count for less.
+            share = (sum(DESIRABLE_WEIGHT if term in desirable else 1 for term in edu_missing_display) /
+                     len(edu_missing_display)) if edu_missing_display else 1
+            asked = orig_matched + (orig_total - orig_matched) * share
+            category_score = (orig_matched / asked * 100) if asked else 100
+            asked_weight[category] = asked
             results["category_scores"][category] = {
                 "score": round(category_score, 1),
                 "matched": orig_matched,
@@ -991,8 +1106,11 @@ def calculate_match(resume_keywords, job_keywords):
 
     for category, data in results["category_scores"].items():
         if data["total"] > 0:
-            weighted_score += data["score"] * data["weight"]
-            total_weight += data["weight"]
+            # A category the ad names only one or two terms in counts for less,
+            # so one missing certificate cannot outweigh ten matched skills.
+            weight = data["weight"] * min(1, asked_weight.get(category, data["total"]) / SMALL_CATEGORY_TERMS)
+            weighted_score += data["score"] * weight
+            total_weight += weight
 
     if total_weight > 0:
         results["overall_score"] = round(weighted_score / total_weight, 1)
@@ -1041,10 +1159,17 @@ def _positive_evidence(text):
     words += [alias for aliases in TERM_ALIASES.values() for alias in aliases]  # "No K8s experience"
     term = r'(?<!\w)(?:' + '|'.join(words) + r')(?!\w)'
     terms = term + r'(?:\s*(?:,\s*(?:or\s+|and\s+)?|and\s+|or\s+|/)\s*' + term + r')*'
-    experience = r'(?:experience|expertise|knowledge|proficiency|familiarity|skills?|certification)'
-    prefix = (r"\b(?:no|without|lack(?:s|ed|ing)?)\s+(?:" + experience + r"\s+(?:in|with|of)\s+)?"
-              r"|\b(?:never|haven['’]t|hasn['’]t|do\s+not|don['’]t|doesn['’]t)\s+(?:used?|worked\s+with|learned|known|know)\s+"
-              r"|\bnot\s+(?:familiar|experienced|proficient)\s+(?:in|with)\s+")
+    experience = r'(?:experience|expertise|knowledge|proficiency|familiarity|exposure|skills?|certification)'
+    # "no hands-on Git experience", "no commercial SwiftUI yet"
+    kind = r"(?:(?:hands[- ]on|commercial|professional|practical|production|direct|formal|prior|real)\s+)*"
+    article = r"(?:(?:an?|any|the)\s+)?"
+    prefix = (r"\b(?:no|without|lack(?:s|ed|ing)?)\s+" + kind + r"(?:" + experience + r"\s+(?:in|with|of)\s+)?"
+              r"|\b(?:never|haven['’]t|hasn['’]t|have\s+not|has\s+not|do\s+not|don['’]t|doesn['’]t|did\s+not|"
+              r"didn['’]t|not\s+yet|yet\s+to)\s+(?:yet\s+)?(?:used?|worked\s+with|learned|known|know|written|"
+              r"write|done|held|hold|had|been\s+trained\s+in)\s+" + article +
+              r"|\b(?:did|does|do)\s+not\s+(?:include|involve|cover)\s+" + article +
+              r"|\bnot\s+(?:yet\s+)?(?:familiar|experienced|proficient|trained|qualified|confident)\s+(?:in|with)\s+"
+              r"|\bnot\s+(?:yet\s+)?(?:using|under)\s+")
     # Blank with spaces of the same length, so positions still line up with the CV.
     blank = lambda match: ' ' * len(match.group(0))
     text = re.sub(r'(?:' + prefix + r')' + terms + r'(?:\s+' + experience + r')?', blank, text, flags=re.I)

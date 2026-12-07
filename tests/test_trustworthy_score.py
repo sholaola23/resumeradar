@@ -179,5 +179,65 @@ class WhyEachTermCounts(unittest.TestCase):
         self.assertEqual(self.why["education"]["bachelor"]["how"], "equivalent qualification")
 
 
+class JobAdSections(unittest.TestCase):
+    """Terms the ad only uses about the employer, the perks or applying are not asked for."""
+
+    AD = ("Warehouse Operative\n"
+          "Ferncombe Freight is a family firm running route planning and freight for local shops.\n\n"
+          "Responsibilities\n- Run the picking and packing team\n- Keep stock control accurate\n\n"
+          "Essential requirements\n- Forklift licence\n- Health and safety knowledge\n\n"
+          "Desirable\n- SAP experience\n- First aid certificate\n\n"
+          "What we offer\nA clear path to leadership roles and a free first aid course.\n\n"
+          "To apply, send your CV to our recruitment team.")
+
+    def test_employer_blurb_benefits_and_apply_line_are_not_requirements(self):
+        terms = all_terms(job(self.AD))
+        self.assertFalse({"freight", "route planning", "leadership", "recruitment"} & terms)
+        self.assertTrue({"picking and packing", "stock control", "forklift", "health and safety"} <= terms)
+
+    def test_a_term_also_named_as_a_requirement_still_counts(self):
+        ad = self.AD.replace("- Forklift licence", "- Forklift licence\n- Experience with freight paperwork")
+        self.assertIn("freight", job(ad)["technical_skills"])
+
+    def test_desirable_only_terms_are_marked(self):
+        found = job(self.AD)
+        self.assertEqual({"sap", "first aid"}, found["desirable"])
+
+    def test_missing_a_desirable_term_costs_less_than_an_essential_one(self):
+        base = "Forklift licence. Picking and packing, stock control, health and safety. First aid."
+        without_desirable = match(base + " SAP.", self.AD)["overall_score"]
+        missing_desirable = match(base, self.AD)["overall_score"]
+        missing_essential = match(base.replace("stock control, ", "") + " SAP.", self.AD)["overall_score"]
+        self.assertGreater(without_desirable, missing_desirable)
+        self.assertGreater(missing_desirable, missing_essential)
+
+    def test_plain_ad_without_headings_is_read_as_before(self):
+        ad = "Store manager. We run freight for our shops. Stock control, rota planning and KPIs."
+        self.assertIn("freight", job(ad)["technical_skills"])
+
+
+class WordFormsAndDenials(unittest.TestCase):
+
+    def test_two_word_terms_only_change_their_last_word(self):
+        self.assertNotIn("first aid", cv("Looking for my first paid role.")["certifications"])
+        self.assertIn("first aid", cv("First aid at work, 2024.")["certifications"])
+        self.assertIn("problem solving", cv("Good at problem solver tasks.")["soft_skills"])
+
+    def test_more_ways_of_saying_a_skill_is_missing(self):
+        lines = {"No hands-on Git experience yet.": "git",
+                 "Not yet trained in moving and handling.": "moving and handling",
+                 "My last job did not include personal care.": "personal care",
+                 "I do not yet hold a full driving licence.": "driving licence",
+                 "Have not used Docker yet.": "docker",
+                 "Our files are not under version control.": "version control"}
+        for line, term in lines.items():
+            with self.subTest(line=line):
+                self.assertNotIn(term, all_terms(cv(line)))
+
+    def test_positive_mentions_still_count(self):
+        self.assertIn("git", cv("Not only Git but also Docker.")["technical_skills"])
+        self.assertIn("docker", cv("Shipped with no downtime using Docker.")["technical_skills"])
+
+
 if __name__ == "__main__":
     unittest.main()
