@@ -314,7 +314,7 @@ ROLE_SKILLS = {
     "information governance", "data quality", "record keeping", "anti-money laundering",
     "performance tuning", "backup and recovery", "high availability", "replication",
     "consumer units", "rewires", "brand guidelines", "print-ready artwork", "motion graphics",
-    "assessment for learning", "eal",
+    "assessment for learning", "eal", "batch cooking", "cis", "making tax digital",
 }
 TECHNICAL_SKILLS |= ROLE_SKILLS
 
@@ -344,7 +344,7 @@ KEYWORD_DISPLAY.update({
     "mental capacity act": "Mental Capacity Act", "care act": "Care Act", "children act": "Children Act",
     "land registry": "Land Registry", "18th edition": "18th Edition",
     "swiftui": "SwiftUI", "uikit": "UIKit", "xctest": "XCTest", "xcode": "Xcode", "objective-c": "Objective-C",
-    "core data": "Core Data", "eal": "EAL", "jetpack compose": "Jetpack Compose", ".net": ".NET", "asp.net": "ASP.NET",
+    "core data": "Core Data", "eal": "EAL", "cis": "CIS", "making tax digital": "Making Tax Digital", "jetpack compose": "Jetpack Compose", ".net": ".NET", "asp.net": "ASP.NET",
     "entity framework": "Entity Framework", "xunit": "xUnit", "nunit": "NUnit", "junit": "JUnit",
     "mockito": "Mockito", "maven": "Maven", "gradle": "Gradle", "sql server": "SQL Server", "t-sql": "T-SQL",
     "ssis": "SSIS", "ssrs": "SSRS", "openapi": "OpenAPI", "wordpress": "WordPress", "burp suite": "Burp Suite",
@@ -384,9 +384,10 @@ TERM_ALIASES = {
     "soc 2": [r"soc2", r"soc ii"],
     "go": [r"golang"],
     # Non-technical spellings and plain words
-    "medication administration": [r"administer(?:ed|ing|s)? (?:\w+ )?(?:medication|medicines)",
+    "medication administration": [r"administer(?:ed|ing|s)? (?:\w+ ){0,3}(?:medications?|medicines)",
                                   r"medicines? administration", r"medicat(?:ion|ions) rounds?", r"medicines? rounds?", r"drug rounds?"],
     "care planning": [r"care plans?"],
+    "patient records": [r"patient record", r"(?:electronic|health) records? (?:system|of patients)"],
     "clinical observations": [r"news2", r"vital signs", r"(?:patient|clinical) obs"],
     "catheterisation": [r"catheteri[sz]ation", r"catheter care"],
     "moving and handling": [r"manual handling of (?:patients|people|service users)", r"hoist(?:ing)?"],
@@ -434,7 +435,9 @@ TERM_ALIASES = {
     "subcontractor management": [r"manag(?:ed|ing|e) (?:\w+ )?(?:sub-?contractors|trades)"],
     "cdm": [r"construction \(design and management\)", r"cdm 2015"],
     "sdlt": [r"stamp duty(?: land tax)?"],
-    "multi-agency working": [r"multi[- ]agency", r"partner agencies"],
+    "multi-agency working": [r"multi[- ]agency", r"partner agencies",
+                             r"work(?:ed|ing)? (?:closely )?with (?:\w+,? ){0,4}(?:police|health visitors|school nurses|"
+                             r"social workers|other agencies)"],
     "case management": [r"caseloads?", r"case files?"],
     "lead generation": [r"generat(?:ed|ing|e) leads", r"prospecting"],
     "account management": [r"manag(?:ed|ing|e) (?:\w+ )?accounts", r"account manager"],
@@ -467,6 +470,8 @@ TERM_ALIASES = {
     "print-ready artwork": [r"print[- ]ready (?:artwork|files|pdfs?)", r"artwork for print"],
     "motion graphics": [r"after effects"],
     "assessment for learning": [r"\bafl\b", r"formative assessment"],
+    "batch cooking": [r"batch[- ]cook(?:ed|ing|s)?"],
+    "making tax digital": [r"\bmtd\b"],
     "ecs card": [r"(?:jib\s*/\s*)?ecs (?:gold |black |white |blue )?card"],
     "psm": [r"professional scrum master"],
     "record keeping": [r"record[- ]keeping", r"(?:kept|keep|keeping|maintain\w*) (?:accurate |clear |up-to-date )?records",
@@ -496,14 +501,14 @@ TERM_ALIASES = {
     "organizational": [r"organi[sz]ational", r"well[- ]organi[sz]ed", r"organi[sz]ation skills",
                        # "kind, organised and calm", "keep the diary organised"; not "organised the event"
                        r"organi[sz]ed(?=\s*(?:[,.;)]|and\b|$))"],
-    "prioritization": [r"prioriti[sz](?:ed|ing|e|ation)"],
+    "prioritization": [r"prioriti[sz](?:ed|ing|e|ation)", r"balanc(?:ed|ing|e) (?:\w+ ){0,6}(?:deadlines|priorities|workloads?)"],
     "decision making": [r"decision[- ]making"],
     "cross-functional": [r"cross functional", r"multi[- ]disciplinary"],
     "results-driven": [r"results driven"],
     "time management": [r"manag(?:ed|ing|e) (?:my |own |their )?time", r"meet(?:ing)? (?:tight )?deadlines",
                         r"manag(?:ed|ing|e) (?:my|your|their) own (?:day|time|diary)"],
     "customer facing": [r"customer[- ]facing", r"front of house", r"public[- ]facing"],
-    "communication": [r"communicat\w*", r"liais(?:e|ed|es|ing) with"],
+    "communication": [r"communicat\w*", r"liais(?:e|ed|es|ing) with", r"difficult conversations"],
     "verbal communication": [r"(?:tele)?phone manner", r"in person"],
     "written communication": [r"in writing"],
     "data entry": [r"\d+ ?wpm", r"typing speed",
@@ -693,6 +698,17 @@ _CASE_SENSITIVE_TERMS = {
     "sage": re.compile(r"\bSage\b"),
     "sap": re.compile(r"\bSAP\b"),
     "core data": re.compile(r"\bCore Data\b"),
+    # Go the language, not "go" the verb: "Golang", or "Go" written next to
+    # other languages or as a programming skill ("Python, Go", "Go services").
+    "go": re.compile(r"(?i:\bgolang\b)|\bGo\b(?=\s*(?:[,/)]|and\b|or\b|developer|engineer|programming|language|"
+                     r"code|coding|services|microservices|modules|routines|backend))|(?<=[,/(] )Go\b|(?<=[,/(])Go\b|"
+                     r"(?<=and )Go\b|(?<=or )Go\b|(?<=in )Go\b(?=\s*[,.;)\n])"),
+    # Chef the configuration tool only next to its peers, not "Chef de Partie".
+    "chef": re.compile(r"\bChef\b(?=[^.\n]{0,60}\b(?:Puppet|Ansible|Salt|SaltStack|Terraform|cookbooks?|"
+                       r"configuration management)\b)|(?<=Puppet, )Chef\b|(?<=Puppet or )Chef\b|(?<=Puppet and )Chef\b|"
+                       r"(?<=Ansible, )Chef\b|(?<=Ansible or )Chef\b|(?<=Ansible and )Chef\b|(?<=Puppet/)Chef\b|"
+                       r"(?<=Ansible/)Chef\b|(?i:\bchef infra\b)"),
+    "cis": re.compile(r"\bCIS\b|(?i:\bconstruction industry scheme\b)"),
     "eal": re.compile(r"\bEAL\b|(?i:\benglish as an additional language\b)"),
     "crest": re.compile(r"\bCREST\b"),
     # ECS is also the electricians' ECS card, not only AWS's container service.
@@ -771,6 +787,11 @@ def _extract(text, *, strict=False):
     lower = text.lower()
     if not strict:
         lower = _positive_evidence(lower)
+        if len(original) == len(lower):
+            # Blank the same denied stretches in the cased copy, so "no
+            # experience with Sage 50" does not count for case-sensitive terms.
+            original = "".join(" " if low == " " and not orig.isspace() else orig
+                               for orig, low in zip(original, lower))
 
     found = {
         "technical_skills": set(),
@@ -1300,15 +1321,27 @@ def _positive_evidence(text):
               r"|(?<!machine\s)(?<!deep\s)\b(?:currently\s+)?(?:learning|studying)\s*:?\s+"
               r"|\b(?:working|work)\s+(?:towards|through)\s+" + article + r"(?:\w+\s+)?"
               r"|\b(?:route|course|programme|training)\s+leading\s+to\s+" + article +
-              r"|\bbuild(?:ing)?\s+up\s+(?:my|more|some)\s+")
+              r"|\bbuild(?:ing)?\s+up\s+(?:my|more|some)\s+"
+              # A career change names where the person is heading, not what they have done.
+              r"|\b(?:moving|move|transition(?:ing)?|switching|retraining)\s+(?:into|to|as)\s+" + article +
+              r"|\b(?:will\s+|plan\s+to\s+)?apply(?:ing)?\s+for\s+(?:(?:my|a|an|the)\s+)?"
+              r"|\bwould\s+welcome\s+" + article + r"(?:funded\s+)?")
     # Blank with spaces of the same length, so positions still line up with the CV.
     blank = lambda match: ' ' * len(match.group(0))
+    # A qualification still being studied for is not held yet:
+    # "MA Social Work (in progress, due 2025)", "Diploma (due to finish June 2025)".
+    text = re.sub(r"[^.;\n]*\b(?:in progress|due to (?:finish|complete|end)|expected (?:in )?(?:\w+ )?\d{4}|"
+                  r"due (?:in )?(?:\w+ )?\d{4})\b[^.;\n]*", blank, text, flags=re.I)
     # "2023 – present" is a date range, not presentation skills.
     text = re.sub(r"(?<=\d)\s*(?:[–—-]|to)\s*present\b", blank, text, flags=re.I)
     text = re.sub(r'(?:' + prefix + r')' + terms + r'(?:\s+' + experience + r')?', blank, text, flags=re.I)
     suffix = (r"(?:\s*[:—-]?\s*(?:no\s+" + experience + r"|not\s+(?:known|used|learned)|not\s+yet)\b"
               r"|\s*:\s*(?:none|limited|minimal|working\s+towards)\b)")  # "Testing: limited so far"
-    return re.sub(terms + suffix, blank, text, flags=re.I)
+    text = re.sub(terms + suffix, blank, text, flags=re.I)
+    # "I have not yet held a site role or managed trades": everything up to
+    # the end of that clause is something the person has not done.
+    return re.sub(r"\b(?:have\s+not|haven['’]t|has\s+not|hasn['’]t|(?:do|does)\s+not\s+yet|(?:don|doesn)['’]t\s+yet|"
+                  r"not\s+yet|did\s+not|didn['’]t)\b[^.;\n]*?(?=[.;\n]|,\s*but\b|$)", blank, text, flags=re.I)
 
 
 # A list introduced as examples ("monitoring tools (A, B, C)", "such as A, B")

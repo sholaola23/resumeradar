@@ -364,5 +364,62 @@ class MoreGapsAndPlainWords(unittest.TestCase):
         self.assertIn("written communication", cv("Clear in writing.")["soft_skills"])
 
 
+class LanguageNamesAndCareerChanges(unittest.TestCase):
+
+    def test_go_the_language_not_the_verb(self):
+        for line in ("Python, Go and Rust.", "Golang services.", "Experience with Go and Kafka.", "Write Go microservices."):
+            with self.subTest(line=line):
+                self.assertIn("go", job(line)["technical_skills"])
+        for line in ("Ready to go the extra mile.", "Go above and beyond for guests.", "Grab-and-go food.",
+                     "A go-to person for the team."):
+            with self.subTest(line=line):
+                self.assertNotIn("go", job(line)["technical_skills"])
+                self.assertNotIn("go", cv(line)["technical_skills"])
+
+    def test_chef_the_tool_only_next_to_its_peers(self):
+        self.assertNotIn("chef", job("Chef de Partie for a busy kitchen.")["technical_skills"])
+        self.assertNotIn("chef", cv("Head Chef, Riverside Kitchen.")["technical_skills"])
+        self.assertIn("chef", job("Ansible, Puppet or Chef.")["technical_skills"])
+        self.assertIn("chef", cv("Wrote Chef cookbooks for 40 servers.")["technical_skills"])
+
+    def test_the_whole_clause_after_have_not_yet(self):
+        found = all_terms(cv("I have not yet held a site role or managed trades directly. Built rotas weekly."))
+        self.assertNotIn("subcontractor management", found)
+        self.assertIn("rota planning", found)
+        self.assertFalse({"venepuncture", "cannulation"} & all_terms(cv("Not yet trained in IV medications, venepuncture or cannulation.")))
+
+    def test_where_a_career_change_is_heading_is_not_held(self):
+        lines = {"Housing officer moving into site management.": "site management",
+                 "I will apply for Social Work England registration when I qualify.": "social work england",
+                 "I am applying for my CSCS card.": "cscs",
+                 "I would welcome the funded NVQ Level 6.": "nvq",
+                 "MA Social Work (in progress, due 2025)": "degree",
+                 "Diploma in Professional Cookery (evening course, due to finish June 2025)": "nvq"}
+        for line, term in lines.items():
+            with self.subTest(line=line):
+                self.assertNotIn(term, all_terms(cv(line)))
+
+    def test_an_unfinished_course_does_not_hide_the_rest_of_the_profile(self):
+        found = all_terms(cv("Due to finish in September 2025. Ten years taught me to communicate clearly."))
+        self.assertIn("communication", found)
+
+    def test_denials_also_cover_case_sensitive_terms(self):
+        self.assertNotIn("sage", cv("I use Xero and have no experience with Sage 50 yet.")["technical_skills"])
+        self.assertIn("sage", cv("Sage 50 every day.")["technical_skills"])
+
+    def test_more_terms_and_plain_wording(self):
+        self.assertTrue({"cis", "making tax digital", "batch cooking"} <=
+                        job("CIS returns, VAT under Making Tax Digital (MTD). Batch cook for 300 covers.")["technical_skills"])
+        self.assertNotIn("cis", job("This role suits cis and trans applicants alike.")["technical_skills"])
+        lines = {"Administered oral and subcutaneous medicines.": "medication administration",
+                 "Documented care on the electronic patient record.": "patient records",
+                 "Worked with social workers, school nurses and police.": "multi-agency working",
+                 "Balanced a full timetable with duties and deadlines.": "prioritization",
+                 "Handled difficult conversations with parents.": "communication"}
+        for line, term in lines.items():
+            with self.subTest(line=line):
+                self.assertIn(term, all_terms(cv(line)))
+
+
 if __name__ == "__main__":
     unittest.main()
