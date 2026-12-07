@@ -315,6 +315,8 @@ ROLE_SKILLS = {
     "performance tuning", "backup and recovery", "high availability", "replication",
     "consumer units", "rewires", "brand guidelines", "print-ready artwork", "motion graphics",
     "assessment for learning", "eal", "batch cooking", "cis", "making tax digital",
+    "entra id", "rbac", "log analytics", "kql", "arm templates", "bicep",
+    "counterbalance", "reach truck", "handheld scanners", "loading and unloading",
 }
 TECHNICAL_SKILLS |= ROLE_SKILLS
 
@@ -344,7 +346,9 @@ KEYWORD_DISPLAY.update({
     "mental capacity act": "Mental Capacity Act", "care act": "Care Act", "children act": "Children Act",
     "land registry": "Land Registry", "18th edition": "18th Edition",
     "swiftui": "SwiftUI", "uikit": "UIKit", "xctest": "XCTest", "xcode": "Xcode", "objective-c": "Objective-C",
-    "core data": "Core Data", "eal": "EAL", "cis": "CIS", "making tax digital": "Making Tax Digital", "jetpack compose": "Jetpack Compose", ".net": ".NET", "asp.net": "ASP.NET",
+    "core data": "Core Data", "eal": "EAL", "cis": "CIS", "making tax digital": "Making Tax Digital",
+    "entra id": "Entra ID", "rbac": "RBAC", "log analytics": "Log Analytics", "kql": "KQL", "arm templates": "ARM templates",
+    "bicep": "Bicep", "jetpack compose": "Jetpack Compose", ".net": ".NET", "asp.net": "ASP.NET",
     "entity framework": "Entity Framework", "xunit": "xUnit", "nunit": "NUnit", "junit": "JUnit",
     "mockito": "Mockito", "maven": "Maven", "gradle": "Gradle", "sql server": "SQL Server", "t-sql": "T-SQL",
     "ssis": "SSIS", "ssrs": "SSRS", "openapi": "OpenAPI", "wordpress": "WordPress", "burp suite": "Burp Suite",
@@ -427,6 +431,11 @@ TERM_ALIASES = {
     "employee relations": [r"\ber\b(?= case)", r"disciplinar(?:y|ies)(?: and grievances?)?", r"grievances?"],
     "absence management": [r"manag(?:ed|ing|e) absence", r"sickness absence"],
     "forklift": [r"counterbalance", r"reach truck", r"flt"],
+    # Which truck an ad asks for matters: a reach truck licence is not a counterbalance one.
+    "counterbalance": [r"counter[- ]balance"],
+    "reach truck": [r"reach trucks", r"reach[- ]truck"],
+    "handheld scanners": [r"hand[- ]?held (?:rf )?scanners?", r"rf (?:scanners?|guns?)", r"scanning guns?"],
+    "loading and unloading": [r"(?:un)?load(?:ed|ing|s)? (?:and (?:un)?load(?:ed|ing|s)? )?(?:\w+ ){0,2}(?:hgvs|lorries|trailers|containers|vans)"],
     "picking and packing": [r"pick(?:ing)? (?:and|&) pack(?:ing)?", r"order picking"],
     "manual handling": [r"lifting (?:and|&) carrying"],
     "risk assessment": [r"risk assessments", r"rams"],
@@ -472,6 +481,9 @@ TERM_ALIASES = {
     "assessment for learning": [r"\bafl\b", r"formative assessment"],
     "batch cooking": [r"batch[- ]cook(?:ed|ing|s)?"],
     "making tax digital": [r"\bmtd\b"],
+    "entra id": [r"azure ad", r"azure active directory", r"microsoft entra"],
+    "rbac": [r"role[- ]based access control"],
+    "arm templates": [r"arm template"],
     "ecs card": [r"(?:jib\s*/\s*)?ecs (?:gold |black |white |blue )?card"],
     "psm": [r"professional scrum master"],
     "record keeping": [r"record[- ]keeping", r"(?:kept|keep|keeping|maintain\w*) (?:accurate |clear |up-to-date )?records",
@@ -510,7 +522,10 @@ TERM_ALIASES = {
     "customer facing": [r"customer[- ]facing", r"front of house", r"public[- ]facing"],
     "communication": [r"communicat\w*", r"liais(?:e|ed|es|ing) with", r"difficult conversations"],
     "verbal communication": [r"(?:tele)?phone manner", r"in person"],
-    "written communication": [r"in writing"],
+    "written communication": [r"in writing", r"report writing", r"writ(?:e|es|ing|ten)? (?:\w+ ){0,5}reports"],
+    "collaboration": [r"work(?:ed|ing|s)? closely with"],
+    "networking": [r"network (?:segmentation|engineering|administration|configuration|design)",
+                   r"configur(?:e|ed|ing) (?:\w+ ){0,3}(?:switches|routers)"],
     "data entry": [r"\d+ ?wpm", r"typing speed",
                    r"enter(?:ed|ing|s)? (?:\w+ ){0,4}(?:details|data|records|information) (?:onto|into|on)"],
     # NVQs were replaced by QCF and RQF diplomas at the same levels.
@@ -708,6 +723,7 @@ _CASE_SENSITIVE_TERMS = {
                        r"configuration management)\b)|(?<=Puppet, )Chef\b|(?<=Puppet or )Chef\b|(?<=Puppet and )Chef\b|"
                        r"(?<=Ansible, )Chef\b|(?<=Ansible or )Chef\b|(?<=Ansible and )Chef\b|(?<=Puppet/)Chef\b|"
                        r"(?<=Ansible/)Chef\b|(?i:\bchef infra\b)"),
+    "bicep": re.compile(r"\bBicep\b"),
     "cis": re.compile(r"\bCIS\b|(?i:\bconstruction industry scheme\b)"),
     "eal": re.compile(r"\bEAL\b|(?i:\benglish as an additional language\b)"),
     "crest": re.compile(r"\bCREST\b"),
@@ -1006,7 +1022,7 @@ def _alternatives(text, terms, join):
 
 # "CIMA, ACCA or ACA", "PSM I or CSM", "IOSH/NEBOSH": one of them is enough.
 _CERT_JOIN = re.compile(r"(?:\s*[-–]?\s*(?:\w{1,3}|associate|professional|practitioner|foundation|administrator))?"
-                        r"\s*(?:,\s*(?:or\s+)?|or\s+|/\s*)", re.IGNORECASE)
+                        r"\s*\)?\s*(?:,\s*(?:or\s+)?|or\s+|/\s*)", re.IGNORECASE)
 # "AWS Certified Solutions Architect", "Certified Kubernetes Administrator (CKA)": one certification.
 _CERT_SAME = re.compile(r"\s*(?:[-–]\s*)?(?:administrator|associate|professional|developer)?\s*\(?\s*", re.IGNORECASE)
 _CERT_OR_AFTER = re.compile(r"(?:\s+\w{1,3})?\s*(?:,\s*)?(?:or|/)\s*\w", re.IGNORECASE)
@@ -1303,7 +1319,8 @@ def _positive_evidence(text):
     words = [re.escape(word) for word in sorted(vocabulary, key=len, reverse=True)]
     words += [alias for aliases in TERM_ALIASES.values() for alias in aliases]  # "No K8s experience"
     term = r'(?<!\w)(?:' + '|'.join(words) + r')(?!\w)'
-    terms = term + r'(?:\s*(?:,\s*(?:or\s+|and\s+)?|and\s+|or\s+|/)\s*' + term + r')*'
+    # "AZ-104 (Azure Administrator)" names one thing twice, so a bracket also joins terms.
+    terms = term + r'(?:\s*(?:,\s*(?:or\s+|and\s+)?|and\s+|or\s+|/|\()\s*' + term + r')*'
     experience = r'(?:experience|expertise|knowledge|proficiency|familiarity|exposure|skills?|certification)'
     # "no hands-on Git experience", "no commercial SwiftUI yet"
     kind = r"(?:(?:hands[- ]on|commercial|professional|practical|production|direct|formal|prior|real)\s+)*"
@@ -1325,7 +1342,8 @@ def _positive_evidence(text):
               # A career change names where the person is heading, not what they have done.
               r"|\b(?:moving|move|transition(?:ing)?|switching|retraining)\s+(?:into|to|as)\s+" + article +
               r"|\b(?:will\s+|plan\s+to\s+)?apply(?:ing)?\s+for\s+(?:(?:my|a|an|the)\s+)?"
-              r"|\bwould\s+welcome\s+" + article + r"(?:funded\s+)?")
+              r"|\bwould\s+welcome\s+" + article + r"(?:funded\s+)?"
+              r"|\b(?:booked|enrolled|registered)\s+(?:on|onto|for)\s+" + article + r"(?:\w+\s+)?")
     # Blank with spaces of the same length, so positions still line up with the CV.
     blank = lambda match: ' ' * len(match.group(0))
     # A qualification still being studied for is not held yet:

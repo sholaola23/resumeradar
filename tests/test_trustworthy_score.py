@@ -421,5 +421,38 @@ class LanguageNamesAndCareerChanges(unittest.TestCase):
                 self.assertIn(term, all_terms(cv(line)))
 
 
+class CloudSecurityAndYardTerms(unittest.TestCase):
+
+    def test_scrum_certification_choice_with_brackets(self):
+        found = job("Professional Scrum Master (PSM I) or Certified ScrumMaster (CSM) certification.")
+        self.assertIn(frozenset({"psm", "csm"}), found["certification_alternatives"])
+
+    def test_a_course_in_brackets_is_still_not_held(self):
+        found = all_terms(cv("Working towards AZ-104 (Azure Administrator), exam booked for spring."))
+        self.assertFalse({"az-104", "azure administrator"} & found)
+
+    def test_azure_platform_terms(self):
+        found = job("Entra ID (Azure AD) and Azure RBAC. Log Analytics and KQL. Bicep or ARM templates.")["technical_skills"]
+        self.assertTrue({"entra id", "rbac", "log analytics", "kql", "bicep", "arm templates"} <= found)
+        self.assertNotIn("bicep", job("Strong bicep curls.")["technical_skills"])
+
+    def test_plain_words_for_teamwork_writing_and_networks(self):
+        lines = {"Work closely with process engineers.": ("soft_skills", "collaboration"),
+                 "Write shift handover notes and fault reports.": ("soft_skills", "written communication"),
+                 "Strong report writing.": ("soft_skills", "written communication"),
+                 "Configure managed switches and firewalls.": ("technical_skills", "networking"),
+                 "OT network segmentation.": ("technical_skills", "networking")}
+        for line, (category, term) in lines.items():
+            with self.subTest(line=line):
+                self.assertIn(term, cv(line)[category])
+
+    def test_which_forklift_matters(self):
+        jd = job("Essential: counterbalance forklift licence, handheld scanners, loading and unloading HGVs.")
+        self.assertTrue({"counterbalance", "handheld scanners", "loading and unloading"} <= jd["technical_skills"])
+        resume = cv("Reach truck licence. I hold no counterbalance licence yet and am booked on a counterbalance course.")
+        self.assertIn("reach truck", resume["technical_skills"])
+        self.assertNotIn("counterbalance", resume["technical_skills"])
+
+
 if __name__ == "__main__":
     unittest.main()
