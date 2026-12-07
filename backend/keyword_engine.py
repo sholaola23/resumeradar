@@ -306,6 +306,13 @@ ROLE_SKILLS = {
     "event management", "supplier management", "power bi", "data visualisation", "dax",
     "product roadmap", "user research", "a/b testing", "okrs", "user stories", "technical documentation",
     "markdown", "style guide",
+    # Named tools and methods that job ads list as their own requirements
+    "swiftui", "uikit", "xctest", "xcode", "objective-c", "core data", "jetpack compose",
+    ".net", "asp.net", "entity framework", "xunit", "nunit", "junit", "mockito", "maven", "gradle",
+    "sql server", "t-sql", "ssis", "ssrs", "pandas", "openapi", "wordpress", "pivot tables",
+    "burp suite", "owasp", "nmap", "metasploit", "active directory",
+    "information governance", "data quality", "record keeping", "anti-money laundering",
+    "performance tuning", "backup and recovery", "high availability", "replication",
 }
 TECHNICAL_SKILLS |= ROLE_SKILLS
 
@@ -313,6 +320,7 @@ ROLE_CERTIFICATIONS = {
     "nmc registration", "qts", "dbs check", "cscs", "smsts", "sssts", "acca", "cima", "aat", "cipd",
     "food hygiene certificate", "haccp", "18th edition", "nvq", "cilex", "gphc", "sia licence",
     "first aid", "iosh", "nebosh", "driving licence", "hcpc", "social work england", "part p",
+    "oscp", "crest", "psm", "immediate life support",
 }
 CERTIFICATIONS |= ROLE_CERTIFICATIONS
 
@@ -333,6 +341,13 @@ KEYWORD_DISPLAY.update({
     "part p": "Part P", "key stage 1": "Key Stage 1", "key stage 2": "Key Stage 2",
     "mental capacity act": "Mental Capacity Act", "care act": "Care Act", "children act": "Children Act",
     "land registry": "Land Registry", "18th edition": "18th Edition",
+    "swiftui": "SwiftUI", "uikit": "UIKit", "xctest": "XCTest", "xcode": "Xcode", "objective-c": "Objective-C",
+    "core data": "Core Data", "jetpack compose": "Jetpack Compose", ".net": ".NET", "asp.net": "ASP.NET",
+    "entity framework": "Entity Framework", "xunit": "xUnit", "nunit": "NUnit", "junit": "JUnit",
+    "mockito": "Mockito", "maven": "Maven", "gradle": "Gradle", "sql server": "SQL Server", "t-sql": "T-SQL",
+    "ssis": "SSIS", "ssrs": "SSRS", "openapi": "OpenAPI", "wordpress": "WordPress", "burp suite": "Burp Suite",
+    "owasp": "OWASP", "nmap": "Nmap", "metasploit": "Metasploit", "active directory": "Active Directory",
+    "oscp": "OSCP", "crest": "CREST", "psm": "PSM", "immediate life support": "Immediate Life Support",
 })
 
 # Other ways people write a recognised term (issue #31). Keys are canonical
@@ -384,7 +399,10 @@ TERM_ALIASES = {
     "cash handling": [r"handl(?:ed|ing|e) cash", r"cashing up", r"till (?:management|work)"],
     "customer service": [r"customer services", r"customer care", r"serv(?:ed|ing) customers"],
     "complaint handling": [r"handl(?:ed|ing|e) (?:customer )?complaints", r"complaints? handling", r"resolv(?:ed|ing|e) complaints"],
-    "rota planning": [r"rotas?", r"staff scheduling"],
+    # A bare "rota" is usually a shift pattern ("Monday to Saturday rota"), not planning one.
+    "rota planning": [r"(?:plan|build|built|writ|wrote|draw|drew|manag|ran|run|creat|prepar|organi[sz]|set)\w* "
+                      r"(?:\w+ ){0,3}rotas?", r"rotas? (?:planning|management|building)", r"rota planner",
+                      r"staff scheduling", r"labour scheduling"],
     "food safety": [r"food hygiene"],
     "allergen management": [r"allergens?"],
     "vat returns": [r"vat"],
@@ -427,6 +445,19 @@ TERM_ALIASES = {
     "okrs": [r"okr", r"objectives and key results"],
     "technical documentation": [r"documentation"],
     "user research": [r"user interviews", r"usability testing"],
+    "openapi": [r"swagger"],
+    "objective-c": [r"objective c", r"obj-c"],
+    ".net": [r"\.net core", r"dotnet"],
+    "asp.net": [r"asp\.net core"],
+    "entity framework": [r"ef core"],
+    "t-sql": [r"tsql", r"transact-sql"],
+    "pivot tables": [r"pivot ?tables?", r"pivots"],
+    "anti-money laundering": [r"anti money laundering", r"\baml\b"],
+    "immediate life support": [r"\bils\b"],
+    "psm": [r"professional scrum master"],
+    "record keeping": [r"record[- ]keeping", r"(?:kept|keep|keeping|maintain\w*) (?:accurate |clear |up-to-date )?records"],
+    "performance tuning": [r"query (?:tuning|optimi[sz]ation)", r"tun(?:ed|ing|e) (?:\w+ ){0,2}queries"],
+    "high availability": [r"\bha\b(?= (?:clusters?|setup|pairs?))"],
     # Registrations and certificates
     "nmc registration": [r"nmc(?: pin| registered| registrant)?", r"registered nurse \(rgn\)", r"rgn"],
     "qts": [r"qualified teacher status"],
@@ -636,6 +667,10 @@ _CASE_SENSITIVE_TERMS = {
     "send": re.compile(r"\bSEND?\b|(?i:\bspecial educational needs\b)"),
     "sage": re.compile(r"\bSage\b"),
     "sap": re.compile(r"\bSAP\b"),
+    "core data": re.compile(r"\bCore Data\b"),
+    "crest": re.compile(r"\bCREST\b"),
+    # ECS is also the electricians' ECS card, not only AWS's container service.
+    "ecs": re.compile(r"\bECS\b(?!\s+(?:card|gold|black|scheme)\b)|(?i:\b(?:amazon|aws) ecs\b|\belastic container service\b)"),
     "excel": re.compile(r"\bExcel\b(?!\s+(?:at|in)\b)|(?i:\b(?:microsoft|ms) excel\b|\bexcel spreadsheets?\b)"),
 }
 # "REST APIs" asks for one thing, not REST and APIs separately.
@@ -1169,11 +1204,16 @@ def _positive_evidence(text):
               r"write|done|held|hold|had|been\s+trained\s+in)\s+" + article +
               r"|\b(?:did|does|do)\s+not\s+(?:include|involve|cover)\s+" + article +
               r"|\bnot\s+(?:yet\s+)?(?:familiar|experienced|proficient|trained|qualified|confident)\s+(?:in|with)\s+"
-              r"|\bnot\s+(?:yet\s+)?(?:using|under)\s+")
+              r"|\bnot\s+(?:yet\s+)?(?:using|under)\s+"
+              # Plans and courses are not experience yet: "keen to grow into X", "Learning: X".
+              r"|\b(?:keen|eager|hoping|hope|want(?:ing)?|looking|plan(?:ning)?)\s+to\s+(?:learn|grow\s+into|"
+              r"get\s+into|move\s+into|pick\s+up|gain|develop|study|train\s+in)\s+" + article +
+              r"|(?<!machine\s)(?<!deep\s)\b(?:currently\s+)?(?:learning|studying)\s*:?\s+")
     # Blank with spaces of the same length, so positions still line up with the CV.
     blank = lambda match: ' ' * len(match.group(0))
     text = re.sub(r'(?:' + prefix + r')' + terms + r'(?:\s+' + experience + r')?', blank, text, flags=re.I)
-    suffix = r"\s*[:—-]?\s*(?:no\s+" + experience + r"|not\s+(?:known|used|learned))\b"
+    suffix = (r"(?:\s*[:—-]?\s*(?:no\s+" + experience + r"|not\s+(?:known|used|learned)|not\s+yet)\b"
+              r"|\s*:\s*(?:none|limited|minimal)\b)")  # "Testing: limited so far"
     return re.sub(terms + suffix, blank, text, flags=re.I)
 
 

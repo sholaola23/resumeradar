@@ -239,5 +239,35 @@ class WordFormsAndDenials(unittest.TestCase):
         self.assertIn("docker", cv("Shipped with no downtime using Docker.")["technical_skills"])
 
 
+class TighterAndWiderTerms(unittest.TestCase):
+
+    def test_a_shift_rota_is_not_rota_planning(self):
+        self.assertNotIn("rota planning", job("Full time, Monday to Saturday rota.")["technical_skills"])
+        self.assertIn("rota planning", cv("Planned the weekly staff rotas.")["technical_skills"])
+
+    def test_an_ecs_card_is_not_amazon_ecs(self):
+        self.assertNotIn("ecs", job("You must hold an ECS card.")["technical_skills"])
+        self.assertNotIn("ecs", job("Our team runs ecs checks.")["technical_skills"])
+        self.assertIn("ecs", job("Run services on ECS and Fargate.")["technical_skills"])
+
+    def test_named_tools_are_recognised(self):
+        found = all_terms(job("SwiftUI, UIKit and XCTest. SQL Server, T-SQL and SSRS. Swagger specs. ILS certificate."))
+        self.assertTrue({"swiftui", "uikit", "xctest", "sql server", "t-sql", "ssrs", "openapi",
+                         "immediate life support"} <= found)
+
+    def test_core_data_and_crest_only_as_written(self):
+        self.assertNotIn("core data", all_terms(job("Clean up our core data sets.")))
+        self.assertIn("core data", all_terms(job("Store records with Core Data.")))
+        self.assertNotIn("crest", all_terms(job("Wear the company crest on your uniform.")))
+
+    def test_plans_and_courses_are_not_experience_yet(self):
+        for line in ("Keen to grow into SwiftUI.", "Learning: Python", "Currently learning Docker.",
+                     "Testing: limited so far.", "Kubernetes - not yet."):
+            with self.subTest(line=line):
+                self.assertFalse(all_terms(cv(line)) & {"swiftui", "python", "docker", "testing", "kubernetes"})
+        self.assertIn("python", cv("Machine learning: Python and SQL.")["technical_skills"])
+        self.assertIn("excel", cv("Excel: advanced.")["technical_skills"])
+
+
 if __name__ == "__main__":
     unittest.main()
