@@ -18,3 +18,5 @@ tests/user-check/playwright-report/
 .venv-eval/
 eval/.batch_id
 eval/.check_batch_id
+eval/.fresh_batch_id
+eval/.fresh_check_batch_id

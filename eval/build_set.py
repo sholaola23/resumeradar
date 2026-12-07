@@ -83,10 +83,13 @@ def main():
     parser.add_argument("raw")
     parser.add_argument("check")
     parser.add_argument("--out", default=str(Path(__file__).with_name("pairs.jsonl")))
+    parser.add_argument("--all-split", help="put every family in this split (e.g. fresh for a held-out set)")
     args = parser.parse_args()
     raw = load(args.raw)
     checks = {row["id"]: row for row in load(args.check)}
     split_of = splits(raw)
+    if args.all_split:
+        split_of = {family: args.all_split for family in split_of}
     out, disputed = [], 0
     for row in raw:
         check = checks.get(row["id"])

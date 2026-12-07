@@ -9,6 +9,7 @@ Run (from the repo root, in a separate venv so production pins stay untouched):
     .venv-eval/bin/python eval/generate_pairs.py collect           # waits for it, writes eval/pairs.raw.jsonl
     .venv-eval/bin/python eval/generate_pairs.py check-submit      # second, independent labelling of every pair
     .venv-eval/bin/python eval/generate_pairs.py check-collect     # writes eval/pairs.check.jsonl
+    EVAL_SET=fresh ... (any command above)                         # held-out set: every other role, new ads, eval/pairs.fresh.*
 
 Credentials come from the environment (ANTHROPIC_API_KEY or an `ant auth login`
 profile). Nothing here reads or prints a key.
@@ -27,6 +28,7 @@ the first labels and asks for its own band. Pairs where the two bands disagree
 are reviewed by hand before the set is frozen (see eval/README.md).
 """
 import json
+import os
 import sys
 import time
 from pathlib import Path
@@ -174,12 +176,22 @@ CHECK_SCHEMA = {
 CHECK_MAX_TOKENS = 12000
 
 
+# EVAL_SET=fresh makes a second, held-out set: every other role, with a new ad
+# and new CVs, written to pairs.fresh.*. It is only ever scored, never tuned on.
+FRESH = os.environ.get("EVAL_SET") == "fresh"
+PREFIX = "pairs.fresh" if FRESH else "pairs"
+BATCH_FILE, CHECK_BATCH_FILE = (".fresh_batch_id", ".fresh_check_batch_id") if FRESH else (".batch_id", ".check_batch_id")
+
+
 def build_requests():
     requests = []
-    for slug, title, kind in ROLES:
+    for slug, title, kind in (ROLES[::2] if FRESH else ROLES):
         prompt = (f"Role: {title} ({kind}).\n"
                   f"Write one job ad for this role and four CVs against it, one of each variant, "
                   f"in this order: {', '.join(VARIANTS)}. Return JSON matching the schema.")
+        if FRESH:
+            prompt += ("\nThis is a second, independent ad: pick a different kind of employer, "
+                       "location and set of requirements from the most obvious one, and new people for the CVs.")
         requests.append({
             "custom_id": slug,
             "params": {
@@ -195,7 +207,7 @@ def build_requests():
 
 
 def build_check_requests():
-    rows = [json.loads(line) for line in open(HERE / "pairs.raw.jsonl")]
+    rows = [json.loads(line) for line in open(HERE / f"{PREFIX}.raw.jsonl")]
     return [{
         "custom_id": row["id"],
         "params": {
@@ -213,14 +225,14 @@ def build_check_requests():
 def check_submit():
     import anthropic
     batch = anthropic.Anthropic().messages.batches.create(requests=build_check_requests())
-    (HERE / ".check_batch_id").write_text(batch.id)
+    (HERE / CHECK_BATCH_FILE).write_text(batch.id)
     print(f"submitted {batch.id}: {batch.processing_status}")
 
 
 def check_collect():
     import anthropic
     client = anthropic.Anthropic()
-    batch_id = (HERE / ".check_batch_id").read_text().strip()
+    batch_id = (HERE / CHECK_BATCH_FILE).read_text().strip()
     while client.messages.batches.retrieve(batch_id).processing_status != "ended":
         time.sleep(60)
     rows, failed, usage_in, usage_out = [], [], 0, 0
@@ -234,7 +246,7 @@ def check_collect():
         data = json.loads(next(b.text for b in message.content if b.type == "text"))
         rows.append({"id": result.custom_id, **data})
     rows.sort(key=lambda row: row["id"])
-    with open(HERE / "pairs.check.jsonl", "w") as out:
+    with open(HERE / f"{PREFIX}.check.jsonl", "w") as out:
         for row in rows:
             out.write(json.dumps(row, ensure_ascii=False) + "\n")
     cost = usage_in / 1e6 * BATCH_PRICE_IN + usage_out / 1e6 * BATCH_PRICE_OUT
@@ -261,14 +273,14 @@ def submit():
     import anthropic
     client = anthropic.Anthropic()
     batch = client.messages.batches.create(requests=build_requests())
-    (HERE / ".batch_id").write_text(batch.id)
+    (HERE / BATCH_FILE).write_text(batch.id)
     print(f"submitted {batch.id}: {batch.processing_status}")
 
 
 def collect():
     import anthropic
     client = anthropic.Anthropic()
-    batch_id = (HERE / ".batch_id").read_text().strip()
+    batch_id = (HERE / BATCH_FILE).read_text().strip()
     while True:
         batch = client.messages.batches.retrieve(batch_id)
         if batch.processing_status == "ended":
@@ -303,7 +315,7 @@ def collect():
                 "decline_ok": cv["decline_ok"],
             })
     rows.sort(key=lambda row: row["id"])
-    with open(HERE / "pairs.raw.jsonl", "w") as out:
+    with open(HERE / f"{PREFIX}.raw.jsonl", "w") as out:
         for row in rows:
             out.write(json.dumps(row, ensure_ascii=False) + "\n")
     cost = usage_in / 1e6 * BATCH_PRICE_IN + usage_out / 1e6 * BATCH_PRICE_OUT
