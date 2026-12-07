@@ -179,5 +179,120 @@ class WhyEachTermCounts(unittest.TestCase):
         self.assertEqual(self.why["education"]["bachelor"]["how"], "equivalent qualification")
 
 
+class JobAdSections(unittest.TestCase):
+    """Terms the ad only uses about the employer, the perks or applying are not asked for."""
+
+    AD = ("Warehouse Operative\n"
+          "Ferncombe Freight is a family firm running route planning and freight for local shops.\n\n"
+          "Responsibilities\n- Run the picking and packing team\n- Keep stock control accurate\n\n"
+          "Essential requirements\n- Forklift licence\n- Health and safety knowledge\n\n"
+          "Desirable\n- SAP experience\n- First aid certificate\n\n"
+          "What we offer\nA clear path to leadership roles and a free first aid course.\n\n"
+          "To apply, send your CV to our recruitment team.")
+
+    def test_employer_blurb_benefits_and_apply_line_are_not_requirements(self):
+        terms = all_terms(job(self.AD))
+        self.assertFalse({"freight", "route planning", "leadership", "recruitment"} & terms)
+        self.assertTrue({"picking and packing", "stock control", "forklift", "health and safety"} <= terms)
+
+    def test_a_term_also_named_as_a_requirement_still_counts(self):
+        ad = self.AD.replace("- Forklift licence", "- Forklift licence\n- Experience with freight paperwork")
+        self.assertIn("freight", job(ad)["technical_skills"])
+
+    def test_desirable_only_terms_are_marked(self):
+        found = job(self.AD)
+        self.assertEqual({"sap", "first aid"}, found["desirable"])
+
+    def test_missing_a_desirable_term_costs_less_than_an_essential_one(self):
+        base = "Forklift licence. Picking and packing, stock control, health and safety. First aid."
+        without_desirable = match(base + " SAP.", self.AD)["overall_score"]
+        missing_desirable = match(base, self.AD)["overall_score"]
+        missing_essential = match(base.replace("stock control, ", "") + " SAP.", self.AD)["overall_score"]
+        self.assertGreater(without_desirable, missing_desirable)
+        self.assertGreater(missing_desirable, missing_essential)
+
+    def test_plain_ad_without_headings_is_read_as_before(self):
+        ad = "Store manager. We run freight for our shops. Stock control, rota planning and KPIs."
+        self.assertIn("freight", job(ad)["technical_skills"])
+
+
+class WordFormsAndDenials(unittest.TestCase):
+
+    def test_two_word_terms_only_change_their_last_word(self):
+        self.assertNotIn("first aid", cv("Looking for my first paid role.")["certifications"])
+        self.assertIn("first aid", cv("First aid at work, 2024.")["certifications"])
+        self.assertIn("problem solving", cv("Good at problem solver tasks.")["soft_skills"])
+
+    def test_more_ways_of_saying_a_skill_is_missing(self):
+        lines = {"No hands-on Git experience yet.": "git",
+                 "Not yet trained in moving and handling.": "moving and handling",
+                 "My last job did not include personal care.": "personal care",
+                 "I do not yet hold a full driving licence.": "driving licence",
+                 "Have not used Docker yet.": "docker",
+                 "Our files are not under version control.": "version control"}
+        for line, term in lines.items():
+            with self.subTest(line=line):
+                self.assertNotIn(term, all_terms(cv(line)))
+
+    def test_positive_mentions_still_count(self):
+        self.assertIn("git", cv("Not only Git but also Docker.")["technical_skills"])
+        self.assertIn("docker", cv("Shipped with no downtime using Docker.")["technical_skills"])
+
+
+class TighterAndWiderTerms(unittest.TestCase):
+
+    def test_a_shift_rota_is_not_rota_planning(self):
+        self.assertNotIn("rota planning", job("Full time, Monday to Saturday rota.")["technical_skills"])
+        self.assertIn("rota planning", cv("Planned the weekly staff rotas.")["technical_skills"])
+
+    def test_an_ecs_card_is_not_amazon_ecs(self):
+        self.assertNotIn("ecs", job("You must hold an ECS card.")["technical_skills"])
+        self.assertNotIn("ecs", job("Our team runs ecs checks.")["technical_skills"])
+        self.assertIn("ecs", job("Run services on ECS and Fargate.")["technical_skills"])
+
+    def test_named_tools_are_recognised(self):
+        found = all_terms(job("SwiftUI, UIKit and XCTest. SQL Server, T-SQL and SSRS. Swagger specs. ILS certificate."))
+        self.assertTrue({"swiftui", "uikit", "xctest", "sql server", "t-sql", "ssrs", "openapi",
+                         "immediate life support"} <= found)
+
+    def test_core_data_and_crest_only_as_written(self):
+        self.assertNotIn("core data", all_terms(job("Clean up our core data sets.")))
+        self.assertIn("core data", all_terms(job("Store records with Core Data.")))
+        self.assertNotIn("crest", all_terms(job("Wear the company crest on your uniform.")))
+
+    def test_plans_and_courses_are_not_experience_yet(self):
+        for line in ("Keen to grow into SwiftUI.", "Learning: Python", "Currently learning Docker.",
+                     "Testing: limited so far.", "Kubernetes - not yet."):
+            with self.subTest(line=line):
+                self.assertFalse(all_terms(cv(line)) & {"swiftui", "python", "docker", "testing", "kubernetes"})
+        self.assertIn("python", cv("Machine learning: Python and SQL.")["technical_skills"])
+        self.assertIn("excel", cv("Excel: advanced.")["technical_skills"])
+
+
+class MorePlainWording(unittest.TestCase):
+
+    def test_plain_ways_of_saying_common_requirements(self):
+        lines = {"Dealt with patient complaints calmly.": "complaint handling",
+                 "Handle concerns and complaints from families.": "complaint handling",
+                 "I am kind, organised and patient.": "organizational",
+                 "Liaise with GPs and district nurses.": "communication",
+                 "Work closely alongside care assistants.": "teamwork",
+                 "Calm and friendly telephone manner.": "verbal communication",
+                 "Typing at 45 wpm.": "data entry",
+                 "Level 3 Diploma in Adult Care.": "nvq",
+                 "Kept daily care notes up to date.": "record keeping",
+                 "Did the morning medicine rounds.": "medication administration",
+                 "Use Microsoft Word and Outlook every day.": "microsoft office"}
+        for line, term in lines.items():
+            with self.subTest(line=line):
+                self.assertIn(term, all_terms(cv(line)))
+
+    def test_organised_as_a_verb_is_not_a_trait(self):
+        self.assertNotIn("organizational", cv("Organised the summer fair.")["soft_skills"])
+
+    def test_have_not_handled_is_a_denial(self):
+        self.assertNotIn("cash handling", cv("I haven't handled cashing up yet.")["technical_skills"])
+
+
 if __name__ == "__main__":
     unittest.main()

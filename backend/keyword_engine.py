@@ -306,6 +306,13 @@ ROLE_SKILLS = {
     "event management", "supplier management", "power bi", "data visualisation", "dax",
     "product roadmap", "user research", "a/b testing", "okrs", "user stories", "technical documentation",
     "markdown", "style guide",
+    # Named tools and methods that job ads list as their own requirements
+    "swiftui", "uikit", "xctest", "xcode", "objective-c", "core data", "jetpack compose",
+    ".net", "asp.net", "entity framework", "xunit", "nunit", "junit", "mockito", "maven", "gradle",
+    "sql server", "t-sql", "ssis", "ssrs", "pandas", "openapi", "wordpress", "pivot tables",
+    "burp suite", "owasp", "nmap", "metasploit", "active directory",
+    "information governance", "data quality", "record keeping", "anti-money laundering",
+    "performance tuning", "backup and recovery", "high availability", "replication",
 }
 TECHNICAL_SKILLS |= ROLE_SKILLS
 
@@ -313,6 +320,7 @@ ROLE_CERTIFICATIONS = {
     "nmc registration", "qts", "dbs check", "cscs", "smsts", "sssts", "acca", "cima", "aat", "cipd",
     "food hygiene certificate", "haccp", "18th edition", "nvq", "cilex", "gphc", "sia licence",
     "first aid", "iosh", "nebosh", "driving licence", "hcpc", "social work england", "part p",
+    "oscp", "crest", "psm", "immediate life support",
 }
 CERTIFICATIONS |= ROLE_CERTIFICATIONS
 
@@ -333,6 +341,13 @@ KEYWORD_DISPLAY.update({
     "part p": "Part P", "key stage 1": "Key Stage 1", "key stage 2": "Key Stage 2",
     "mental capacity act": "Mental Capacity Act", "care act": "Care Act", "children act": "Children Act",
     "land registry": "Land Registry", "18th edition": "18th Edition",
+    "swiftui": "SwiftUI", "uikit": "UIKit", "xctest": "XCTest", "xcode": "Xcode", "objective-c": "Objective-C",
+    "core data": "Core Data", "jetpack compose": "Jetpack Compose", ".net": ".NET", "asp.net": "ASP.NET",
+    "entity framework": "Entity Framework", "xunit": "xUnit", "nunit": "NUnit", "junit": "JUnit",
+    "mockito": "Mockito", "maven": "Maven", "gradle": "Gradle", "sql server": "SQL Server", "t-sql": "T-SQL",
+    "ssis": "SSIS", "ssrs": "SSRS", "openapi": "OpenAPI", "wordpress": "WordPress", "burp suite": "Burp Suite",
+    "owasp": "OWASP", "nmap": "Nmap", "metasploit": "Metasploit", "active directory": "Active Directory",
+    "oscp": "OSCP", "crest": "CREST", "psm": "PSM", "immediate life support": "Immediate Life Support",
 })
 
 # Other ways people write a recognised term (issue #31). Keys are canonical
@@ -367,7 +382,7 @@ TERM_ALIASES = {
     "go": [r"golang"],
     # Non-technical spellings and plain words
     "medication administration": [r"administer(?:ed|ing|s)? (?:\w+ )?(?:medication|medicines)",
-                                  r"medicines? administration", r"medication rounds?"],
+                                  r"medicines? administration", r"medicat(?:ion|ions) rounds?", r"medicines? rounds?", r"drug rounds?"],
     "care planning": [r"care plans?"],
     "clinical observations": [r"news2", r"vital signs", r"(?:patient|clinical) obs"],
     "catheterisation": [r"catheteri[sz]ation", r"catheter care"],
@@ -383,8 +398,12 @@ TERM_ALIASES = {
     "stock control": [r"stock management", r"inventory (?:control|management)", r"stock takes?", r"stocktak(?:e|es|ing)"],
     "cash handling": [r"handl(?:ed|ing|e) cash", r"cashing up", r"till (?:management|work)"],
     "customer service": [r"customer services", r"customer care", r"serv(?:ed|ing) customers"],
-    "complaint handling": [r"handl(?:ed|ing|e) (?:customer )?complaints", r"complaints? handling", r"resolv(?:ed|ing|e) complaints"],
-    "rota planning": [r"rotas?", r"staff scheduling"],
+    "complaint handling": [r"handl(?:ed|ing|e) (?:customer )?complaints", r"complaints? handling", r"resolv(?:ed|ing|e) complaints",
+                           r"deal(?:t|s|ing)? with (?:\w+ ){0,2}complaints", r"handl(?:ed|ing|es?) (?:\w+ ){0,3}complaints"],
+    # A bare "rota" is usually a shift pattern ("Monday to Saturday rota"), not planning one.
+    "rota planning": [r"(?:plan|build|built|writ|wrote|draw|drew|manag|ran|run|creat|prepar|organi[sz]|set)\w* "
+                      r"(?:\w+ ){0,3}rotas?", r"rotas? (?:planning|management|building)", r"rota planner",
+                      r"staff scheduling", r"labour scheduling"],
     "food safety": [r"food hygiene"],
     "allergen management": [r"allergens?"],
     "vat returns": [r"vat"],
@@ -394,7 +413,7 @@ TERM_ALIASES = {
     "accounts payable": [r"purchase ledger", r"\bap\b(?= (?:and|&) ar)"],
     "accounts receivable": [r"sales ledger", r"credit control"],
     "auto-enrolment": [r"auto[- ]enrol(?:ment|led)?", r"pension enrolment"],
-    "microsoft office": [r"ms office", r"office 365", r"microsoft 365", r"microsoft word and excel"],
+    "microsoft office": [r"ms office", r"office 365", r"microsoft 365", r"microsoft (?:word|outlook|excel|powerpoint)"],
     "minute taking": [r"tak(?:e|ing|en) minutes", r"took minutes"],
     "diary management": [r"manag(?:ed|ing|e) (?:\w+ )?diar(?:y|ies)", r"calendar management"],
     "recruitment": [r"talent acquisition", r"end[- ]to[- ]end recruiting"],
@@ -427,6 +446,20 @@ TERM_ALIASES = {
     "okrs": [r"okr", r"objectives and key results"],
     "technical documentation": [r"documentation"],
     "user research": [r"user interviews", r"usability testing"],
+    "openapi": [r"swagger"],
+    "objective-c": [r"objective c", r"obj-c"],
+    ".net": [r"\.net core", r"dotnet"],
+    "asp.net": [r"asp\.net core"],
+    "entity framework": [r"ef core"],
+    "t-sql": [r"tsql", r"transact-sql"],
+    "pivot tables": [r"pivot ?tables?", r"pivots"],
+    "anti-money laundering": [r"anti money laundering", r"\baml\b"],
+    "immediate life support": [r"\bils\b"],
+    "psm": [r"professional scrum master"],
+    "record keeping": [r"record[- ]keeping", r"(?:kept|keep|keeping|maintain\w*) (?:accurate |clear |up-to-date )?records",
+                       r"(?:care|daily|clinical|visit|case|patient|medication) (?:records|notes)"],
+    "performance tuning": [r"query (?:tuning|optimi[sz]ation)", r"tun(?:ed|ing|e) (?:\w+ ){0,2}queries"],
+    "high availability": [r"\bha\b(?= (?:clusters?|setup|pairs?))"],
     # Registrations and certificates
     "nmc registration": [r"nmc(?: pin| registered| registrant)?", r"registered nurse \(rgn\)", r"rgn"],
     "qts": [r"qualified teacher status"],
@@ -439,21 +472,28 @@ TERM_ALIASES = {
     "driving licence": [r"full (?:uk )?(?:driving )?licen[cs]e", r"driving licen[cs]e"],
     "csm": [r"certified scrum ?master", r"scrum master certif\w*"],
     # Soft skills in plain words
-    "teamwork": [r"team ?work(?:ing)?", r"team player", r"work(?:ed|ing|s)? (?:closely |well )?(?:with|in|as part of|alongside) (?:a |the |my |our )?(?:\w+ ){0,2}team"],
+    "teamwork": [r"team ?work(?:ing)?", r"team player", r"work(?:ed|ing|s)? (?:closely |well )?(?:with|in|as part of|alongside) (?:a |the |my |our )?(?:\w+ ){0,3}team",
+                 r"work(?:ed|ing|s)? (?:closely )?alongside"],
     "problem solving": [r"problem[- ]solv\w*", r"solv(?:ed|ing|e) (?:\w+ ){0,2}problems", r"sort(?:ed|ing) out (?:\w+ ){0,2}problems"],
     "attention to detail": [r"detail[- ]oriented", r"eye for detail", r"careful and accurate", r"meticulous", r"high (?:level|degree) of accuracy"],
-    "leadership": [r"led (?:a |the )?(?:\w+ )?team", r"lead(?:ing|s)? (?:a |the )?(?:\w+ )?team", r"team lead(?:er)?",
+    "leadership": [r"led (?:a |the )?(?:\w+ )?team", r"ran (?:a |the )?(?:\w+ ){0,2}team", r"lead(?:ing|s)? (?:a |the )?(?:\w+ )?team", r"team lead(?:er)?",
                    r"manag(?:ed|ing|e) (?:a |the )?team", r"supervis(?:ed|ing|e) (?:a |the )?(?:\w+ )?(?:team|staff)", r"line manag\w+"],
     "stakeholder management": [r"manag(?:ed|ing|e) stakeholders", r"stakeholder (?:engagement|relationships|liaison)"],
     "analytical": [r"analy[sz](?:ed|ing|e|is) (?:\w+ ){0,2}data", r"data analysis"],
-    "organizational": [r"organi[sz]ational", r"well[- ]organi[sz]ed", r"organi[sz]ation skills"],
+    "organizational": [r"organi[sz]ational", r"well[- ]organi[sz]ed", r"organi[sz]ation skills",
+                       # "kind, organised and calm", "keep the diary organised"; not "organised the event"
+                       r"organi[sz]ed(?=\s*(?:[,.;)]|and\b|$))"],
     "prioritization": [r"prioriti[sz](?:ed|ing|e|ation)"],
     "decision making": [r"decision[- ]making"],
     "cross-functional": [r"cross functional", r"multi[- ]disciplinary"],
     "results-driven": [r"results driven"],
     "time management": [r"manag(?:ed|ing|e) (?:my |own |their )?time", r"meet(?:ing)? (?:tight )?deadlines"],
     "customer facing": [r"customer[- ]facing", r"front of house", r"public[- ]facing"],
-    "communication": [r"communicat\w*"],
+    "communication": [r"communicat\w*", r"liais(?:e|ed|es|ing) with"],
+    "verbal communication": [r"(?:tele)?phone manner"],
+    "data entry": [r"\d+ ?wpm", r"typing speed"],
+    # NVQs were replaced by QCF and RQF diplomas at the same levels.
+    "nvq": [r"(?:qcf|rqf) (?:level|diploma)", r"level [1-4] diploma in"],
 }
 _ALIAS_PATTERNS = {term: re.compile(r"(?<!\w)(?:" + "|".join(aliases) + r")(?!\w)", re.IGNORECASE)
                    for term, aliases in TERM_ALIASES.items()}
@@ -523,6 +563,84 @@ def _strip_jd_boilerplate(text):
     return text
 
 
+# Job ad sections. A term the ad only names when describing the employer, the
+# perks or how to apply ("send your CV to our recruitment team", "progression
+# to team leader") is not something the job asks for. A term named only under
+# "Desirable" is asked for, but less firmly than an essential one.
+_COMPANY_HEADING = re.compile(
+    r"about (?:us|the (?:company|business|organisation|organization|trust|practice|employer))|"
+    r"who we are|what we (?:can )?offer|what you(?:['’]ll| will) get|what['’]?s in it for you|"
+    r"(?:the |our )?benefits|perks|why (?:join|work)\b.*|our (?:offer|story|values|culture|company)|"
+    r"how to apply|to apply|the package|(?:salary|pay|rewards?) (?:and|&) benefits|rewards?")
+_ABOUT_EMPLOYER = re.compile(r"About [A-Z][\w&'’ -]*")  # "About Halden Logistics"
+_DESIRABLE_HEADING = re.compile(
+    r"(?:\w+ )?(?:desirable|nice[ -]to[ -]haves?|bonus points?|preferred)(?: \w+){0,2}|"
+    r"it would be (?:a )?(?:plus|great|nice|good) (?:if|to have)(?: \w+){0,3}|"
+    r"(?:also )?(?:helpful|advantageous|beneficial)(?: but not essential)?")
+_ROLE_HEADING = re.compile(
+    r"(?:(?:key|main|your|the|essential|required|minimum|core) )?"
+    r"(?:responsibilities|duties|requirements|role|skills|experience|qualifications|criteria)"
+    r"(?: (?:and|&) (?:responsibilities|duties|requirements|skills|experience|qualifications|knowledge|attributes))?|"
+    r"essential|about (?:you|the role|the job|this role|the team)|"
+    r"what you(?:['’]ll| will) (?:do|be doing|bring|need)|who you are|you will|you(?:['’]ll| will) need|"
+    r"person specification|the ideal candidate|what we(?:['’]re| are) looking for|what we need(?: from you)?|"
+    r"must[ -]haves?|role overview|the job")
+_APPLY_LINE = re.compile(r"\s*(?:to apply|how to apply|apply (?:now|today|online|by|with|through|via)|"
+                         r"send (?:your|us your|a) cv)\b", re.IGNORECASE)
+
+
+def _heading_kind(line):
+    """"company", "desirable" or "role" for a heading line; None for any other line."""
+    text = re.sub(r"^\s*#+\s*|[\s:*#]+$", "", line).strip()
+    if not text or len(text) > 60 or text[0] in "-•*–" or text[-1] in ".!?" or len(text.split()) > 8:
+        return None
+    lower = text.lower()
+    if _DESIRABLE_HEADING.fullmatch(lower):
+        return "desirable"
+    if _ROLE_HEADING.fullmatch(lower):
+        return "role"
+    if _COMPANY_HEADING.fullmatch(lower) or _ABOUT_EMPLOYER.fullmatch(text):
+        return "company"
+    return None
+
+
+def _job_section_kinds(text):
+    """(start, end, kind) for each part of a job ad that is not a plain requirement.
+
+    kind is "company" (who the employer is, the perks, how to apply) or
+    "desirable". The paragraphs between the title and the first heading are
+    about the employer when the ad goes on to set out its requirements under
+    headings. Plain ads without such headings are left alone.
+    """
+    lines, position = [], 0
+    for line in text.splitlines(keepends=True):
+        lines.append((position, position + len(line), line))
+        position += len(line)
+    kinds = [_heading_kind(line) for _, _, line in lines]
+    if "role" not in kinds and "desirable" not in kinds:
+        return [(start, end, "company") for (start, end, line), kind in zip(lines, kinds)
+                if kind is None and _APPLY_LINE.match(line)]
+    sections, current, seen_heading = [], "company", False
+    for index, ((start, end, line), kind) in enumerate(zip(lines, kinds)):
+        if kind:
+            current, seen_heading = kind, True
+            continue
+        if not seen_heading and index == 0:
+            continue  # the job title
+        if _APPLY_LINE.match(line):
+            sections.append((start, end, "company"))
+        elif current != "role":
+            sections.append((start, end, current))
+    return sections
+
+
+def _section_of(span, sections):
+    for start, end, kind in sections:
+        if start <= span[0] < end:
+            return kind
+    return "role"
+
+
 ACTION_VERBS = {
     "led", "managed", "developed", "designed", "implemented", "built",
     "created", "launched", "delivered", "improved", "optimized", "reduced",
@@ -558,6 +676,10 @@ _CASE_SENSITIVE_TERMS = {
     "send": re.compile(r"\bSEND?\b|(?i:\bspecial educational needs\b)"),
     "sage": re.compile(r"\bSage\b"),
     "sap": re.compile(r"\bSAP\b"),
+    "core data": re.compile(r"\bCore Data\b"),
+    "crest": re.compile(r"\bCREST\b"),
+    # ECS is also the electricians' ECS card, not only AWS's container service.
+    "ecs": re.compile(r"\bECS\b(?!\s+(?:card|gold|black|scheme)\b)|(?i:\b(?:amazon|aws) ecs\b|\belastic container service\b)"),
     "excel": re.compile(r"\bExcel\b(?!\s+(?:at|in)\b)|(?i:\b(?:microsoft|ms) excel\b|\bexcel spreadsheets?\b)"),
 }
 # "REST APIs" asks for one thing, not REST and APIs separately.
@@ -656,10 +778,26 @@ def _extract(text, *, strict=False):
         for key in _covered_terms(all_spans, lower):
             found[key[0]].discard(key[1])
             evidence.pop(key, None)
+            all_spans.pop(key, None)
+        sections = _job_section_kinds(original)
+        found["desirable"] = set()
+        for key, spans in all_spans.items():
+            kinds = {_section_of(span, sections) for span in spans}
+            if kinds == {"company"}:
+                found[key[0]].discard(key[1])
+                evidence.pop(key, None)
+            elif "role" not in kinds:
+                found["desirable"].add(key[1])
 
     for edu in EDUCATION_KEYWORDS:
         if _education_in_text(edu, lower, strict=strict):
             found["education"].add(edu)
+            if strict:
+                kinds = {_section_of(span, sections) for span in _job_education_spans(edu, lower)}
+                if kinds == {"company"}:
+                    found["education"].discard(edu)
+                elif kinds and "role" not in kinds:
+                    found["desirable"].add(edu)
     if strict:
         found["education_alternatives"] = _field_alternatives(lower)
 
@@ -717,9 +855,13 @@ def _keyword_patterns(keyword, *, use_stemming=True):
     if use_stemming:
         # Stem variations for common word forms, e.g. "collaboration"
         # matches "collaborate", "collaborated", "collaborating"
-        stem = keyword.rstrip('esiond').rstrip('at').rstrip('ing')
+        # Only the last word takes another form, and only when at least four
+        # letters of it are left: "first aid" must not become "first a..."
+        # and match "first paid role".
+        head, _, last = keyword.rpartition(' ')
+        stem = last.rstrip('esiond').rstrip('at').rstrip('ing')
         if len(stem) >= 4:
-            patterns.append(r'\b' + re.escape(stem) + r'\w*\b')
+            patterns.append(r'\b' + re.escape((head + ' ' if head else '') + stem) + r'\w*\b')
     return patterns
 
 
@@ -845,6 +987,11 @@ def _expand_education(keywords):
     return expanded
 
 
+# How much a term listed only under "Desirable" counts against an essential one.
+DESIRABLE_WEIGHT = 0.75
+SMALL_CATEGORY_TERMS = 3
+
+
 def calculate_match(resume_keywords, job_keywords):
     """
     Calculate match percentage between resume and job description keywords.
@@ -865,6 +1012,8 @@ def calculate_match(resume_keywords, job_keywords):
 
     total_job_keywords = 0
     total_matched = 0
+    desirable = job_keywords.get("desirable", set())
+    asked_weight = {}  # how many terms each category asks for, desirable ones counted at their weight
 
     # Weight categories differently (technical skills matter most for ATS)
     weights = {
@@ -937,14 +1086,19 @@ def calculate_match(resume_keywords, job_keywords):
         missing = job_set - resume_set
         extra = resume_set - job_set
 
+        # A term the ad lists only as desirable counts for less than an essential one.
+        def weight(terms):
+            return sum(DESIRABLE_WEIGHT if term in desirable else 1 for term in terms)
+        raw_ratio = weight(matched) / weight(job_set)
+        asked_weight[category] = weight(job_set)
+
         # Use a curved scoring formula for technical skills
         # This prevents the score from being too punishing when job descriptions
         # list 30+ specific technologies (nobody knows them all)
         if category == "technical_skills" and len(job_set) > 8:
-            raw_ratio = len(matched) / len(job_set)
             category_score = min(100, (raw_ratio ** 0.7) * 100)
         else:
-            category_score = (len(matched) / len(job_set)) * 100 if job_set else 100
+            category_score = raw_ratio * 100
 
         results["category_scores"][category] = {
             "score": round(category_score, 1),
@@ -970,7 +1124,12 @@ def calculate_match(resume_keywords, job_keywords):
                 for group in job_keywords.get("education_alternatives", [])
                 if len(group & original_job_edu) > 1)
             orig_matched = len(edu_matched_display)
-            category_score = (orig_matched / orig_total * 100) if orig_total else 100
+            # Missing qualifications the ad only lists as desirable count for less.
+            share = (sum(DESIRABLE_WEIGHT if term in desirable else 1 for term in edu_missing_display) /
+                     len(edu_missing_display)) if edu_missing_display else 1
+            asked = orig_matched + (orig_total - orig_matched) * share
+            category_score = (orig_matched / asked * 100) if asked else 100
+            asked_weight[category] = asked
             results["category_scores"][category] = {
                 "score": round(category_score, 1),
                 "matched": orig_matched,
@@ -991,8 +1150,11 @@ def calculate_match(resume_keywords, job_keywords):
 
     for category, data in results["category_scores"].items():
         if data["total"] > 0:
-            weighted_score += data["score"] * data["weight"]
-            total_weight += data["weight"]
+            # A category the ad names only one or two terms in counts for less,
+            # so one missing certificate cannot outweigh ten matched skills.
+            weight = data["weight"] * min(1, asked_weight.get(category, data["total"]) / SMALL_CATEGORY_TERMS)
+            weighted_score += data["score"] * weight
+            total_weight += weight
 
     if total_weight > 0:
         results["overall_score"] = round(weighted_score / total_weight, 1)
@@ -1041,14 +1203,26 @@ def _positive_evidence(text):
     words += [alias for aliases in TERM_ALIASES.values() for alias in aliases]  # "No K8s experience"
     term = r'(?<!\w)(?:' + '|'.join(words) + r')(?!\w)'
     terms = term + r'(?:\s*(?:,\s*(?:or\s+|and\s+)?|and\s+|or\s+|/)\s*' + term + r')*'
-    experience = r'(?:experience|expertise|knowledge|proficiency|familiarity|skills?|certification)'
-    prefix = (r"\b(?:no|without|lack(?:s|ed|ing)?)\s+(?:" + experience + r"\s+(?:in|with|of)\s+)?"
-              r"|\b(?:never|haven['’]t|hasn['’]t|do\s+not|don['’]t|doesn['’]t)\s+(?:used?|worked\s+with|learned|known|know)\s+"
-              r"|\bnot\s+(?:familiar|experienced|proficient)\s+(?:in|with)\s+")
+    experience = r'(?:experience|expertise|knowledge|proficiency|familiarity|exposure|skills?|certification)'
+    # "no hands-on Git experience", "no commercial SwiftUI yet"
+    kind = r"(?:(?:hands[- ]on|commercial|professional|practical|production|direct|formal|prior|real)\s+)*"
+    article = r"(?:(?:an?|any|the)\s+)?"
+    prefix = (r"\b(?:no|without|lack(?:s|ed|ing)?)\s+" + kind + r"(?:" + experience + r"\s+(?:in|with|of)\s+)?"
+              r"|\b(?:never|haven['’]t|hasn['’]t|have\s+not|has\s+not|do\s+not|don['’]t|doesn['’]t|did\s+not|"
+              r"didn['’]t|not\s+yet|yet\s+to)\s+(?:yet\s+)?(?:used?|worked\s+with|learned|known|know|written|"
+              r"write|done|held|hold|had|handled|managed|been\s+trained\s+in)\s+" + article +
+              r"|\b(?:did|does|do)\s+not\s+(?:include|involve|cover)\s+" + article +
+              r"|\bnot\s+(?:yet\s+)?(?:familiar|experienced|proficient|trained|qualified|confident)\s+(?:in|with)\s+"
+              r"|\bnot\s+(?:yet\s+)?(?:using|under)\s+"
+              # Plans and courses are not experience yet: "keen to grow into X", "Learning: X".
+              r"|\b(?:keen|eager|hoping|hope|want(?:ing)?|looking|plan(?:ning)?)\s+to\s+(?:learn|grow\s+into|"
+              r"get\s+into|move\s+into|pick\s+up|gain|develop|study|train\s+in)\s+" + article +
+              r"|(?<!machine\s)(?<!deep\s)\b(?:currently\s+)?(?:learning|studying)\s*:?\s+")
     # Blank with spaces of the same length, so positions still line up with the CV.
     blank = lambda match: ' ' * len(match.group(0))
     text = re.sub(r'(?:' + prefix + r')' + terms + r'(?:\s+' + experience + r')?', blank, text, flags=re.I)
-    suffix = r"\s*[:—-]?\s*(?:no\s+" + experience + r"|not\s+(?:known|used|learned))\b"
+    suffix = (r"(?:\s*[:—-]?\s*(?:no\s+" + experience + r"|not\s+(?:known|used|learned)|not\s+yet)\b"
+              r"|\s*:\s*(?:none|limited|minimal)\b)")  # "Testing: limited so far"
     return re.sub(terms + suffix, blank, text, flags=re.I)
 
 
