@@ -54,8 +54,10 @@ def main():
     parser.add_argument("--save")
     parser.add_argument("--compare")
     parser.add_argument("--show-fails", action="store_true")
+    parser.add_argument("--split", help="score only this split (dev or test); disputed pairs are always left out")
     args = parser.parse_args()
     pairs = [json.loads(line) for line in open(args.pairs) if line.strip()]
+    pairs = [p for p in pairs if p.get("split") != "disputed" and (not args.split or p.get("split") == args.split)]
     rows = [score_pair(pair) for pair in pairs]
     summary = summarise(rows)
     for key, item in summary.items():
@@ -67,7 +69,8 @@ def main():
     if args.save:
         Path(args.save).write_text(json.dumps({"summary": summary, "rows": rows}, indent=1))
     if args.compare:
-        base = {row["id"]: row for row in json.loads(Path(args.compare).read_text())["rows"]}
+        scored = {row["id"] for row in rows}
+        base = {row["id"]: row for row in json.loads(Path(args.compare).read_text())["rows"] if row["id"] in scored}
         regressions = [row for row in rows if base.get(row["id"], {}).get("passed") and not row["passed"]]
         base_acc = round(100 * sum(r["passed"] for r in base.values()) / len(base), 1)
         gain = round(summary["all"]["accuracy"] - base_acc, 1)
