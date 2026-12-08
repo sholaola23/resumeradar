@@ -26,7 +26,7 @@ estimate. The labels never see ResumeRadar's output.
 
 A second pass ("check") gives each pair to a fresh request that has not seen
 the first labels and asks for its own band. Pairs where the two bands disagree
-are reviewed by hand before the set is frozen (see eval/README.md).
+are held out of the gate for hand review (see eval/build_set.py).
 """
 import json
 import os
@@ -228,7 +228,9 @@ def build_check_requests():
 
 def check_submit():
     import anthropic
-    batch = anthropic.Anthropic().messages.batches.create(requests=build_check_requests())
+    requests = build_check_requests()
+    _spend_check(2500 * len(requests) / 1e6 * BATCH_PRICE_IN + CHECK_MAX_TOKENS * len(requests) / 1e6 * BATCH_PRICE_OUT)
+    batch = anthropic.Anthropic().messages.batches.create(requests=requests)
     (HERE / CHECK_BATCH_FILE).write_text(batch.id)
     print(f"submitted {batch.id}: {batch.processing_status}")
 
@@ -273,10 +275,19 @@ def estimate():
     print(f"check: typical ~${check_cost(check_typical):.2f}, ceiling ${check_cost(check_ceiling):.2f}")
 
 
+def _spend_check(ceiling):
+    """Refuse a batch whose worst case is over EVAL_SPEND_CAP_USD (default $20)."""
+    cap = float(os.environ.get("EVAL_SPEND_CAP_USD", "20"))
+    if ceiling > cap:
+        sys.exit(f"refused: worst case ${ceiling:.2f} is over the ${cap:.2f} cap (set EVAL_SPEND_CAP_USD)")
+
+
 def submit():
     import anthropic
+    requests = build_requests()
+    _spend_check(3000 * len(requests) / 1e6 * BATCH_PRICE_IN + MAX_TOKENS * len(requests) / 1e6 * BATCH_PRICE_OUT)
     client = anthropic.Anthropic()
-    batch = client.messages.batches.create(requests=build_requests())
+    batch = client.messages.batches.create(requests=requests)
     (HERE / BATCH_FILE).write_text(batch.id)
     print(f"submitted {batch.id}: {batch.processing_status}")
 

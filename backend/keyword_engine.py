@@ -534,7 +534,7 @@ TERM_ALIASES = {
     "data entry": [r"\d+ ?wpm", r"typing speed",
                    r"enter(?:ed|ing|s)? (?:\w+ ){0,4}(?:details|data|records|information) (?:onto|into|on)"],
     # NVQs were replaced by QCF and RQF diplomas at the same levels.
-    "nvq": [r"(?:qcf|rqf) (?:level|diploma)", r"level [1-4] diploma in (?:[\w&'-]+ ){0,3}[\w&'-]+"],
+    "nvq": [r"(?:qcf|rqf) (?:level|diploma)", r"level [1-4] diploma in (?:(?!(?:from|at|with|via|through|in)\b)[\w&'-]+ ){0,3}(?!(?:from|at|with|via|through|in)\b)[\w&'-]+"],
 }
 _ALIAS_PATTERNS = {term: re.compile(r"(?<!\w)(?:" + "|".join(aliases) + r")(?!\w)", re.IGNORECASE)
                    for term, aliases in TERM_ALIASES.items()}
@@ -653,6 +653,12 @@ def _heading_kind(line):
     return None
 
 
+def _looks_like_heading(line):
+    text = re.sub(r"^\s*(?:#+|\*\*|__)\s*|[\s:*#_]+$", "", line).strip()
+    return (bool(text) and len(text.split()) <= 6 and text[0].isupper() and text[-1] not in ".!?,;"
+            and text[0] not in "-•*–" and not _EMPLOYER_INTRO.search(text))
+
+
 def _job_section_kinds(text):
     """(start, end, kind) for each part of a job ad that is not a plain requirement.
 
@@ -673,6 +679,11 @@ def _job_section_kinds(text):
     for index, ((start, end, line), kind) in enumerate(zip(lines, kinds)):
         if kind:
             current, seen_heading = kind, True
+            continue
+        if seen_heading and current == "company" and _looks_like_heading(line):
+            # A heading we don't know ("Our tech stack", "Tools") ends the
+            # employer section: what follows is about the job again.
+            current = "role"
             continue
         if not seen_heading and (index == 0 or not _EMPLOYER_INTRO.search(line)):
             continue  # the job title, or a line about the job itself
@@ -831,6 +842,9 @@ def _extract(text, *, strict=False):
         text = _strip_jd_boilerplate(text)
     original = text  # case kept for case-sensitive terms
     lower = text.lower()
+    if len(lower) != len(original):
+        # "İ" lower-cases to two characters; keep positions in step with the original.
+        lower = "".join(c.lower() if len(c.lower()) == 1 else c for c in original)
     if not strict:
         lower = _positive_evidence(lower)
         if len(original) == len(lower):

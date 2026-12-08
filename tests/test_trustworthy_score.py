@@ -521,6 +521,28 @@ class QaFindings(unittest.TestCase):
         jd = "Care worker. NVQ Level 3 in care, personal care, moving and handling."
         why = engine.explain_match(resume, jd, match(resume, jd))
         self.assertEqual(why["certifications"]["nvq"]["cv_wording"], "Level 3 Diploma in Health and Social Care")
+        resume = "Level 3 Diploma in Adult Care from Leeds City College."
+        why = engine.explain_match(resume, jd, match(resume, jd))
+        self.assertEqual(why["certifications"]["nvq"]["cv_wording"], "Level 3 Diploma in Adult Care")
+
+
+class GrokFindings(unittest.TestCase):
+    """Fixes from the Grok review of PR 90."""
+
+    def test_an_unknown_heading_after_about_us_is_about_the_job(self):
+        found = job("Data Engineer\nAbout us\nHalden is a leading freight firm.\nOur tech stack\n"
+                    "Python, Spark, Airflow and AWS.\nRequirements\n- 3 years of SQL")["technical_skills"]
+        self.assertTrue({"python", "spark", "airflow", "aws", "sql"} <= found)
+
+    def test_a_choice_of_certificates_is_met_by_one(self):
+        result = match("ACCA qualified. Excel and month-end close.",
+                       "Finance manager. CIMA, ACCA or ACA qualified. Excel, month-end close.")
+        self.assertEqual(result["missing_keywords"]["certifications"], [])
+
+    def test_a_dotted_capital_i_does_not_shift_sections(self):
+        found = job("Developer in İzmir, İstanbul or İnegöl\nAbout us\nWe host Kubernetes.\nRequirements\n- Python")
+        self.assertIn("python", found["technical_skills"])
+        self.assertNotIn("kubernetes", found["technical_skills"])
 
 
 if __name__ == "__main__":
