@@ -454,5 +454,45 @@ class CloudSecurityAndYardTerms(unittest.TestCase):
         self.assertNotIn("counterbalance", resume["technical_skills"])
 
 
+class ReviewFindings(unittest.TestCase):
+    """Fixes from the code review of the trustworthy-score branch."""
+
+    def test_a_long_one_line_cv_is_read_quickly(self):
+        import time
+        resume = ("Built Python services in progress due 2025 with Docker and teamwork " * 800)[:50000]
+        started = time.monotonic()
+        cv(resume)
+        self.assertLess(time.monotonic() - started, 5)
+
+    def test_case_sensitive_terms_count_as_cv_list_items(self):
+        self.assertTrue({"go", "chef"} <= cv("Languages: Go\nTools: Chef")["technical_skills"])
+        self.assertTrue({"excel", "sage", "sap"} <= cv("SKILLS: EXCEL, SAGE 50, SAP")["technical_skills"])
+        self.assertFalse({"go", "chef"} & cv("I always go the extra mile. Head Chef at a bistro.")["technical_skills"])
+
+    def test_requirements_before_the_first_heading_still_count(self):
+        found = job("Python Developer\nWe use Python, Django and PostgreSQL every day.\n"
+                    "Responsibilities\n- Build APIs")["technical_skills"]
+        self.assertTrue({"python", "django", "postgresql"} <= found)
+
+    def test_an_employer_intro_before_the_first_heading_does_not_count(self):
+        found = job("Developer\nHalden is a leading freight company using SAP.\n"
+                    "Requirements\n- Python")["technical_skills"]
+        self.assertNotIn("sap", found)
+
+    def test_markdown_headings_are_read(self):
+        found = job("**About us**\nWe use AWS daily.\n**Requirements**\n- Python")["technical_skills"]
+        self.assertEqual(found, {"python"})
+
+    def test_everyday_phrases_are_not_skills(self):
+        self.assertNotIn("verbal communication",
+                         job("Care Assistant\nWork location: In person\nResponsibilities\n- Personal care")["soft_skills"])
+        self.assertIn("verbal communication", cv("Helped customers in person and by phone.")["soft_skills"])
+        self.assertNotIn("machine learning", cv("Gave 500 ml doses.")["technical_skills"])
+        self.assertIn("machine learning", cv("Built ML models.")["technical_skills"])
+        self.assertNotIn("machine learning", cv("No ML experience.")["technical_skills"])
+        self.assertNotIn("technical documentation", cv("Checked delivery documentation.")["technical_skills"])
+        self.assertIn("technical documentation", cv("Wrote API documentation.")["technical_skills"])
+
+
 if __name__ == "__main__":
     unittest.main()

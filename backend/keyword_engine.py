@@ -381,7 +381,6 @@ TERM_ALIASES = {
     "rest": [r"restful"],
     "apis": [r"api"],
     "ai": [r"artificial intelligence"],
-    "machine learning": [r"ml"],
     "nlp": [r"natural language processing"],
     "llm": [r"llms", r"large language models?"],
     "infrastructure as code": [r"iac"],
@@ -462,7 +461,8 @@ TERM_ALIASES = {
     "product roadmap": [r"roadmaps?"],
     "a/b testing": [r"a/b tests?", r"split testing"],
     "okrs": [r"okr", r"objectives and key results"],
-    "technical documentation": [r"documentation"],
+    "technical documentation": [r"(?:api|system|systems|user|software|process|developer|product|code) documentation",
+                                r"document(?:ed|ing)? (?:\w+ ){0,2}(?:apis?|systems?|processes|code|software)"],
     "user research": [r"user interviews", r"usability testing"],
     "openapi": [r"swagger"],
     "objective-c": [r"objective c", r"obj-c"],
@@ -521,7 +521,11 @@ TERM_ALIASES = {
                         r"manag(?:ed|ing|e) (?:my|your|their) own (?:day|time|diary)"],
     "customer facing": [r"customer[- ]facing", r"front of house", r"public[- ]facing"],
     "communication": [r"communicat\w*", r"liais(?:e|ed|es|ing) with", r"difficult conversations"],
-    "verbal communication": [r"(?:tele)?phone manner", r"in person"],
+    "verbal communication": [r"(?:tele)?phone manner",
+                             # "in person and by phone", not "Work location: In person"
+                             r"(?:face[- ]to[- ]face|in person) (?:and|or) (?:by |over the |on the )?(?:tele)?phone",
+                             r"(?:face[- ]to[- ]face|in person),? (?:and|or) in writing",
+                             r"(?:by |over the |on the )?(?:tele)?phone (?:and|or) (?:face[- ]to[- ]face|in person)"],
     "written communication": [r"in writing", r"report writing", r"writ(?:e|es|ing|ten)? (?:\w+ ){0,5}reports"],
     "collaboration": [r"work(?:ed|ing|s)? closely with"],
     "networking": [r"network (?:segmentation|engineering|administration|configuration|design)",
@@ -621,13 +625,21 @@ _ROLE_HEADING = re.compile(
     r"what you(?:['’]ll| will) (?:do|be doing|bring|need)|who you are|you will|you(?:['’]ll| will) need|"
     r"person specification|the ideal candidate|what we(?:['’]re| are) looking for|what we need(?: from you)?|"
     r"must[ -]haves?|role overview|the job")
+# Before the first heading, only lines that talk about the employer count as
+# company text ("Halden is a leading freight firm"); "We use Python and
+# Django" is about the job.
+_EMPLOYER_INTRO = re.compile(
+    r"\b(?:we are|we['’]re|founded|established in|award[- ]winning|leading|family[- ](?:run|owned)|"
+    r"our (?:mission|clients?|customers|company|business|story|values|people)|we have been|"
+    r"is (?:a|an|the|one of)\b|are (?:a|an|the|one of)\b|employs?\b|operat(?:e|es|ing) (?:in|across|from)|"
+    r"(?:recruitment|staffing) (?:agency|partner)|on behalf of (?:our|a) client)", re.IGNORECASE)
 _APPLY_LINE = re.compile(r"\s*(?:to apply|how to apply|apply (?:now|today|online|by|with|through|via)|"
                          r"send (?:your|us your|a) cv)\b", re.IGNORECASE)
 
 
 def _heading_kind(line):
     """"company", "desirable" or "role" for a heading line; None for any other line."""
-    text = re.sub(r"^\s*#+\s*|[\s:*#]+$", "", line).strip()
+    text = re.sub(r"^\s*(?:#+|\*\*|__)\s*|[\s:*#_]+$", "", line).strip()
     if not text or len(text) > 60 or text[0] in "-•*–" or text[-1] in ".!?" or len(text.split()) > 8:
         return None
     lower = text.lower()
@@ -661,8 +673,8 @@ def _job_section_kinds(text):
         if kind:
             current, seen_heading = kind, True
             continue
-        if not seen_heading and index == 0:
-            continue  # the job title
+        if not seen_heading and (index == 0 or not _EMPLOYER_INTRO.search(line)):
+            continue  # the job title, or a line about the job itself
         if _APPLY_LINE.match(line):
             sections.append((start, end, "company"))
         elif current != "role":
@@ -731,11 +743,22 @@ _CASE_SENSITIVE_TERMS = {
     "ecs": re.compile(r"\bECS\b(?!\s+(?i:card|gold|black|scheme)\b)|(?i:\b(?:amazon|aws) ecs\b|\belastic container service\b)"),
     "excel": re.compile(r"\bExcel\b(?!\s+(?:at|in)\b)|(?i:\b(?:microsoft|ms) excel\b|\bexcel spreadsheets?\b)"),
 }
+# Aliases that count only as written: "ML", not "500 ml".
+_CASED_ALIASES = {"machine learning": re.compile(r"\bML\b")}
 # "REST APIs" asks for one thing, not REST and APIs separately.
 _COMPOUND_COVERS = {"apis": re.compile(r"(?:\brest(?:ful)?|\bgraphql)\s+apis?\b", re.IGNORECASE)}
 
 _VOCABULARY = (("technical_skills", TECHNICAL_SKILLS), ("soft_skills", SOFT_SKILLS),
                ("certifications", CERTIFICATIONS))
+
+
+@functools.lru_cache(maxsize=None)
+def _list_item_pattern(term):
+    """On a CV, "Languages: Go", "Tools: Chef" or "EXCEL, SAGE 50" list the
+    term itself: written in title or capital case as a whole list item."""
+    forms = "|".join(re.escape(form) for form in {term.title(), term.upper()})
+    return re.compile(r"(?:^|(?<=[:,/(|•·;])|(?<=[:,/(|•·;] ))(" + forms + r")(?:\s+\d+)?(?=\s*(?:[,;/)|\n]|$))",
+                      re.MULTILINE)
 
 
 def _term_spans(term, category, lower, original, *, strict):
@@ -748,6 +771,10 @@ def _term_spans(term, category, lower, original, *, strict):
     spans = []
     if term in _CASE_SENSITIVE_TERMS:
         spans = [(m.start(), m.end(), "same words", m.group(0)) for m in _CASE_SENSITIVE_TERMS[term].finditer(original)]
+        if not strict:
+            known = {span[0] for span in spans}
+            spans += [(m.start(1), m.end(1), "same words", m.group(1)) for m in _list_item_pattern(term).finditer(original)
+                      if m.start(1) not in known]
     elif strict and category == "technical_skills" and term in _AMBIGUOUS_TECH:
         spans = [(m.start(), m.end(), "same words", m.group(0)) for m in _AMBIGUOUS_TECH[term].finditer(original)]
     else:
@@ -758,6 +785,8 @@ def _term_spans(term, category, lower, original, *, strict):
                 break
     if term in _ALIAS_PATTERNS and term not in _CASE_SENSITIVE_TERMS:
         spans += [(m.start(), m.end(), "other wording", m.group(0)) for m in _ALIAS_PATTERNS[term].finditer(lower)]
+    if term in _CASED_ALIASES:
+        spans += [(m.start(), m.end(), "other wording", m.group(0)) for m in _CASED_ALIASES[term].finditer(original)]
     if strict and term == "ai":
         spans = [span for span in spans if not _employer_name_ai(original, span[0])]
     if term in _TITLE_LIKE_CERTS:
@@ -1308,6 +1337,10 @@ def calculate_match(resume_keywords, job_keywords):
     return results
 
 
+_IN_PROGRESS_CUE = re.compile(r"\b(?:in progress|due to (?:finish|complete|end)|expected (?:in )?(?:\w+ )?\d{4}|"
+                              r"due (?:in )?(?:\w+ )?\d{4})\b", re.IGNORECASE)
+
+
 def _positive_evidence(text):
     """Remove explicit skill denials without discarding unrelated achievements.
 
@@ -1318,6 +1351,7 @@ def _positive_evidence(text):
     vocabulary = TECHNICAL_SKILLS | SOFT_SKILLS | CERTIFICATIONS | EDUCATION_KEYWORDS
     words = [re.escape(word) for word in sorted(vocabulary, key=len, reverse=True)]
     words += [alias for aliases in TERM_ALIASES.values() for alias in aliases]  # "No K8s experience"
+    words += [pattern.pattern.lower() for pattern in _CASED_ALIASES.values()]  # "No ML experience"
     term = r'(?<!\w)(?:' + '|'.join(words) + r')(?!\w)'
     # "AZ-104 (Azure Administrator)" names one thing twice, so a bracket also joins terms.
     terms = term + r'(?:\s*(?:,\s*(?:or\s+|and\s+)?|and\s+|or\s+|/|\()\s*' + term + r')*'
@@ -1348,8 +1382,13 @@ def _positive_evidence(text):
     blank = lambda match: ' ' * len(match.group(0))
     # A qualification still being studied for is not held yet:
     # "MA Social Work (in progress, due 2025)", "Diploma (due to finish June 2025)".
-    text = re.sub(r"[^.;\n]*\b(?:in progress|due to (?:finish|complete|end)|expected (?:in )?(?:\w+ )?\d{4}|"
-                  r"due (?:in )?(?:\w+ )?\d{4})\b[^.;\n]*", blank, text, flags=re.I)
+    # Find the cue, then blank its whole clause by hand: a regex that starts
+    # with [^.;\n]* rescans from every position and is quadratic on long lines.
+    for cue in reversed(list(_IN_PROGRESS_CUE.finditer(text))):
+        start = max(text.rfind(stop, 0, cue.start()) for stop in ".;\n") + 1
+        ends = [index for index in (text.find(stop, cue.end()) for stop in ".;\n") if index != -1]
+        end = min(ends) if ends else len(text)
+        text = text[:start] + " " * (end - start) + text[end:]
     # "2023 – present" is a date range, not presentation skills.
     text = re.sub(r"(?<=\d)\s*(?:[–—-]|to)\s*present\b", blank, text, flags=re.I)
     text = re.sub(r'(?:' + prefix + r')' + terms + r'(?:\s+' + experience + r')?', blank, text, flags=re.I)
