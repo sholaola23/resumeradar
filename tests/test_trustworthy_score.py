@@ -539,6 +539,18 @@ class GrokFindings(unittest.TestCase):
                        "Finance manager. CIMA, ACCA or ACA qualified. Excel, month-end close.")
         self.assertEqual(result["missing_keywords"]["certifications"], [])
 
+    def test_perks_and_a_company_name_line_stay_out(self):
+        found = job("Data Engineer\nRequirements\n- 3 years of SQL\nWhat we offer\n"
+                    "Free Kubernetes training\nPrivate healthcare")["technical_skills"]
+        self.assertNotIn("kubernetes", found)
+        found = job("Data Engineer\nAbout us\nHalden Logistics\nHalden is a leading freight firm running "
+                    "Kubernetes.\nRequirements\n- Python")["technical_skills"]
+        self.assertNotIn("kubernetes", found)
+
+    def test_a_certificate_choice_alone_still_needs_other_hard_terms(self):
+        result = match("ACCA qualified.", "Accountant. CIMA, ACCA or ACA qualified. Communication and teamwork.")
+        self.assertEqual(result["score_status"], "insufficient_evidence")
+
     def test_a_dotted_capital_i_does_not_shift_sections(self):
         found = job("Developer in İzmir, İstanbul or İnegöl\nAbout us\nWe host Kubernetes.\nRequirements\n- Python")
         self.assertIn("python", found["technical_skills"])

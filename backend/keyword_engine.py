@@ -613,6 +613,7 @@ _COMPANY_HEADING = re.compile(
     r"who we are|what we (?:can )?offer|what you(?:['’]ll| will) get|what['’]?s in it for you|"
     r"(?:the |our )?benefits|perks|why (?:join|work)\b.*|our (?:offer|story|values|culture|company)|"
     r"how to apply|to apply|the package|(?:salary|pay|rewards?) (?:and|&) benefits|rewards?")
+_ABOUT_HEADING = re.compile(r"\s*(?:#+|\*\*|__)?\s*(?:about\b|who we are)", re.IGNORECASE)
 _ABOUT_EMPLOYER = re.compile(r"About [A-Z][\w&'’ -]*")  # "About Halden Logistics"
 _DESIRABLE_HEADING = re.compile(
     r"(?:\w+ )?(?:desirable|nice[ -]to[ -]haves?|bonus points?|preferred)(?: \w+){0,2}|"
@@ -653,10 +654,17 @@ def _heading_kind(line):
     return None
 
 
-def _looks_like_heading(line):
+# A heading about the job's tools ("Our tech stack", "**Tools:**") ends an
+# "About us" section. Plain short lines (a company name, a perk) do not.
+_JOB_TOPIC_HEADING = re.compile(
+    r"(?:(?:our|the|your) )?(?:tech(?:nology)?|tools?|stack|platforms?|environment|toolkit)\b(?: \w+){0,3}"
+    r"|(?:(?:our|the) )?(?:tech|technology|tools?) (?:stack|we use|you(?:['’]ll| will) use)(?: \w+){0,2}"
+    r"|(?:our|the) (?:\w+ )?stack", re.IGNORECASE)
+
+
+def _looks_like_job_topic_heading(line):
     text = re.sub(r"^\s*(?:#+|\*\*|__)\s*|[\s:*#_]+$", "", line).strip()
-    return (bool(text) and len(text.split()) <= 6 and text[0].isupper() and text[-1] not in ".!?,;"
-            and text[0] not in "-•*–" and not _EMPLOYER_INTRO.search(text))
+    return bool(text) and len(text.split()) <= 6 and bool(_JOB_TOPIC_HEADING.fullmatch(text))
 
 
 def _job_section_kinds(text):
@@ -675,15 +683,15 @@ def _job_section_kinds(text):
     if "role" not in kinds and "desirable" not in kinds:
         return [(start, end, "company") for (start, end, line), kind in zip(lines, kinds)
                 if kind is None and _APPLY_LINE.match(line)]
-    sections, current, seen_heading = [], "company", False
+    sections, current, seen_heading, about_section = [], "company", False, False
     for index, ((start, end, line), kind) in enumerate(zip(lines, kinds)):
         if kind:
             current, seen_heading = kind, True
+            about_section = kind == "company" and bool(_ABOUT_HEADING.match(line))
             continue
-        if seen_heading and current == "company" and _looks_like_heading(line):
-            # A heading we don't know ("Our tech stack", "Tools") ends the
-            # employer section: what follows is about the job again.
-            current = "role"
+        if about_section and current == "company" and _looks_like_job_topic_heading(line):
+            # "About us" then "Our tech stack": what follows is about the job again.
+            current, about_section = "role", False
             continue
         if not seen_heading and (index == 0 or not _EMPLOYER_INTRO.search(line)):
             continue  # the job title, or a line about the job itself
@@ -1337,6 +1345,10 @@ def calculate_match(resume_keywords, job_keywords):
     # qualifications or registrations.
     hard_count = sum(len(job_keywords.get(category, ())) for category in
                      ("technical_skills", "certifications", "education"))
+    # A choice of certifications ("CIMA, ACCA or ACA") asks for one, so it counts once.
+    choice_extra = sum(len(group) - 1 for group in job_keywords.get("certification_alternatives", ()))
+    hard_count -= choice_extra
+    substantive_count -= choice_extra
     results["score_status"] = "estimated"
     results["score_explanation"] = (
         "Custom weighted keyword-overlap estimate, not an employer ATS score or hiring prediction. "
