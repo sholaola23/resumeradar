@@ -551,6 +551,12 @@ class GrokFindings(unittest.TestCase):
         result = match("ACCA qualified.", "Accountant. CIMA, ACCA or ACA qualified. Communication and teamwork.")
         self.assertEqual(result["score_status"], "insufficient_evidence")
 
+    def test_dotted_capital_i_does_not_shift_job_view_marks(self):
+        jd = "Developer in İzmir, İstanbul, İnegöl or İzmit, working with our data team. Requirements: Python and SQL"
+        segments = engine.locate_job_terms(jd, match("Python and SQL.", jd))
+        self.assertEqual("".join(segment["text"] for segment in segments), jd)
+        self.assertTrue({"Python", "SQL"} <= {segment["text"] for segment in segments if "keyword" in segment})
+
     def test_a_dotted_capital_i_does_not_shift_sections(self):
         found = job("Developer in İzmir, İstanbul or İnegöl\nAbout us\nWe host Kubernetes.\nRequirements\n- Python")
         self.assertIn("python", found["technical_skills"])

@@ -839,6 +839,15 @@ def _has_cert_cue(text, span):
     return bool(_CERT_CUE.search(text[line_start:line_end]) or _CERT_LEVEL_AFTER.match(text, span[1]))
 
 
+def _lower_in_step(text):
+    """text.lower(), but one character for one: "İ" lower-cases to two
+    characters, which would shift every position after it."""
+    lower = text.lower()
+    if len(lower) != len(text):
+        lower = "".join(c.lower() if len(c.lower()) == 1 else c for c in text)
+    return lower
+
+
 def _extract(text, *, strict=False):
     """Keywords found in `text`, plus how and where each was found.
 
@@ -849,10 +858,7 @@ def _extract(text, *, strict=False):
     if strict:
         text = _strip_jd_boilerplate(text)
     original = text  # case kept for case-sensitive terms
-    lower = text.lower()
-    if len(lower) != len(original):
-        # "İ" lower-cases to two characters; keep positions in step with the original.
-        lower = "".join(c.lower() if len(c.lower()) == 1 else c for c in original)
+    lower = _lower_in_step(text)
     if not strict:
         lower = _positive_evidence(lower)
         if len(original) == len(lower):
@@ -1468,7 +1474,7 @@ def analyze_requirements(resume_text, job_description, match_results):
         # Limit candidates to contiguous tool names joined only by list syntax.
         positions = []
         for keyword in terms['technical_skills']:
-            for start, end, _, _ in _term_spans(keyword, 'technical_skills', sentence.lower(), sentence, strict=True):
+            for start, end, _, _ in _term_spans(keyword, 'technical_skills', _lower_in_step(sentence), sentence, strict=True):
                 positions.append((start, end, keyword))
         positions.sort(key=lambda item: (item[0], -item[1]))
         filtered = []
@@ -1610,7 +1616,7 @@ def locate_job_terms(job_description, match_results):
                          for start, end in _job_education_spans(keyword, scanned))
             continue
         # The same matcher as extraction, so a mark is exactly what counted.
-        for start, end, _, _ in _term_spans(keyword, category, scanned.lower(), scanned, strict=True):
+        for start, end, _, _ in _term_spans(keyword, category, _lower_in_step(scanned), scanned, strict=True):
             # Some context patterns consume a leading separator, e.g. " R".
             while start < end and scanned[start] in " \t\r\n,;(/":
                 start += 1
