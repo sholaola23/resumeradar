@@ -494,5 +494,34 @@ class ReviewFindings(unittest.TestCase):
         self.assertIn("technical documentation", cv("Wrote API documentation.")["technical_skills"])
 
 
+class QaFindings(unittest.TestCase):
+    """Fixes from QA of PR 90."""
+
+    ELECTRICIAN_AD = ("Approved Electrician. Essential: JIB ECS/CSCS gold card, NVQ Level 3, AM2, "
+                      "18th Edition, fault finding, inspection and testing.")
+
+    def test_ecs_cscs_card_is_one_card_not_amazon_ecs(self):
+        for line in ("Must hold a JIB ECS/CSCS card.", "Valid ECS or CSCS card.", "ECS/CSCS gold card essential."):
+            with self.subTest(line=line):
+                found = job(line)
+                self.assertNotIn("ecs", found["technical_skills"])
+                self.assertIn("ecs card", found["certifications"])
+        self.assertIn("ecs", job("Run containers on AWS ECS and Kubernetes.")["technical_skills"])
+
+    def test_qualified_electrician_scores_well(self):
+        resume = ("Approved electrician. ECS gold card holder. NVQ Level 3 Electrotechnical, AM2 passed, "
+                  "18th Edition. Fault finding, inspection and testing on domestic and commercial jobs.")
+        result = match(resume, self.ELECTRICIAN_AD)
+        self.assertNotIn("ecs", result["missing_keywords"]["technical_skills"])
+        self.assertEqual(result["missing_keywords"]["certifications"], [])
+        self.assertGreaterEqual(result["overall_score"], 85)
+
+    def test_why_line_quotes_the_whole_qualification(self):
+        resume = "Level 3 Diploma in Health and Social Care. Personal care."
+        jd = "Care worker. NVQ Level 3 in care, personal care, moving and handling."
+        why = engine.explain_match(resume, jd, match(resume, jd))
+        self.assertEqual(why["certifications"]["nvq"]["cv_wording"], "Level 3 Diploma in Health and Social Care")
+
+
 if __name__ == "__main__":
     unittest.main()

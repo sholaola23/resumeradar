@@ -484,7 +484,8 @@ TERM_ALIASES = {
     "entra id": [r"azure ad", r"azure active directory", r"microsoft entra"],
     "rbac": [r"role[- ]based access control"],
     "arm templates": [r"arm template"],
-    "ecs card": [r"(?:jib\s*/\s*)?ecs (?:gold |black |white |blue )?card"],
+    "ecs card": [r"(?:jib\s*/?\s*)?ecs (?:gold |black |white |blue )?card",
+                 r"(?:jib\s*/?\s*)?ecs\s*(?:/|or|and|&)\s*cscs (?:gold |black |white |blue )?card"],
     "psm": [r"professional scrum master"],
     "record keeping": [r"record[- ]keeping", r"(?:kept|keep|keeping|maintain\w*) (?:accurate |clear |up-to-date )?records",
                        r"(?:care|daily|clinical|visit|case|patient|medication) (?:records|notes)"],
@@ -533,7 +534,7 @@ TERM_ALIASES = {
     "data entry": [r"\d+ ?wpm", r"typing speed",
                    r"enter(?:ed|ing|s)? (?:\w+ ){0,4}(?:details|data|records|information) (?:onto|into|on)"],
     # NVQs were replaced by QCF and RQF diplomas at the same levels.
-    "nvq": [r"(?:qcf|rqf) (?:level|diploma)", r"level [1-4] diploma in"],
+    "nvq": [r"(?:qcf|rqf) (?:level|diploma)", r"level [1-4] diploma in (?:[\w&'-]+ ){0,3}[\w&'-]+"],
 }
 _ALIAS_PATTERNS = {term: re.compile(r"(?<!\w)(?:" + "|".join(aliases) + r")(?!\w)", re.IGNORECASE)
                    for term, aliases in TERM_ALIASES.items()}
@@ -740,7 +741,7 @@ _CASE_SENSITIVE_TERMS = {
     "eal": re.compile(r"\bEAL\b|(?i:\benglish as an additional language\b)"),
     "crest": re.compile(r"\bCREST\b"),
     # ECS is also the electricians' ECS card, not only AWS's container service.
-    "ecs": re.compile(r"\bECS\b(?!\s+(?i:card|gold|black|scheme)\b)|(?i:\b(?:amazon|aws) ecs\b|\belastic container service\b)"),
+    "ecs": re.compile(r"(?<!JIB )(?<!JIB/)\bECS\b(?!\s+(?i:card|gold|black|scheme)\b)(?!\s*(?:/|or|and|&)\s*(?i:cscs)\b)|(?i:\b(?:amazon|aws) ecs\b|\belastic container service\b)"),
     "excel": re.compile(r"\bExcel\b(?!\s+(?:at|in)\b)|(?i:\b(?:microsoft|ms) excel\b|\bexcel spreadsheets?\b)"),
 }
 # Aliases that count only as written: "ML", not "500 ml".
