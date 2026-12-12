@@ -36,7 +36,7 @@ NO_THINKING = {"thinking": {"type": "disabled"}}
 # changes, so answers written for the old prompt are not reused. The prompt
 # includes analyze_requirements output (priorities, excluded terms) from
 # keyword_engine, so a change there needs a new suffix too.
-SCAN_CACHE_TOOL = "scan_suggestions:v2"  # v2: trustworthy score (PR 90)
+SCAN_CACHE_TOOL = "scan_suggestions:v3"  # v2: trustworthy score (PR 90); v3: "not required" terms left out
 _SCAN_KEYS = {"summary", "strengths", "critical_improvements", "keyword_suggestions",
               "rewrite_suggestions", "quick_wins", "cover_letter_points"}
 

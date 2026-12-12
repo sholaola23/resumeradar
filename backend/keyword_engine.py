@@ -604,6 +604,48 @@ def _strip_jd_boilerplate(text):
     return text
 
 
+
+# A job ad that says a skill is not needed ("Jenkins is not required", "No
+# Kubernetes experience needed") is not asking for it. The score, the "why"
+# evidence, the job view and the advice all read the ad through
+# _job_requirement_text, so they agree on what the job asks for.
+_NOT_REQUIRED = re.compile(
+    r"(?:\bnot|\bnever|n['’]t)\s+(?:be\s+)?(?:an?\s+)?(?:required|necessary|essential|mandatory|needed|need|requirement)\b"
+    r"|^\W*no\s+[^.;\n]{0,40}?\b(?:required|necessary|needed)\b", re.IGNORECASE)
+# "Desirable but not required: Jenkins" still asks for Jenkins, as a nice-to-have.
+_SOFTER_ASK = re.compile(r"\b(?:preferred|desirable|bonus|nice[- ]to[- ]have|optional|advantage|plus|"
+                         r"useful|helpful|beneficial|welcome)\b", re.IGNORECASE)
+_CLAUSE_SPLIT = re.compile(r",?\s+(?:but|however|whereas|while|although)\b", re.IGNORECASE)
+
+
+def _job_requirement_text(text):
+    """The job ad as the matcher reads it: boilerplate cut, "not required" blanked.
+
+    A clause that says a term is not required, not necessary or not needed is
+    replaced with spaces of the same length, so positions still line up with
+    the ad for the job view. Only that clause goes ("Python is essential but
+    Jenkins is not required" keeps Python). A sentence that also calls the
+    term desirable, a bonus or a plus is left alone.
+    """
+    text = _strip_jd_boilerplate(text)
+    blank = []
+    cursor = 0
+    for end, next_start in [m.span() for m in _JD_SENTENCE_SPLIT.finditer(text)] + [(len(text), len(text))]:
+        sentence = text[cursor:end]
+        if sentence.strip() and not _SOFTER_ASK.search(sentence):
+            clause_start = 0
+            for clause_end in [m.start() for m in _CLAUSE_SPLIT.finditer(sentence)] + [len(sentence)]:
+                if _NOT_REQUIRED.search(sentence[clause_start:clause_end]):
+                    blank.append((cursor + clause_start, cursor + clause_end))
+                clause_start = clause_end
+        cursor = next_start
+    if not blank:
+        return text
+    chars = list(text)
+    for start, end in blank:
+        chars[start:end] = " " * (end - start)
+    return "".join(chars)
+
 # Job ad sections. A term the ad only names when describing the employer, the
 # perks or how to apply ("send your CV to our recruitment team", "progression
 # to team leader") is not something the job asks for. A term named only under
@@ -856,7 +898,7 @@ def _extract(text, *, strict=False):
     wording that counted, preferring the term's own words.
     """
     if strict:
-        text = _strip_jd_boilerplate(text)
+        text = _job_requirement_text(text)
     original = text  # case kept for case-sensitive terms
     lower = _lower_in_step(text)
     if not strict:
@@ -1450,7 +1492,7 @@ def analyze_requirements(resume_text, job_description, match_results):
     """
     resume = extract_keywords_from_text(resume_text)
     # "e.g.", "i.e." and "B.S." do not end a sentence (see _JD_SENTENCE_SPLIT).
-    sentences = _JD_SENTENCE_SPLIT.split(_strip_jd_boilerplate(job_description))
+    sentences = _JD_SENTENCE_SPLIT.split(_job_requirement_text(job_description))
     evidence = []
     section_priority = "unspecified"
     for sentence in sentences:
@@ -1465,8 +1507,6 @@ def analyze_requirements(resume_text, job_description, match_results):
             section_priority = priority if required or preferred else 'required'
         elif heading in ('responsibilities', 'about the role', 'about us', 'benefits', 'what you will do'):
             section_priority = 'unspecified'
-        if re.search(r"\b(?:not|never)\s+(?:required|necessary|essential)\b|\bno\s+.{0,40}\brequired\b", sentence, re.I):
-            continue
         terms = extract_keywords_from_text(sentence, strict=True)
         alternatives = set()
         one_of = {}  # term -> the other options in an unmet "A, B or C" list
@@ -1568,9 +1608,9 @@ def explain_match(resume_text, job_description, match_results):
                 entry = {"status": status, "job_wording": job_evidence.get((category, term), {}).get("text", ""),
                          "cv_wording": "", "how": ""}
                 if category == "education":
-                    spans = _job_education_spans(term, _strip_jd_boilerplate(job_description))
+                    spans = _job_education_spans(term, _job_requirement_text(job_description))
                     if spans:
-                        stripped = _strip_jd_boilerplate(job_description)
+                        stripped = _job_requirement_text(job_description)
                         entry["job_wording"] = stripped[spans[0][0]:spans[0][1]]
                 if status == "matched":
                     found = cv_evidence.get((category, term))
@@ -1608,7 +1648,7 @@ def locate_job_terms(job_description, match_results):
                 for keyword in keywords:
                     status[(category, keyword)] = label
 
-    scanned = _strip_jd_boilerplate(job_description)
+    scanned = _job_requirement_text(job_description)
     spans = []
     for (category, keyword), label in status.items():
         if category == "education":

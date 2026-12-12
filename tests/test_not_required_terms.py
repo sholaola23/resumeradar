@@ -1,0 +1,98 @@
+"""A job ad term marked "not required" must not count against the CV.
+
+Regression for the overnight release check (12 Dec 2026): "Jenkins is not
+required" dropped the score from 75 to 60 and showed Jenkins as missing in
+the evidence, while the advice already left it out. The score, the evidence,
+the job view and the advice now read the ad through one helper.
+
+Every CV and job line here is made up.
+"""
+import json
+import os
+import unittest
+from unittest.mock import patch
+
+with patch.dict(os.environ, {}, clear=True), patch('dotenv.load_dotenv'):
+    import app as product
+from backend import keyword_engine as engine
+
+CV = ("Alex Example\nLeeds\n\nExperience\nExample Ltd, 2020 to 2024\n"
+      "Operated Kubernetes workloads with Python and Docker.\n"
+      "Looked after the team rota and the weekly status notes for the group.")
+
+
+def job_ad(extra):
+    ad = "Platform Engineer\n\nRequirements:\n- Kubernetes\n- Python\n- Docker\n- Terraform\n"
+    return ad + ("\n" + extra + "\n" if extra else "")
+
+
+def scan(job_description):
+    with patch.dict(os.environ, {}, clear=True):
+        response = product.app.test_client().post(
+            '/api/scan', data={'resume_text': CV, 'job_description': job_description})
+    assert response.status_code == 200, response.get_json()
+    return response.get_json()
+
+
+def mentions_jenkins(value):
+    return 'jenkins' in json.dumps(value).lower()
+
+
+class ReleaseCheck(unittest.TestCase):
+    """The six cases from the release check, through the real scan route."""
+
+    CASES = (
+        # (line added under the requirements, expected score, Jenkins asked for)
+        ("", 75, False),
+        ("Jenkins is required.", 60, True),
+        ("Jenkins experience is essential.", 60, True),
+        ("Jenkins is not required.", 75, False),
+        ("Jenkins is not necessary.", 75, False),
+        ("No Jenkins experience required.", 75, False),
+    )
+
+    def test_score_evidence_job_view_and_advice_agree(self):
+        for line, score, asked in self.CASES:
+            with self.subTest(line=line or "(no Jenkins line)"):
+                data = scan(job_ad(line))
+                self.assertEqual(data['match_score'], score)
+                self.assertEqual(mentions_jenkins(data['missing_keywords']), asked)
+                self.assertEqual(mentions_jenkins(data['match_evidence']), asked)
+                self.assertEqual(mentions_jenkins(data['priority_recommendations']), asked)
+                marked = [seg for seg in data['job_description_view'] if seg.get('keyword') == 'jenkins']
+                self.assertEqual(bool(marked), asked)
+
+
+class NotRequiredClauses(unittest.TestCase):
+    def terms(self, text):
+        found = engine.extract_keywords_from_text(text, strict=True)
+        return {term for category in ("technical_skills", "soft_skills", "certifications", "education")
+                for term in found[category]}
+
+    def test_negated_terms_are_left_out(self):
+        for line in ("- Jenkins (not required)", "You don't need Jenkins experience.",
+                     "Jenkins isn't a requirement.", "Jenkins is never required.",
+                     "A bachelor's degree is not necessary."):
+            with self.subTest(line=line):
+                self.assertEqual(self.terms(line), set())
+
+    def test_only_the_negated_clause_goes(self):
+        self.assertEqual(self.terms("Python is essential but Jenkins is not required."), {"python"})
+        self.assertEqual(self.terms("Terraform and Ansible are not mandatory, but Docker is."), {"docker"})
+        self.assertEqual(self.terms("No degree required. Python required."), {"python"})
+
+    def test_softer_asks_and_other_uses_of_no_still_count(self):
+        self.assertEqual(self.terms("Desirable but not required: Jenkins."), {"jenkins"})
+        self.assertEqual(self.terms("Kubernetes knowledge with no supervision required."), {"kubernetes"})
+
+    def test_positions_still_line_up_for_the_job_view(self):
+        ad = job_ad("Jenkins is not required.")
+        self.assertEqual(len(engine._job_requirement_text(ad)), len(ad))
+        segments = engine.locate_job_terms(ad, {'matched_keywords': {'technical_skills': ['python']},
+                                                'missing_keywords': {'technical_skills': ['jenkins']}})
+        self.assertEqual(''.join(seg['text'] for seg in segments), ad)
+        self.assertFalse([seg for seg in segments if seg.get('keyword') == 'jenkins'])
+
+
+if __name__ == '__main__':
+    unittest.main()
