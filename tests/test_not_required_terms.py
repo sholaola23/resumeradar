@@ -112,6 +112,18 @@ class NotRequiredClauses(unittest.TestCase):
         self.assertEqual(self.terms("You don't need Docker, but it would be a bonus."), {"docker"})
         self.assertEqual(self.terms("No Docker experience required, but it is a bonus."), {"docker"})
 
+    def test_third_review_cases(self):
+        for line, wanted in (("No Docker or Kubernetes experience required. Python is essential.", {"python"}),
+                             ("No Docker, Kubernetes or Terraform knowledge needed.", set()),
+                             ("No degree or Python experience required.", set()),
+                             ("Docker is not only required, it is central to the role.", {"docker"}),
+                             ("Docker (desirable, not essential)", {"docker"})):
+            with self.subTest(line=line):
+                self.assertEqual(self.terms(line), wanted)
+        found = engine.extract_keywords_from_text(
+            "Essential\nPython\nHelpful but not essential:\nDocker\nKubernetes", strict=True)
+        self.assertEqual(found["desirable"], {"docker", "kubernetes"})
+
     def test_a_not_required_label_covers_its_list(self):
         self.assertEqual(self.terms("Not required: Jenkins, Docker."), set())
         self.assertEqual(self.terms("Jenkins and Ansible are not required."), set())
