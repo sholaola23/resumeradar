@@ -184,8 +184,15 @@ class _Message:
         self.usage = types.SimpleNamespace(input_tokens=1200, output_tokens=300)
 
 
+# What fake Claude does now. 'ok' answers; 'down' raises, as a timeout or
+# outage would. Set through /__user-check/ai and put back to 'ok' by reset.
+AI_STATE = {'mode': 'ok'}
+
+
 class _Messages:
     def create(self, model=None, max_tokens=None, messages=None, **_):
+        if AI_STATE['mode'] == 'down':
+            raise ConnectionError('user check: fake Claude is down')
         prompt = messages[0]['content'] if messages else ''
         if 'cover_letter_points' in prompt:
             return _Message(SCAN_REPLY)
@@ -289,7 +296,28 @@ def _reset():
         OUTBOX.clear()
         BEEHIIV.clear()
         BLOCKED.clear()
+    AI_STATE['mode'] = 'ok'
     return jsonify({'reset': True})
+
+
+@flask_app.post('/__user-check/ai/<mode>')
+def _ai_mode(mode):
+    """Put the AI into one of the states a visitor can meet.
+
+    ok: fake Claude answers. down: every Claude call raises (outage, timeout).
+    budget-spent: today's real budget counter is set past the cap, so the
+    app's own ai_budget check turns calls away, exactly as on a busy day.
+    """
+    from backend import ai_budget
+    if mode not in ('ok', 'down', 'budget-spent'):
+        return jsonify({'error': 'unknown mode'}), 400
+    AI_STATE['mode'] = 'down' if mode == 'down' else 'ok'
+    cost_key = f'{ai_budget._COST_PREFIX}{ai_budget._today_key()}'
+    if mode == 'budget-spent':
+        resumeradar._redis_client.set(cost_key, str(ai_budget._get_cost_limit() + 1), ex=ai_budget._DAY_TTL)
+    else:
+        resumeradar._redis_client.delete(cost_key)
+    return jsonify({'ai': mode})
 
 
 @flask_app.get('/__user-check/sample-cv.docx')
@@ -306,7 +334,7 @@ def _sample_docx():
 
 
 # The user check's own routes skip the app's rate limits.
-for _name in ('_outbox', '_beehiiv', '_blocked', '_reset', '_sample_docx'):
+for _name in ('_outbox', '_beehiiv', '_blocked', '_reset', '_sample_docx', '_ai_mode'):
     resumeradar.limiter.exempt(flask_app.view_functions[_name])
 
 
