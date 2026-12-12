@@ -604,6 +604,149 @@ def _strip_jd_boilerplate(text):
     return text
 
 
+# A job ad that says a skill is not needed ("Jenkins is not required", "No
+# Kubernetes experience needed") is not asking for it. The score, the "why"
+# evidence, the job view and the advice all read the ad through
+# _job_requirement_text, so they agree on what the job asks for. This is a
+# word-pattern check, kept narrow on purpose: when the wording is unclear the
+# term keeps counting, as it did before.
+# Only hedging adverbs: "not only required" stresses the term, it does not waive it.
+_NEGATION = (r"(?:\bnot|\bnever|n['’]t)\s+"
+             r"(?:(?:necessarily|strictly|absolutely|essentially|currently|always|initially|immediately)\s+)?")
+_WAIVED = r"(?:required|necessary|essential|mandatory|needed|requirement)\b(?!\s+to\b)"
+# "Jenkins is not required": the term comes before. "required to work
+# weekends" is a duty, not a skill, so it does not count.
+_NOT_REQUIRED_AFTER = re.compile(_NEGATION + r"(?:be\s+)?(?:an?\s+)?" + _WAIVED, re.IGNORECASE)
+# "You don't need Jenkins": the term comes after.
+_NOT_NEEDED_BEFORE = re.compile(r"(?:\b(?:do|does|will|would)\s+not|\b(?:don|doesn|won|wouldn)['’]t)\s+need\s+"
+                                r"(?:to\s+(?:have|know|hold)\s+)?", re.IGNORECASE)
+# "No Jenkins experience required": the term sits in between, in a few words
+# that are not a clause of their own ("No day is the same and ..." is not).
+# A list of terms ("No Docker or Kubernetes experience required") may cross
+# "and" or "or", but then without "is": "no dress code and SQL is needed"
+# asks for SQL. Never a comma: "No agencies, Jenkins required" asks for Jenkins.
+_NO_WORD = r"(?!(?:and|or|is|are|was|were|the|but|if|less|fewer|more|than|later|sooner|longer)\b)\w[\w+#./'’-]*"
+_NO_TERM_REQUIRED = re.compile(
+    r"\bno\s+(?:(?:" + _NO_WORD + r"\s+){1,4}?(?:is\s+|are\s+)?"
+    r"|(?:" + _NO_WORD + r"(?:\s+(?:and|or)\s+|\s+)){1,8}?)"
+    r"(?:required|necessary|needed)\b(?!\s+to\b)", re.IGNORECASE)
+_TOKEN = re.compile(r"\w[\w+#./'’-]*|[^\w\s]")
+_EDGE_MARKS = set(",;:()[]–—-")
+_EDGE_WORDS = {"but", "however", "whereas", "while", "although", "though", "if", "unless", "because",
+               "that", "which", "who", "we", "you", "they"}
+_OBJECT_STOPS = _EDGE_WORDS | {"and", "or", "to", "for", "as", "in", "on", "at", "since", "when",
+                                "just", "only", "instead", "rather"}
+_SUBJECT_WORDS = 5
+# "Docker (desirable, not essential)" is a softer ask, not a waiver.
+_SOFTER_WORD = re.compile(r"(?:prefer\w*|desir\w*|advantag\w*|bonus|nice|optional|useful|helpful|beneficial|"
+                          r"welcome\w*|valued)$", re.IGNORECASE)
+# "Not required, but would be a bonus" still asks for the term, as a nice-to-have.
+_SOFTER_AFTER = re.compile(
+    r"\s*,?\s*(?:but|though|although|however)\s+(?:it\s+|this\s+|that\s+|they\s+)?"
+    r"(?:(?:would|will|could|is|are)\s+(?:be\s+)?)?(?:an?\s+|very\s+|highly\s+|really\s+)?"
+    r"(?:prefer\w*|desir\w*|advantag\w*|bonus|nice|plus|useful|helpful|beneficial|welcome\w*|valued)\b",
+    re.IGNORECASE)
+
+
+def _subject_start(sentence, end):
+    """Where the few words before `end` that a "not required" is about begin.
+
+    None when they call the term a softer ask ("desirable, not essential").
+    """
+    offset = max(0, end - 200)  # five words fit well inside; keeps long ads linear
+    left = sentence[offset:end]
+    copula = re.search(r"\b(?:is|are|was|were|be)\s*$", left, re.IGNORECASE)
+    plural = bool(copula and copula.group(0).lower().strip() in ("are", "were"))
+    tokens = list(_TOKEN.finditer(left[:copula.start()] if copula else left))
+    start, words, crossed = offset + (copula.start() if copula else len(left)), 0, False
+    for token in reversed(tokens):
+        text = token.group(0)
+        lowered = text.lower()
+        if _SOFTER_WORD.match(text):
+            return None
+        if text in _EDGE_MARKS:
+            if words:
+                break
+            continue  # "Jenkins (not required)", "Jenkins: not required"
+        if lowered in _EDGE_WORDS or words >= _SUBJECT_WORDS:
+            break
+        if lowered in ("and", "or"):
+            if not plural or crossed:
+                break
+            crossed = True  # "Jenkins and Ansible are not required"
+        if text[0].isalnum() or text[0] == "_":
+            words += 1
+        start = offset + token.start()
+    return start
+
+
+def _object_end(sentence, start):
+    """Where the few words after `start` that a "don't need" is about end."""
+    end, words = start, 0
+    for token in _TOKEN.finditer(sentence, start):
+        if token.group(0) in _EDGE_MARKS or token.group(0).lower() in _OBJECT_STOPS or words >= _SUBJECT_WORDS:
+            break
+        words += 1
+        # "you don't need Jenkins." keeps its full stop, so the sentence still ends.
+        end = token.end() - len(token.group(0)) + len(token.group(0).rstrip(".!?"))
+        if token.group(0)[-1] in ".!?":
+            break
+    return end
+
+
+def _not_required_spans(sentence):
+    """(start, end) stretches of one sentence that a "not required" is about."""
+    spans = []
+    for match in _NOT_REQUIRED_AFTER.finditer(sentence):
+        if _SOFTER_AFTER.match(sentence, match.end()):
+            continue
+        if not sentence[:match.start()].strip(" \t-*•") and re.match(r"\s*[:–—-]", sentence[match.end():]):
+            spans.append((match.start(), len(sentence)))  # "Not required: Jenkins, Docker"
+            continue
+        start = _subject_start(sentence, match.start())
+        if start is not None:
+            spans.append((start, match.end()))
+    for match in _NOT_NEEDED_BEFORE.finditer(sentence):
+        end = _object_end(sentence, match.end())
+        if not _SOFTER_AFTER.match(sentence, end):
+            spans.append((match.start(), end))
+    for match in _NO_TERM_REQUIRED.finditer(sentence):
+        if not _SOFTER_AFTER.match(sentence, match.end()):
+            spans.append(match.span())
+    return spans
+
+
+def _sentence_bounds(text):
+    """(start, end) of each sentence, split as _JD_SENTENCE_SPLIT splits."""
+    bounds, cursor = [], 0
+    for separator in _JD_SENTENCE_SPLIT.finditer(text):
+        bounds.append((cursor, separator.start()))
+        cursor = separator.end()
+    bounds.append((cursor, len(text)))
+    return bounds
+
+
+def _job_requirement_text(text):
+    """The job ad as the matcher reads it: boilerplate cut, "not required" blanked.
+
+    The few words a "not required", "not necessary" or "don't need" is about
+    are replaced with spaces of the same length, so positions still line up
+    with the ad for the job view and the advice quotes. Only those words go
+    ("Python is essential but Jenkins is not required" keeps Python), and
+    "not required, but a bonus" is left alone.
+    """
+    text = _strip_jd_boilerplate(text)
+    blank = [(start + offset, end + offset)
+             for offset, stop in _sentence_bounds(text)
+             for start, end in _not_required_spans(text[offset:stop])]
+    if not blank:
+        return text
+    chars = list(text)
+    for start, end in blank:
+        chars[start:end] = " " * (end - start)
+    return "".join(chars)
+
+
 # Job ad sections. A term the ad only names when describing the employer, the
 # perks or how to apply ("send your CV to our recruitment team", "progression
 # to team leader") is not something the job asks for. A term named only under
@@ -616,9 +759,10 @@ _COMPANY_HEADING = re.compile(
 _ABOUT_HEADING = re.compile(r"\s*(?:#+|\*\*|__)?\s*(?:about\b|who we are)", re.IGNORECASE)
 _ABOUT_EMPLOYER = re.compile(r"About [A-Z][\w&'’ -]*")  # "About Halden Logistics"
 _DESIRABLE_HEADING = re.compile(
-    r"(?:\w+ )?(?:desirable|nice[ -]to[ -]haves?|bonus points?|preferred)(?: \w+){0,2}|"
+    r"(?:\w+ )?(?:desirable|nice[ -]to[ -]haves?|bonus points?|preferred)(?: \w+){0,2}"
+    r"(?:,? but not (?:required|essential|necessary|mandatory))?|"
     r"it would be (?:a )?(?:plus|great|nice|good) (?:if|to have)(?: \w+){0,3}|"
-    r"(?:also )?(?:helpful|advantageous|beneficial)(?: but not essential)?")
+    r"(?:also )?(?:helpful|advantageous|beneficial)(?:,? but not (?:required|essential|necessary|mandatory))?")
 _ROLE_HEADING = re.compile(
     r"(?:(?:key|main|your|the|essential|required|minimum|core) )?"
     r"(?:responsibilities|duties|requirements|role|skills|experience|qualifications|criteria)"
@@ -626,7 +770,7 @@ _ROLE_HEADING = re.compile(
     r"essential|about (?:you|the role|the job|this role|the team)|"
     r"what you(?:['’]ll| will) (?:do|be doing|bring|need)|who you are|you will|you(?:['’]ll| will) need|"
     r"person specification|the ideal candidate|what we(?:['’]re| are) looking for|what we need(?: from you)?|"
-    r"must[ -]haves?|role overview|the job")
+    r"must[ -]haves?|role overview|the job|(?:your|the|candidate) profile")
 # Before the first heading, only lines that talk about the employer count as
 # company text ("Halden is a leading freight firm"); "We use Python and
 # Django" is about the job.
@@ -727,6 +871,8 @@ def extract_keywords_from_text(text, *, strict=False):
     Args:
         strict: When True (use for JD text), applies stricter matching:
                 - Strips EEO/legal boilerplate before extraction
+                - Leaves out terms the ad says are not required, not
+                  necessary or not needed (_job_requirement_text)
                 - Disables stem matching for technical skills
                 - Uses case-sensitive/context patterns for ambiguous keywords
                 - Drops a term that only appears inside a longer one
@@ -856,7 +1002,9 @@ def _extract(text, *, strict=False):
     wording that counted, preferring the term's own words.
     """
     if strict:
-        text = _strip_jd_boilerplate(text)
+        # Headings such as "Helpful but not essential" are read as written.
+        as_written = _strip_jd_boilerplate(text)
+        text = _job_requirement_text(text)
     original = text  # case kept for case-sensitive terms
     lower = _lower_in_step(text)
     if not strict:
@@ -891,7 +1039,7 @@ def _extract(text, *, strict=False):
             found[key[0]].discard(key[1])
             evidence.pop(key, None)
             all_spans.pop(key, None)
-        sections = _job_section_kinds(original)
+        sections = _job_section_kinds(as_written)
         found["desirable"] = set()
         for key, spans in all_spans.items():
             kinds = {_section_of(span, sections) for span in spans}
@@ -1442,6 +1590,14 @@ _EXAMPLE_LIST_LEAD = re.compile(
     r'|\b(?:such as|for example|e\.g\.|like)\s*[(:]?\s*$', re.I)
 
 
+# A job heading about the work itself ("Responsibilities", "The role"),
+# not about what the candidate needs ("Who you are", "Essential").
+_DUTIES_HEADING = re.compile(
+    r"(?:(?:key|main|your|the|core) )?(?:responsibilities|duties|role)(?: (?:and|&) (?:responsibilities|duties))?|"
+    r"about (?:the role|the job|this role|the team)|what you(?:['’]ll| will) (?:do|be doing)|you will|"
+    r"role overview|the job")
+
+
 def analyze_requirements(resume_text, job_description, match_results):
     """Return source-grounded missing-term advice; priorities are textual cues only.
 
@@ -1450,23 +1606,35 @@ def analyze_requirements(resume_text, job_description, match_results):
     """
     resume = extract_keywords_from_text(resume_text)
     # "e.g.", "i.e." and "B.S." do not end a sentence (see _JD_SENTENCE_SPLIT).
-    sentences = _JD_SENTENCE_SPLIT.split(_strip_jd_boilerplate(job_description))
+    # Terms come from the copy with "not required" blanked; the quote shown
+    # with the advice comes from the ad as written (positions line up).
+    shown = _strip_jd_boilerplate(job_description)
+    reading = _job_requirement_text(job_description)
     evidence = []
     section_priority = "unspecified"
-    for sentence in sentences:
-        sentence = sentence.strip()
+    for start, end in _sentence_bounds(shown):
+        sentence = reading[start:end].strip()
         if not sentence:
             continue
+        quote = shown[start:end].strip()
         required = bool(re.search(r'\b(?:required|requirements|must|essential|mandatory)\b', sentence, re.I))
         preferred = bool(re.search(r'\b(?:preferred|desirable|bonus|nice[- ]to[- ]have|optional)\b', sentence, re.I))
         priority = "preferred" if preferred else "required" if required else section_priority
         heading = sentence.strip(' :#-*').lower()
-        if re.fullmatch(r'(?:key |minimum |essential |required |preferred )?(?:requirements|qualifications|skills)|nice[- ]to[- ]have|desirable|bonus|optional', heading):
+        if _heading_kind(quote) == "desirable":
+            # The same desirable headings the score reads ("Helpful but not essential").
+            section_priority = 'preferred'
+        elif re.fullmatch(r'(?:key |minimum |essential |required |preferred )?(?:requirements|qualifications|skills)|nice[- ]to[- ]have|desirable|bonus|optional', heading):
             section_priority = priority if required or preferred else 'required'
         elif heading in ('responsibilities', 'about the role', 'about us', 'benefits', 'what you will do'):
             section_priority = 'unspecified'
-        if re.search(r"\b(?:not|never)\s+(?:required|necessary|essential)\b|\bno\s+.{0,40}\brequired\b", sentence, re.I):
-            continue
+        elif _heading_kind(quote) == "role":
+            # Any other heading the score reads as the job ends a desirable
+            # section: "Essential", "Who you are", "Person specification"
+            # set out what the job needs; "The role" sets out the work.
+            section_priority = 'unspecified' if _DUTIES_HEADING.fullmatch(heading) else 'required'
+        elif _heading_kind(quote) == "company":
+            section_priority = 'unspecified'
         terms = extract_keywords_from_text(sentence, strict=True)
         alternatives = set()
         one_of = {}  # term -> the other options in an unmet "A, B or C" list
@@ -1500,7 +1668,7 @@ def analyze_requirements(resume_text, job_description, match_results):
             if connected and re.search(r'\bor\b|/', connector, re.I):
                 has_or = True
             group.append(pos)
-        evidence.append((sentence, priority, terms, alternatives, one_of))
+        evidence.append((quote, priority, terms, alternatives, one_of))
 
     recommendations = []
     order = {'required': 0, 'unspecified': 1, 'preferred': 2}
@@ -1559,6 +1727,7 @@ def explain_match(resume_text, job_description, match_results):
     _, cv_evidence = _extract(resume_text)
     _, job_evidence = _extract(job_description, strict=True)
     resume_education = _expand_education(extract_keywords_from_text(resume_text)["education"])
+    reading = _job_requirement_text(job_description)
     explained = {}
     for status, key in (("matched", "matched_keywords"), ("missing", "missing_keywords")):
         for category, terms in match_results.get(key, {}).items():
@@ -1568,10 +1737,9 @@ def explain_match(resume_text, job_description, match_results):
                 entry = {"status": status, "job_wording": job_evidence.get((category, term), {}).get("text", ""),
                          "cv_wording": "", "how": ""}
                 if category == "education":
-                    spans = _job_education_spans(term, _strip_jd_boilerplate(job_description))
+                    spans = _job_education_spans(term, reading)
                     if spans:
-                        stripped = _strip_jd_boilerplate(job_description)
-                        entry["job_wording"] = stripped[spans[0][0]:spans[0][1]]
+                        entry["job_wording"] = reading[spans[0][0]:spans[0][1]]
                 if status == "matched":
                     found = cv_evidence.get((category, term))
                     direct = _education_pattern(term).search(resume_text) if category == "education" else None
@@ -1608,7 +1776,7 @@ def locate_job_terms(job_description, match_results):
                 for keyword in keywords:
                     status[(category, keyword)] = label
 
-    scanned = _strip_jd_boilerplate(job_description)
+    scanned = _job_requirement_text(job_description)
     spans = []
     for (category, keyword), label in status.items():
         if category == "education":

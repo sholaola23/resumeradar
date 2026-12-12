@@ -97,5 +97,16 @@ class KeywordQualityTests(unittest.TestCase):
         self.assertIn('Required:', by_keyword['kubernetes']['reason'])
 
 
+    def test_score_reads_desirable_but_not_required_and_profile_headings(self):
+        # PR 99. "Desirable but not required:" is a desirable section (master
+        # scored Jenkins as required: 50.0), and "Your profile" ends the
+        # "About us" section, so its terms count (master: 40.0).
+        cv = "Built services with Python and Docker for customers."
+        self.assertEqual(self.match(cv, "Platform Engineer\n\nRequirements:\n- Python\n- Docker\n- Kubernetes\n\n"
+                                        "Desirable but not required:\n- Jenkins\n")['overall_score'], 53.3)
+        self.assertEqual(self.match(cv, "Platform Engineer\n\nAbout us\nWe are a friendly logistics team in Leeds "
+                                        "using Jenkins.\n\nYour profile\n- Python\n- Docker\n- Kubernetes\n"
+                                        "- Terraform\n")['overall_score'], 50.0)
+
 if __name__ == '__main__':
     unittest.main()

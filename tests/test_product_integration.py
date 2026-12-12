@@ -92,7 +92,7 @@ AWS Solutions Architect Associate
                 'journey_id':journey,
             })
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.get_json()['score_version'], '3')
+        self.assertEqual(response.get_json()['score_version'], '4')
         self.assertEqual(response.get_json()['match_evidence']['technical_skills']['python']['status'], 'matched')
         record.assert_any_call('scan_completed', journey)
 
