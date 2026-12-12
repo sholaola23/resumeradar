@@ -34,7 +34,7 @@ CI (`.github/workflows/ci.yml`) runs on every PR and every push to `master`: a g
 - `backend/`: `resume_parser.py` (PDF, DOCX, text), `keyword_engine.py` (matching and the score), `ai_analyzer.py` (Claude calls), `ai_budget.py`, `ai_cache.py`, `ai_ratelimit.py`, `ai_metrics.py`, `report_generator.py` (PDF), `audit_log.py`, `funnel_metrics.py`, `role_content.py` (role pages), `site_copy.py` (the strapline and privacy line shared by the site, email and PDF), `log_safe.py` (error text that is safe to log), `feedback.py` (the optional "Was this useful?" comment), `report_signing.py` (signs scan results so reports can only be built from them). `cv_builder.py`, `cv_*_generator.py`, `bundle_credits.py`, `stripe_utils.py` and `paystack_utils.py` belong to the switched-off builder.
 - `templates/` (`privacy.html` is the privacy page), `static/js/` (`app.js`, `scan-utils.js`, `share.js`, `feedback.js`), `static/css/style.css`, `static/llms.txt`.
 - `tests/`: `qa_suite.py`, the `test_*.py` unittest files, `scan_utils.test.cjs` and `user-check/` (the Playwright user check, run with bun).
-- `.github/workflows/`: `ci.yml` (secret scan and tests) and `resumeradar-claude-review.yml` (below).
+- `.github/workflows/`: `ci.yml` (secret scan and tests), `live-smoke.yml` (the live smoke check after each merge, see "Hosting and deploys") and `resumeradar-claude-review.yml` (below).
 - `REVIEW.md`: what every review here must check (scoring wording, AI spend, builder off) and what is not a finding. `.claude/skills/resumeradar-final-review/SKILL.md`: the full review checklist. `.claude/skills/resumeradar-verify/SKILL.md`: the smoke test to run before handing over a commit. `.claude/settings.json` runs `qa_suite.py --quick` after edits to `app.py`, `index.html`, `app.js` or `style.css` on a local machine.
 
 ## Guards
@@ -64,10 +64,19 @@ CI (`.github/workflows/ci.yml`) runs on every PR and every push to `master`: a g
 ## Hosting and deploys
 
 - Render, web service `resumeradar` with Key Value `resumeradar-redis`. Production deploys from `master`, so merging to `master` is a production release. There is no Render CLI here; Render changes go through Shola.
-- Live check: `/api/health` returns `{"ai_enabled":true,"status":"healthy"}`, and `/build` and `/api/build/create-checkout` return 404.
+- Live check: `/api/health` returns `{"ai_enabled":true,"commit":"<sha>","status":"healthy"}`, where `commit` is the commit Render deployed (`RENDER_GIT_COMMIT`), and `/build` and `/api/build/create-checkout` return 404.
+- Live smoke check: `.github/workflows/live-smoke.yml` runs on every push to `master`. `.github/scripts/live_smoke.py` waits up to 20 minutes for `/api/health` to report the pushed commit, then checks health, the home, privacy and share pages, `app.js` and `style.css`, that the builder routes return 404, and that `/api/scan` answers a too-short job description with its 400. That scan fails validation before any AI call or scan count, so the check spends no AI credit and does not change the public count. Run it by hand from the Actions tab, or locally with `python .github/scripts/live_smoke.py http://127.0.0.1:5011`.
 - `render.yaml` still lists the old Stripe and Paystack env var names. Leave them unset.
 
-## Claude review
+## Releases
+
+- Weekly release window: Saturday (Shola, 6 Dec 2026). PRs that need Shola's merge wait for the Saturday batch. Urgent fixes (site down, a broken guard, a privacy or security fault, wrong results for users) can merge any day.
+- Level 0 (docs-only) PRs may merge themselves after the coordinator's level 0 check. That is the one exception here to every merge to `master` going to Shola. After each one, the live smoke check on that commit must be green, which proves the Render redeploy is healthy.
+- There is no staging and no Render preview (both paid). Proof before a merge is CI, including the user check. Proof after a merge is the live smoke check.
+- A/B tests count only anonymous totals in this app's own Redis, with no new analytics tool. Each runs until a minimum number of scans that is set before it starts, and the privacy page must still hold.
+- The files decide the level. `CLAUDE.md`, `REVIEW.md`, `docs/feature-map.md` and any spec file are never level 0, and a docstring-only change keeps its file's level (a docstring in `backend/ai_budget.py` is level 3).
+
+## Claude and Grok reviews
 
 A comment starting `@claude-qa review` on a PR, from Shola's account (typed, or posted through the Claude GitHub app), runs `.github/workflows/resumeradar-claude-review.yml`. It calls the Claude API through `.github/scripts/claude_review.py` with read-only tools, against the checklist in `.claude/skills/resumeradar-final-review/SKILL.md` read from `master`, never from the PR. It signs in by workload identity federation, so no key is stored. It bills the "ResumeRadar GitHub reviews" workspace, which has a $60 monthly spend limit. Because the workflow and checklist are read from `master`, a change to either only takes effect after merge.
 
@@ -80,6 +89,7 @@ Grok (`@grok-qa review`) posts its verdict from a separate bot account through t
 - The CI "Secret scan (gitleaks)" job fails: a secret is in the commit's history. Revoke it first; never add it to `.gitleaksignore` until it is confirmed dead.
 - `qa_suite.py` prints FAIL lines and no "ALL CLEAR"; unittest prints `FAILED (failures=N)`; node prints `fail` above 0.
 - `/build` or any `/api/build/*` route other than `/api/build/webhook/resend` returns anything but 404: the builder guard is broken.
+- The "Live smoke check" run on `master` is red: the deploy failed or is stuck (it never reported the commit), or the release broke a live check. Read the run log; if the site is broken, open a revert PR straight away and tell Shola.
 - `/api/health` shows `"ai_enabled": false`: `ANTHROPIC_API_KEY` is not set (the check only looks for the key, not whether it works), and scans fall back to rule-based suggestions.
 - Users see "This tool is temporarily unavailable due to high demand" (`BUDGET_EXCEEDED_MESSAGE` in `backend/ai_budget.py`): the daily AI budget is spent. A 429 with "Daily limit reached (N per day). Try again tomorrow." means a per-visitor tool limit is spent. Both are the guards working, not bugs to fix by raising limits.
-- A review comment says the review failed (sign-in, spend limit, timeout). What to do next follows "Claude review" in shola-project-run-rules.
+- A review comment says the review failed (sign-in, spend limit, timeout). What to do next follows "Claude review" in shola-project-run-rules. Treat a failed Grok review the same way: report it to Shola, don't retry it.

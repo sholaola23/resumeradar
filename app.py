@@ -1352,11 +1352,18 @@ def subscribe_newsletter():
 @app.route('/api/health', methods=['GET'])
 @limiter.exempt
 def health_check():
-    """Health check endpoint."""
+    """Health check endpoint.
+
+    "commit" is the git commit Render deployed (RENDER_GIT_COMMIT, set by
+    Render itself, empty when run anywhere else). The live smoke check after
+    each merge (.github/workflows/live-smoke.yml) waits for it to match the
+    merged commit, so it checks the new release, not the old one.
+    """
     has_api_key = bool(os.getenv('ANTHROPIC_API_KEY')) and os.getenv('ANTHROPIC_API_KEY') != 'your-anthropic-api-key-here'
     return jsonify({
         "status": "healthy",
         "ai_enabled": has_api_key,
+        "commit": os.getenv('RENDER_GIT_COMMIT', ''),
     })
 
 
