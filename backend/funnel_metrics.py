@@ -96,6 +96,13 @@ CLIENT_EVENTS = CLIENT_EVENTS | _REFERRAL_EVENTS
 # Referral events stay daily totals only too: never tie them to a journey.
 DAILY_ONLY_EVENTS = DAILY_ONLY_EVENTS | _REFERRAL_EVENTS
 
+# Career-changer mode switched on, on the results page. A daily total only,
+# so being a career changer is never tied to a visit.
+_CAREER_EVENTS = frozenset({"career_mode_on"})
+VALID_EVENTS = VALID_EVENTS | _CAREER_EVENTS
+CLIENT_EVENTS = CLIENT_EVENTS | _CAREER_EVENTS
+DAILY_ONLY_EVENTS = DAILY_ONLY_EVENTS | _CAREER_EVENTS
+
 _redis = None
 
 

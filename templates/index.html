@@ -385,8 +385,18 @@ Include the job title, requirements, responsibilities, qualifications and everyt
                 <!-- Top 3 Missing Keywords (rendered by JS) -->
                 <div class="result-card top-missing-card" id="topMissingKeywords" style="display: none;">
                     <h2>Priorities for this job</h2>
-                    <p class="card-subtitle">Review these requirements first. A missing term can mean missing evidence, not missing experience. Only add claims you can support.</p>
-                    <div class="top-missing-list" id="topMissingList"></div>
+                    <p class="card-subtitle">Start with these, in this order. A missing term can mean missing evidence, not missing experience. Only add claims you can support.</p>
+                    <label class="career-toggle" for="careerMode">
+                        <input type="checkbox" id="careerMode" aria-describedby="careerModeHelp">
+                        <span>I'm changing careers</span>
+                    </label>
+                    <p class="career-help" id="careerModeHelp">Shows where your CV may already show a skill this job names, in different words. It doesn't change your score.</p>
+                    <p class="career-status" id="careerStatus" role="status"></p>
+                    <ol class="top-missing-list" id="topMissingList"></ol>
+                    <details class="more-fixes" id="moreFixes" hidden>
+                        <summary id="moreFixesSummary">More to check</summary>
+                        <ol class="top-missing-list" id="moreFixesList" start="4"></ol>
+                    </details>
                 </div>
 
                 <!-- Quick Wins (rendered by JS) -->
