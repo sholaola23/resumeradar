@@ -30,9 +30,8 @@ class AiLogPrivacyTest(unittest.TestCase):
     def setUp(self):
         patches = [
             mock.patch.dict(os.environ, {'ANTHROPIC_API_KEY': 'test-key'}),
-            mock.patch.object(ai_analyzer.ai_budget, 'check_budget', return_value=True),
+            mock.patch.object(ai_analyzer.ai_budget, '_redis_expected', return_value=False),
             mock.patch.object(ai_analyzer.ai_budget, 'spent_fraction', return_value=0.0),
-            mock.patch.object(ai_analyzer.ai_budget, 'record_usage'),
         ]
         for p in patches:
             p.start()
@@ -62,8 +61,7 @@ class AiLogPrivacyTest(unittest.TestCase):
             'target_job_description': 'job text',
         }
         with mock.patch.object(cv_builder, 'make_client', _fake_client), \
-                mock.patch.object(cv_builder.ai_budget, 'check_budget', return_value=True), \
-                mock.patch.object(cv_builder.ai_budget, 'record_usage'):
+                mock.patch.object(cv_builder.ai_budget, '_redis_expected', return_value=False):
             logged = self._logged(lambda: cv_builder.polish_cv_sections(cv_data))
         self.assertIn('could not be parsed', logged)
         self.assertNotIn('Marker-Doe', logged)

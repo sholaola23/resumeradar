@@ -14,7 +14,7 @@ Every review of a change here checks the three rules below, whichever route runs
 
 - Every Claude call goes through `backend/ai_budget.py`, which caps daily cost and calls and fails closed when Redis errors.
 - Every AI route has a Flask-Limiter limit. The free tools also call the per-visitor daily limits in `backend/ai_ratelimit.py`. Both are keyed on `_client_ip()`, never `request.remote_addr`.
-- `AI_DAILY_COST_LIMIT_USD` is 5.00 on Render. A change must not raise it, raise the code's fallback of 50.00 or the other caps, or add a call that skips the budget or the limits.
+- `AI_DAILY_COST_LIMIT_USD` is 5.00 on Render. A change must not raise it, raise the code's fallback of 5.00 or the other caps, or add a call that skips the budget or the limits.
 - A model change in `backend/ai_analyzer.py` says what it costs, and a new model gets its price in `_PRICING` in `backend/ai_budget.py`.
 - Checklist item: A1.
 

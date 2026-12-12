@@ -1372,6 +1372,18 @@ textarea::placeholder {
     border: 1px solid var(--primary-light);
 }
 
+.keyword-why {
+    list-style: none;
+    margin: 10px 0 0;
+    padding: 0;
+    font-size: 14px;
+    color: var(--ink);
+}
+
+.keyword-why li + li {
+    margin-top: 4px;
+}
+
 .no-keywords {
     font-size: 14px;
     color: var(--gray-400);
@@ -2975,3 +2987,23 @@ button.keyword-tag:hover { text-decoration-style:solid; }
     /* Room for that bar when the focused field is scrolled into view. */
     .modal { scroll-padding-bottom: 80px; }
 }
+
+/* ---- Ranked fixes and career-changer mode ---- */
+ol.top-missing-list { list-style: none; padding: 0; counter-reset: fix; }
+#moreFixesList { counter-reset: fix 3; }
+ol.top-missing-list > .top-missing-item { counter-increment: fix; position: relative; padding-left: 40px; }
+ol.top-missing-list > .top-missing-item::before {
+    content: counter(fix); position: absolute; left: 0; top: 16px;
+    width: 28px; height: 28px; border-radius: 50%; display: flex; align-items: center; justify-content: center;
+    background: var(--primary-light); color: var(--primary-dark); font-weight: 700; font-size: 14px;
+}
+.career-toggle { display: flex; gap: 10px; align-items: center; margin-top: 14px; font-size: 15px; font-weight: 600; color: var(--ink); cursor: pointer; min-height: 44px; }
+.career-toggle input { width: 20px; height: 20px; flex-shrink: 0; accent-color: var(--primary); }
+.career-toggle input:focus-visible { outline: 3px solid var(--primary); outline-offset: 3px; }
+.career-help { margin: 0; font-size: 14px; line-height: 1.5; color: var(--gray-600); }
+.career-status { margin: 8px 0 0; font-size: 14px; line-height: 1.5; color: var(--primary-dark); }
+.career-status:empty { display: none; }
+.more-fixes { margin-top: 8px; }
+.more-fixes[hidden] { display: none; }
+.more-fixes summary { cursor: pointer; font-weight: 600; color: var(--primary-dark); padding: 10px 0; min-height: 44px; }
+.more-fixes summary:focus-visible { outline: 3px solid var(--primary); outline-offset: 3px; }

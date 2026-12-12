@@ -1325,7 +1325,7 @@ Nice to Have
         renderKeywords('missingKeywords', data.missing_keywords, 'missing');
 
         // Matched Keywords
-        renderKeywords('matchedKeywords', data.matched_keywords, 'matched');
+        renderKeywords('matchedKeywords', data.matched_keywords, 'matched', data.match_evidence);
         for (const id of ['missingKeywords', 'matchedKeywords']) {
             const card = document.getElementById(id).closest('.result-card');
             if (card) card.style.display = Number.isFinite(data.match_score) ? '' : 'none';
@@ -1348,25 +1348,82 @@ Nice to Have
         trackOncePerScan('deep_results_unlocked');
     }
 
-    function renderTopMissingKeywords(data) {
+    const CAREER_MODE_KEY = 'resumeradar_career_mode';
+    let lastFixData = null;
+
+    function careerModeOn() {
+        try { return sessionStorage.getItem(CAREER_MODE_KEY) === 'on'; } catch (e) { return false; }
+    }
+
+    // One fix from the server's ranked list (or an older priority item) as a list item.
+    function renderFix(item) {
+        const labels = [];
+        if (item.kind === 'format' || item.kind === 'evidence') {
+            labels.push(item.priority === 'critical' ? 'fix first' : item.kind === 'evidence' ? 'evidence' : 'layout');
+        } else {
+            labels.push(item.priority === 'unspecified' ? 'mentioned in job' : item.priority);
+            if (item.one_of && item.one_of.length) labels.push('one of several options');
+            if (item.mentions > 1) labels.push(`mentioned ${item.mentions} times`);
+            if (Number.isFinite(item.points) && item.points > 0) labels.push(`+${item.points.toFixed(1)} keyword match points`);
+        }
+        const name = escapeHtml(item.display || item.keyword || '');
+        let title;
+        if (item.kind === 'reword') title = `Show ${name} in your own experience`;
+        else if (item.kind === 'format' || item.kind === 'evidence') title = escapeHtml(item.title || '');
+        else title = name;
+        const reason = item.reason ? `<p>${escapeHtml(item.reason)}</p>` : '';
+        return `
+            <li class="top-missing-item fix-${escapeHtml(item.kind || 'add')}">
+                <strong class="top-missing-keyword">${title}</strong>
+                <span class="top-missing-category">${escapeHtml(labels.join(' · '))}</span>
+                <div class="recommendation-detail">${reason}<p>${escapeHtml(item.suggestion || '')}</p></div>
+            </li>`;
+    }
+
+    function renderTopMissingKeywords(data, fromToggle) {
         const card = document.getElementById('topMissingKeywords');
         const list = document.getElementById('topMissingList');
         if (!card || !list) return;
+        lastFixData = data;
 
-        const recommendations = data.priority_recommendations || [];
-        if (!recommendations.length) { card.style.display = 'none'; return; }
-        list.innerHTML = recommendations.slice(0, 3).map(item => {
-            const labels = [item.priority === 'unspecified' ? 'Mentioned in job' : item.priority];
-            if (item.one_of && item.one_of.length) labels.push('one of several options');
-            if (item.mentions > 1) labels.push(`mentioned ${item.mentions} times`);
-            return `
-            <div class="top-missing-item">
-                <strong class="top-missing-keyword">${escapeHtml(item.display || item.keyword)}</strong>
-                <span class="top-missing-category">${escapeHtml(labels.join(' · '))}</span>
-                <div class="recommendation-detail"><p>${escapeHtml(item.reason)}</p><p>${escapeHtml(item.suggestion)}</p></div>
-            </div>`;
-        }).join('');
+        const career = careerModeOn();
+        const toggle = document.getElementById('careerMode');
+        if (toggle) toggle.checked = career;
+        const fixes = (career ? data.ranked_fixes_career : data.ranked_fixes) || data.priority_recommendations || [];
+        // Count only rewording fixes that made the list, so the message matches what is shown.
+        const rewords = fixes.filter(item => item.kind === 'reword').length;
+        const status = document.getElementById('careerStatus');
+        if (status) {
+            status.textContent = !career ? ''
+                : rewords ? `Found ${rewords} ${rewords === 1 ? 'place' : 'places'} where your CV may already show what this job asks for, in other words. Each is moved up within its priority group.`
+                : 'No wording from another field matched the terms this job is missing. The list is unchanged.';
+        }
+        const more = document.getElementById('moreFixes');
+        if (!fixes.length) {
+            list.innerHTML = '';
+            if (more) more.hidden = true;
+            // Keep the card for the toggle's answer, and while focus is on the toggle.
+            card.style.display = career || fromToggle ? 'block' : 'none';
+            return;
+        }
+        list.innerHTML = fixes.slice(0, 3).map(renderFix).join('');
+        if (more) {
+            const rest = fixes.slice(3);
+            more.hidden = !rest.length;
+            document.getElementById('moreFixesList').innerHTML = rest.map(renderFix).join('');
+            document.getElementById('moreFixesSummary').textContent = `${rest.length} more to check`;
+        }
         card.style.display = 'block';
+    }
+
+    const careerToggle = document.getElementById('careerMode');
+    if (careerToggle) {
+        careerToggle.addEventListener('change', () => {
+            // Session storage: the privacy page promises visit settings go when the tab closes.
+            try { sessionStorage.setItem(CAREER_MODE_KEY, careerToggle.checked ? 'on' : 'off'); } catch (e) { /* this page only */ }
+            if (careerToggle.checked) trackOncePerScan('career_mode_on');
+            if (lastFixData) renderTopMissingKeywords(lastFixData, true);
+        });
     }
 
     function renderQuickWins(data) {
@@ -1700,7 +1757,7 @@ Nice to Have
         });
     }
 
-    function renderKeywords(containerId, keywords, type) {
+    function renderKeywords(containerId, keywords, type, evidence) {
         const container = document.getElementById(containerId);
         container.innerHTML = '';
 
@@ -1727,6 +1784,7 @@ Nice to Have
                         ? `<button type="button" class="keyword-tag keyword-jump ${type}" data-jd-keyword="${escapeHtml(w)}" aria-label="${escapeHtml(kw(w))}: show in job description">${escapeHtml(kw(w))}</button>`
                         : `<span class="keyword-tag ${type}">${escapeHtml(kw(w))}</span>`).join('')}
                 </div>
+                ${whyLines(category, words, evidence)}
             `;
             container.appendChild(section);
         }
@@ -1738,6 +1796,23 @@ Nice to Have
                     : 'No keyword matches found.'
             }</p>`;
         }
+    }
+
+    // Why a matched term counts when the CV words it differently from the
+    // job ("K8s" for Kubernetes). From the scan itself, so it shows with no AI.
+    function whyLines(category, words, evidence) {
+        const terms = (evidence && evidence[category]) || {};
+        const lines = words.map(w => {
+            const item = terms[w];
+            if (!item || item.status !== 'matched' || item.how === 'same words' || !item.how) return '';
+            const said = item.cv_wording
+                ? `your CV says “${escapeHtml(item.cv_wording)}”`
+                : 'your CV has an equivalent qualification';
+            return `<li><strong>${escapeHtml(kw(w))}</strong>: ${said}</li>`;
+        }).filter(Boolean);
+        return lines.length
+            ? `<ul class="keyword-why" aria-label="Matched in other words">${lines.join('')}</ul>`
+            : '';
     }
 
     // ============================================================

@@ -96,16 +96,27 @@ class JobViewTests(unittest.TestCase):
             self.assertIn(word, texts)
         self.assertEqual(texts.count('R'), 1)  # the skill, not the R in R&D
 
+    def test_a_term_only_inside_a_longer_one_is_not_asked_for_twice(self):
+        # Issue #29: "AWS Certified" asks for a certification, not AWS as well,
+        # and "GitHub Actions" is one tool, not GitHub plus GitHub Actions.
+        match, segments = view(JOBS['nested_status'])
+        listed_terms = {keyword for _, keyword in listed(match)}
+        self.assertIn('aws certified', listed_terms)
+        self.assertIn('github actions', listed_terms)
+        self.assertNotIn('aws', listed_terms)
+        self.assertNotIn('github', listed_terms)
+        marks = {segment['text']: segment for segment in segments if 'status' in segment}
+        self.assertEqual(marks['AWS Certified']['status'], 'missing')
+        self.assertEqual(marks['GitHub Actions']['status'], 'missing')
+
     def test_longer_term_wins_and_the_shorter_one_keeps_its_own_status(self):
-        segments = {segment['text']: segment for segment in view(JOBS['nested_status'])[1] if 'status' in segment}
-        expected = {'AWS Certified': ('missing', 'AWS', 'matched'),
-                    'GitHub Actions': ('missing', 'GitHub', 'matched')}
-        for text, (outer, inner_text, inner) in expected.items():
-            with self.subTest(term=text):
-                self.assertEqual(segments[text]['status'], outer)
-                inner_parts = [part for part in segments[text]['parts'] if part.get('text') == inner_text]
-                self.assertEqual([part['status'] for part in inner_parts], [inner])
-        self.assertNotIn('GitHub', segments)
+        # A shorter term the job also asks for on its own keeps its own mark
+        # inside the longer one.
+        job = 'Must hold AWS Certified Developer status. Strong AWS skills, plus GitHub and GitHub Actions.'
+        segments = {segment['text']: segment for segment in view(job)[1] if 'status' in segment}
+        inner = [part for part in segments['AWS Certified']['parts'] if part.get('text') == 'AWS']
+        self.assertEqual([part['status'] for part in inner], ['matched'])
+        self.assertEqual(segments['AWS Certified']['status'], 'missing')
 
     def test_marks_exclude_surrounding_separators(self):
         job = 'We build with C# daily, using (R) and /Go/ for scripts, across ten further words here.'
@@ -120,7 +131,7 @@ class JobViewTests(unittest.TestCase):
 
     def test_partly_overlapping_terms_each_keep_a_mark(self):
         segments = {segment['keyword']: segment['text'] for segment in view(JOBS['nested_status'])[1] if 'status' in segment}
-        self.assertEqual(segments['google cloud'], 'Google Cloud')
+        self.assertEqual(segments['gcp'], 'Google Cloud')
         self.assertEqual(segments['cloud computing'], 'computing')
 
     def test_word_forms_are_marked_where_the_job_uses_them(self):
