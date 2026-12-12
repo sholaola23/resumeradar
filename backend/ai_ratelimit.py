@@ -56,15 +56,17 @@ def init(redis_client):
 def check_and_increment(tool_name, ip_address):
     """
     Check if the IP is under the daily limit for this tool. If yes, increment
-    the counter atomically and return True. If over limit, return False.
+    the counter atomically and return a truthy use to pass to release().
+    If over limit, return False.
 
     Args:
         tool_name: one of DAILY_LIMITS keys
         ip_address: client IP string
 
     Returns:
-        True if under limit (counter incremented), False if limit exceeded.
-        Always returns True if Redis unavailable (fail-open).
+        The counted key (str) if under limit, False if limit exceeded, and
+        True if nothing was counted: Redis unavailable (fail-open; the daily
+        AI budget in ai_budget is the spend guard) or an unknown tool.
     """
     try:
         if not _redis:
@@ -93,26 +95,27 @@ def check_and_increment(tool_name, ip_address):
         if new_count > limit:
             return False
 
-        return True
+        return key
     except Exception:
         return True  # Fail-open
 
 
-def release(tool_name, ip_address):
+def release(use):
     """
     Give back one use counted by check_and_increment, for a request that
-    produced no result (a Claude error, or the daily AI budget being spent),
-    so a visitor is not locked out without getting anything. Never goes below
-    zero. Errors are swallowed: at worst the visitor keeps the count.
+    produced no result (a Claude error, or the daily AI budget being spent)
+    or was answered from the cache without a Claude call. Takes the value
+    check_and_increment returned, so a request that starts before midnight
+    UTC and ends after it gives the use back to the day it was counted on.
+    Does nothing for a use that counted nothing. Never goes below zero.
+    Errors are swallowed: at worst the visitor keeps the count.
     """
     try:
-        if not _redis or tool_name not in DAILY_LIMITS:
+        if not _redis or not isinstance(use, str):
             return
-        today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
-        key = f"{_RL_PREFIX}{tool_name}:{ip_address}:{today}"
-        current = _redis.get(key)
+        current = _redis.get(use)
         if current is not None and int(current) > 0:
-            _redis.decr(key)
+            _redis.decr(use)
     except Exception:
         pass
 
