@@ -148,6 +148,19 @@ class NotRequiredClauses(unittest.TestCase):
                     engine.extract_keywords_from_text(CV), engine.extract_keywords_from_text(ad, strict=True)))
                 self.assertEqual({item['keyword']: item['priority'] for item in advice}.get('jenkins'), 'preferred')
 
+    def test_advice_leaves_a_desirable_section_at_the_next_heading(self):
+        # QA round 2 of PR 99: essential terms after a desirable section.
+        for first in ("Desirable but not required:", "Also helpful:"):
+            for second in ("Essential:", "What you'll need:", "Must haves:", "Person specification:", "Key skills:"):
+                ad = ("Platform Engineer\n\nWe run a busy platform team in Leeds.\n\n" + first +
+                      "\n- Jenkins\n\n" + second + "\n- Ansible\n- Kubernetes")
+                with self.subTest(first=first, second=second):
+                    advice = engine.analyze_requirements(CV, ad, engine.calculate_match(
+                        engine.extract_keywords_from_text(CV), engine.extract_keywords_from_text(ad, strict=True)))
+                    priorities = {item['keyword']: item['priority'] for item in advice}
+                    self.assertEqual(priorities.get('jenkins'), 'preferred')
+                    self.assertEqual(priorities.get('ansible'), 'required')
+
     def test_a_not_required_label_covers_its_list(self):
         self.assertEqual(self.terms("Not required: Jenkins, Docker."), set())
         self.assertEqual(self.terms("Jenkins and Ansible are not required."), set())

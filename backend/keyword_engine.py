@@ -1586,6 +1586,11 @@ _EXAMPLE_LIST_LEAD = re.compile(
     r'|\b(?:such as|for example|e\.g\.|like)\s*[(:]?\s*$', re.I)
 
 
+# A job heading that sets out what the candidate needs, not what they will do.
+_ASKS_HEADING = re.compile(r"\b(?:essential|must|need|needs|required|requirements?|specification|criteria|"
+                           r"qualifications?|skills?|experience|expect|looking for|bring|have)\b")
+
+
 def analyze_requirements(resume_text, job_description, match_results):
     """Return source-grounded missing-term advice; priorities are textual cues only.
 
@@ -1615,6 +1620,12 @@ def analyze_requirements(resume_text, job_description, match_results):
         elif re.fullmatch(r'(?:key |minimum |essential |required |preferred )?(?:requirements|qualifications|skills)|nice[- ]to[- ]have|desirable|bonus|optional', heading):
             section_priority = priority if required or preferred else 'required'
         elif heading in ('responsibilities', 'about the role', 'about us', 'benefits', 'what you will do'):
+            section_priority = 'unspecified'
+        elif _heading_kind(quote) == "role":
+            # Any other heading the score reads as the job ends a desirable
+            # section: "Essential", "What you'll need", "Person specification".
+            section_priority = 'required' if _ASKS_HEADING.search(heading) else 'unspecified'
+        elif _heading_kind(quote) == "company":
             section_priority = 'unspecified'
         terms = extract_keywords_from_text(sentence, strict=True)
         alternatives = set()
