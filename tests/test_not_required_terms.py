@@ -114,7 +114,7 @@ class NotRequiredClauses(unittest.TestCase):
 
     def test_third_review_cases(self):
         for line, wanted in (("No Docker or Kubernetes experience required. Python is essential.", {"python"}),
-                             ("No Docker, Kubernetes or Terraform knowledge needed.", set()),
+                             ("No Docker or Kubernetes or Terraform knowledge needed.", set()),
                              ("No degree or Python experience required.", set()),
                              ("Docker is not only required, it is central to the role.", {"docker"}),
                              ("Docker (desirable, not essential)", {"docker"})):
@@ -123,6 +123,30 @@ class NotRequiredClauses(unittest.TestCase):
         found = engine.extract_keywords_from_text(
             "Essential\nPython\nHelpful but not essential:\nDocker\nKubernetes", strict=True)
         self.assertEqual(found["desirable"], {"docker", "kubernetes"})
+
+    def test_qa_cases_a_comma_ends_a_no_list(self):
+        # QA of PR 99: a perk or exclusion before a comma is not a list of skills.
+        for line, wanted in (("No agencies, Jenkins experience required.", {"jenkins"}),
+                             ("No weekend work, Jenkins required.", {"jenkins"}),
+                             ("Fully remote with no commute, Jenkins required.", {"jenkins"}),
+                             ("No weekend work, Python and SQL required.", {"python", "sql"}),
+                             ("No travel, Kubernetes required.", {"kubernetes"}),
+                             ("There is no on-call rota, Python and Docker required.", {"python", "docker"}),
+                             ("No Docker or Kubernetes experience required.", set())):
+            with self.subTest(line=line):
+                self.assertEqual(self.terms(line), wanted)
+
+    def test_desirable_but_not_required_heading(self):
+        ad = "Essential\nPython\nDesirable but not required:\nJenkins"
+        self.assertEqual(engine.extract_keywords_from_text(ad, strict=True)["desirable"], {"jenkins"})
+
+    def test_advice_reads_desirable_sections_as_preferred(self):
+        for heading in ("Desirable but not required:", "Helpful but not essential:", "Desirable"):
+            ad = "Requirements:\n- Kubernetes\n- Python\n\n" + heading + "\n- Jenkins"
+            with self.subTest(heading=heading):
+                advice = engine.analyze_requirements(CV, ad, engine.calculate_match(
+                    engine.extract_keywords_from_text(CV), engine.extract_keywords_from_text(ad, strict=True)))
+                self.assertEqual({item['keyword']: item['priority'] for item in advice}.get('jenkins'), 'preferred')
 
     def test_a_not_required_label_covers_its_list(self):
         self.assertEqual(self.terms("Not required: Jenkins, Docker."), set())

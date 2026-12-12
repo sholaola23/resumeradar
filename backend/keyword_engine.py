@@ -623,12 +623,12 @@ _NOT_NEEDED_BEFORE = re.compile(r"(?:\b(?:do|does|will|would)\s+not|\b(?:don|doe
 # "No Jenkins experience required": the term sits in between, in a few words
 # that are not a clause of their own ("No day is the same and ..." is not).
 # A list of terms ("No Docker or Kubernetes experience required") may cross
-# "and", "or" and commas, but then without "is": "no dress code and SQL is
-# needed" asks for SQL.
+# "and" or "or", but then without "is": "no dress code and SQL is needed"
+# asks for SQL. Never a comma: "No agencies, Jenkins required" asks for Jenkins.
 _NO_WORD = r"(?!(?:and|or|is|are|was|were|the|but|if)\b)\w[\w+#./'’-]*"
 _NO_TERM_REQUIRED = re.compile(
     r"\bno\s+(?:(?:" + _NO_WORD + r"\s+){1,4}?(?:is\s+|are\s+)?"
-    r"|(?:" + _NO_WORD + r"(?:\s*,\s*|\s+(?:,\s*)?(?:and|or)\s+|\s+)){1,8}?)"
+    r"|(?:" + _NO_WORD + r"(?:\s+(?:and|or)\s+|\s+)){1,8}?)"
     r"(?:required|necessary|needed)\b(?!\s+to\b)", re.IGNORECASE)
 _TOKEN = re.compile(r"\w[\w+#./'’-]*|[^\w\s]")
 _EDGE_MARKS = set(",;:()[]–—-")
@@ -755,9 +755,10 @@ _COMPANY_HEADING = re.compile(
 _ABOUT_HEADING = re.compile(r"\s*(?:#+|\*\*|__)?\s*(?:about\b|who we are)", re.IGNORECASE)
 _ABOUT_EMPLOYER = re.compile(r"About [A-Z][\w&'’ -]*")  # "About Halden Logistics"
 _DESIRABLE_HEADING = re.compile(
-    r"(?:\w+ )?(?:desirable|nice[ -]to[ -]haves?|bonus points?|preferred)(?: \w+){0,2}|"
+    r"(?:\w+ )?(?:desirable|nice[ -]to[ -]haves?|bonus points?|preferred)(?: \w+){0,2}"
+    r"(?:,? but not (?:required|essential|necessary|mandatory))?|"
     r"it would be (?:a )?(?:plus|great|nice|good) (?:if|to have)(?: \w+){0,3}|"
-    r"(?:also )?(?:helpful|advantageous|beneficial)(?: but not essential)?")
+    r"(?:also )?(?:helpful|advantageous|beneficial)(?:,? but not (?:required|essential|necessary|mandatory))?")
 _ROLE_HEADING = re.compile(
     r"(?:(?:key|main|your|the|essential|required|minimum|core) )?"
     r"(?:responsibilities|duties|requirements|role|skills|experience|qualifications|criteria)"
@@ -1608,7 +1609,10 @@ def analyze_requirements(resume_text, job_description, match_results):
         preferred = bool(re.search(r'\b(?:preferred|desirable|bonus|nice[- ]to[- ]have|optional)\b', sentence, re.I))
         priority = "preferred" if preferred else "required" if required else section_priority
         heading = sentence.strip(' :#-*').lower()
-        if re.fullmatch(r'(?:key |minimum |essential |required |preferred )?(?:requirements|qualifications|skills)|nice[- ]to[- ]have|desirable|bonus|optional', heading):
+        if _heading_kind(quote) == "desirable":
+            # The same desirable headings the score reads ("Helpful but not essential").
+            section_priority = 'preferred'
+        elif re.fullmatch(r'(?:key |minimum |essential |required |preferred )?(?:requirements|qualifications|skills)|nice[- ]to[- ]have|desirable|bonus|optional', heading):
             section_priority = priority if required or preferred else 'required'
         elif heading in ('responsibilities', 'about the role', 'about us', 'benefits', 'what you will do'):
             section_priority = 'unspecified'
