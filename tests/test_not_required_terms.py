@@ -92,7 +92,15 @@ class NotRequiredClauses(unittest.TestCase):
                              ("A degree is not required if you have strong Python and Docker skills.",
                               {"python", "docker"}),
                              ("Candidates who do not need visa sponsorship and know Python and Docker.",
-                              {"python", "docker"})):
+                              {"python", "docker"}),
+                             # Second code review.
+                             ("We use Python and AWS daily and Jenkins is not required.", {"python", "aws"}),
+                             ("Python, SQL and Docker - Jenkins not required", {"python", "sql", "docker"}),
+                             ("No day is the same and Python is required.", {"python"}),
+                             ("There is no dress code and SQL is needed.", {"sql"}),
+                             ("Our Python engineers are not required to work weekends.", {"python"}),
+                             ("You do not need a degree to apply for this Python developer role.", {"python"}),
+                             ("Kubernetes is not required but experience with Python is desirable.", {"python"})):
             with self.subTest(line=line):
                 self.assertEqual(self.terms(line), wanted)
 
@@ -101,6 +109,20 @@ class NotRequiredClauses(unittest.TestCase):
         self.assertEqual(self.terms("A Jenkins certification is not required but would be advantageous."),
                          {"jenkins"})
         self.assertEqual(self.terms("Jenkins is not essential but desired."), {"jenkins"})
+        self.assertEqual(self.terms("You don't need Docker, but it would be a bonus."), {"docker"})
+        self.assertEqual(self.terms("No Docker experience required, but it is a bonus."), {"docker"})
+
+    def test_a_not_required_label_covers_its_list(self):
+        self.assertEqual(self.terms("Not required: Jenkins, Docker."), set())
+        self.assertEqual(self.terms("Jenkins and Ansible are not required."), set())
+
+    def test_advice_quotes_the_ad_as_written(self):
+        ad = "Requirements:\nNo Jenkins experience required, but Python and Terraform are essential."
+        advice = engine.analyze_requirements(CV, ad, engine.calculate_match(
+            engine.extract_keywords_from_text(CV), engine.extract_keywords_from_text(ad, strict=True)))
+        reasons = {item['keyword']: item['reason'] for item in advice}
+        self.assertNotIn("jenkins", reasons)
+        self.assertIn("No Jenkins experience required, but Python and Terraform are essential.", reasons["terraform"])
         self.assertEqual(self.terms("Kubernetes knowledge with no supervision required."), {"kubernetes"})
 
     def test_positions_still_line_up_for_the_job_view(self):
