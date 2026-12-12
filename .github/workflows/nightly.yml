@@ -1,0 +1,122 @@
+name: Nightly check
+
+# Every night, checks master and the live site, so a fault that appears with
+# time and no new commit still turns something red: a test that only fails
+# after a certain date, a package that changed under us, an expired key or a
+# setting someone changed on Render. Shola, 6 December 2026, modelled on
+# D-Care's nightly check.
+#
+# Three jobs:
+# - ci: the whole CI workflow (ci.yml) on master: secret scan, tests and the
+#   user check. The user check runs against a local server started by
+#   tests/user-check/serve.py, where Claude, Resend and Beehiiv are faked and
+#   any connection off the runner is refused, so it spends no AI credit and
+#   sends no email or sign-up.
+# - live: .github/scripts/live_smoke.py (from live-smoke.yml) against the live
+#   site, without waiting for a commit: /api/health, the home, privacy and
+#   share pages and assets, the builder routes still 404, and a scan that
+#   fails validation. Read-only requests and that one rejected scan, so no AI
+#   call, no email and no change to the public scan count. If it fails, it
+#   tries once more after 2 minutes, so one network blip doesn't open an
+#   issue (#77).
+# - alert: when either fails, opens one GitHub issue labelled nightly-check,
+#   or comments on the one already open. The next green night closes it. The
+#   issue holds the run link and each job's result, never test output.
+#   Opening that issue starts the fix session (.github/nightly-fix.md).
+#
+# GitHub can start a schedule late or skip it on a busy night; a missed night
+# just means the next one checks. Scheduled runs use the workflow on master.
+# Run it by hand from the Actions tab with "Run workflow".
+
+on:
+  schedule:
+    # 02:43 UTC: 02:43 in London in winter, 03:43 in summer. Off the hour,
+    # when GitHub is least busy and nobody is merging.
+    - cron: '43 2 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  # One nightly run at a time, so two failing runs can't open two issues.
+  group: nightly
+  cancel-in-progress: false
+
+jobs:
+  ci:
+    name: CI on master
+    uses: ./.github/workflows/ci.yml
+
+  live:
+    name: Live site check
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      SITE: https://resumeradar.sholastechnotes.com
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: '3.11'
+
+      - name: Check the live site (one retry after 2 minutes)
+        run: |
+          if python .github/scripts/live_smoke.py "$SITE"; then exit 0; fi
+          echo "First try failed. Trying once more in 2 minutes."
+          sleep 120
+          python .github/scripts/live_smoke.py "$SITE"
+
+  alert:
+    name: Open or close the nightly-check issue
+    needs: [ci, live]
+    # Runs after both, whatever they did, unless the run was cancelled. Only
+    # for runs of master: a "Run workflow" on another branch must not open or
+    # close master's issue.
+    if: ${{ !cancelled() && github.ref == 'refs/heads/master' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      CI_RESULT: ${{ needs.ci.result }}
+      LIVE_RESULT: ${{ needs.live.result }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    steps:
+      - name: Report the result on the nightly-check issue
+        shell: bash
+        run: |
+          set -euo pipefail
+          today="$(TZ=Europe/London date '+%A %d %B %Y')"
+          open="$(gh issue list --label nightly-check --state open --json number --jq '.[0].number // empty')"
+          if [ "$CI_RESULT" = "success" ] && [ "$LIVE_RESULT" = "success" ]; then
+            echo "Both jobs passed."
+            if [ -n "$open" ]; then
+              gh issue close "$open" --comment "Green again on $today: [run]($RUN_URL)."
+              echo "Closed issue #$open."
+            fi
+            exit 0
+          fi
+          if [ "$LIVE_RESULT" = "success" ]; then
+            what="master"
+          else
+            what="live site"
+          fi
+          body="$(printf 'Nightly check on %s: [run](%s)\n\n- CI on master (secret scan, tests, user check): **%s**\n- Live site check: **%s**\n\nThe run log shows which check failed. This issue closes itself after the next green night.' \
+            "$today" "$RUN_URL" "$CI_RESULT" "$LIVE_RESULT")"
+          if [ -n "$open" ]; then
+            gh issue comment "$open" --body "$body"
+            echo "Commented on issue #$open."
+          else
+            gh label create nightly-check --color B60205 \
+              --description "The nightly check on master or the live site failed" 2>/dev/null || true
+            gh issue create --label nightly-check \
+              --title "Nightly check failed: $what ($today)" --body "$body"
+          fi
+          # Keep the run red too, so the Actions tab shows it.
+          exit 1

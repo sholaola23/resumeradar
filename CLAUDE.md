@@ -28,13 +28,15 @@ After a local run, scan a sample CV on `/` and check `/build` returns 404. The u
 
 CI (`.github/workflows/ci.yml`) runs on every PR and every push to `master`: a gitleaks secret scan over the commit's history (confirmed-dead findings go in `.gitleaksignore`, each with how it was confirmed), the first three test commands above, and the user check (Playwright at 375px and 1280px with axe), all with no keys.
 
+Nightly check (`.github/workflows/nightly.yml`, 02:43 UTC, or by hand from the Actions tab): runs the whole CI workflow on `master` and `live_smoke.py` against the live site without waiting for a commit (one retry after 2 minutes), so it makes no AI call, sends nothing and leaves the scan count alone. A failure opens one issue labelled `nightly-check` (or comments on the open one), and the next green night closes it. The labelled issue starts a fix session from Shola's scheduled task "ResumeRadar nightly fix", which follows `.github/nightly-fix.md`.
+
 ## Structure
 
 - `app.py`: every route (scan, AI tools, report download and email, subscribe, health, scan count, `/api/feedback`, `/privacy`, `/share`, role landing pages, sitemap, admin, and the switched-off builder and payment routes). `_client_ip` and `_visitor_key` decide who a Flask-Limiter rate limit counts: `CF-Connecting-IP` only when the request came from Cloudflare, and IPv6 by its /64.
 - `backend/`: `resume_parser.py` (PDF, DOCX, text), `keyword_engine.py` (matching and the score), `ai_analyzer.py` (Claude calls), `ai_budget.py`, `ai_cache.py`, `ai_ratelimit.py`, `ai_metrics.py`, `report_generator.py` (PDF), `audit_log.py`, `funnel_metrics.py`, `role_content.py` (role pages), `site_copy.py` (the strapline and privacy line shared by the site, email and PDF), `log_safe.py` (error text that is safe to log), `feedback.py` (the optional "Was this useful?" comment), `report_signing.py` (signs scan results so reports can only be built from them). `cv_builder.py`, `cv_*_generator.py`, `bundle_credits.py`, `stripe_utils.py` and `paystack_utils.py` belong to the switched-off builder.
 - `templates/` (`privacy.html` is the privacy page), `static/js/` (`app.js`, `scan-utils.js`, `share.js`, `feedback.js`), `static/css/style.css`, `static/llms.txt`.
 - `tests/`: `qa_suite.py`, the `test_*.py` unittest files, `scan_utils.test.cjs` and `user-check/` (the Playwright user check, run with bun).
-- `.github/workflows/`: `ci.yml` (secret scan and tests), `live-smoke.yml` (the live smoke check after each merge, see "Hosting and deploys") and `resumeradar-claude-review.yml` (below).
+- `.github/workflows/`: `ci.yml` (secret scan and tests), `live-smoke.yml` (the live smoke check after each merge, see "Hosting and deploys"), `nightly.yml` (the nightly check, above; its fix session's brief is `.github/nightly-fix.md`) and `resumeradar-claude-review.yml` (below).
 - `REVIEW.md`: what every review here must check (scoring wording, AI spend, builder off) and what is not a finding. `.claude/skills/resumeradar-final-review/SKILL.md`: the full review checklist. `.claude/skills/resumeradar-verify/SKILL.md`: the smoke test to run before handing over a commit. `.claude/settings.json` runs `qa_suite.py --quick` after edits to `app.py`, `index.html`, `app.js` or `style.css` on a local machine.
 
 ## Guards
@@ -89,6 +91,7 @@ Grok (`@grok-qa review`) posts its verdict from a separate bot account through t
 - The CI "Secret scan (gitleaks)" job fails: a secret is in the commit's history. Revoke it first; never add it to `.gitleaksignore` until it is confirmed dead.
 - `qa_suite.py` prints FAIL lines and no "ALL CLEAR"; unittest prints `FAILED (failures=N)`; node prints `fail` above 0.
 - `/build` or any `/api/build/*` route other than `/api/build/webhook/resend` returns anything but 404: the builder guard is broken.
+- An open `nightly-check` issue: last night's check on `master` or the live site failed. The issue links the run; the fix session comments there and opens a draft PR. A 403 on every live page is likely Cloudflare blocking GitHub's runners (#78), not an outage.
 - The "Live smoke check" run on `master` is red: the deploy failed or is stuck (it never reported the commit), or the release broke a live check. Read the run log; if the site is broken, open a revert PR straight away and tell Shola.
 - `/api/health` shows `"ai_enabled": false`: `ANTHROPIC_API_KEY` is not set (the check only looks for the key, not whether it works), and scans fall back to rule-based suggestions.
 - Users see "This tool is temporarily unavailable due to high demand" (`BUDGET_EXCEEDED_MESSAGE` in `backend/ai_budget.py`): the daily AI budget is spent. A 429 with "Daily limit reached (N per day). Try again tomorrow." means a per-visitor tool limit is spent. Both are the guards working, not bugs to fix by raising limits.
