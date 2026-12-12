@@ -29,7 +29,7 @@ from backend.resume_parser import parse_resume
 from backend.fix_ranker import rank_fixes
 from backend.transferable_skills import find_bridges
 from backend.keyword_engine import extract_keywords_from_text, calculate_match, analyze_ats_formatting, calculate_recruiter_tips_score, analyze_requirements, locate_job_terms, keyword_display_map
-from backend.ai_analyzer import get_ai_suggestions, generate_cover_letter, enhance_bullet_point, generate_resume_summary
+from backend.ai_analyzer import get_ai_suggestions, generate_cover_letter, enhance_bullet_point, generate_resume_summary, FROM_CACHE
 from backend.report_generator import generate_pdf_report
 from backend.score_format import whole_percent
 from backend import report_signing
@@ -214,6 +214,10 @@ _beehiiv_semaphore = threading.Semaphore(50)
 # Set REDIS_URL in Render env vars (from Upstash free tier).
 # Falls back to in-memory counting if Redis is unavailable.
 _redis_client = None
+# The AI budget keeps this client even when Redis is down at startup.
+# redis-py reconnects on the next command, so it counts again once Redis is
+# back, and refuses AI calls until then instead of running uncapped.
+_ai_redis_client = None
 _REDIS_KEY = 'resumeradar:scan_count'
 
 try:
@@ -228,6 +232,7 @@ try:
             health_check_interval=30,
             retry_on_timeout=False,
         )
+        _ai_redis_client = _redis_client
         _redis_client.ping()  # Verify connection
         # Seed the counter if it doesn't exist yet
         if _redis_client.get(_REDIS_KEY) is None:
@@ -244,7 +249,7 @@ audit_log.init(_redis_client)
 
 # Initialize AI cost economics modules (2E)
 ai_cache.init(_redis_client)
-ai_budget.init(_redis_client)
+ai_budget.init(_ai_redis_client)
 ai_metrics.init(_redis_client)
 ai_ratelimit.init(_redis_client)
 bundle_credits.init(_redis_client)
@@ -339,7 +344,12 @@ def allowed_file(filename):
 # scanner only. Every builder page, checkout, download and payment webhook
 # returns 404 unless CV_BUILDER_ENABLED=true. The code stays so it can be
 # restored later (the QA suite turns it on to keep testing it). The Resend
-# delivery webhook stays open because scan-report emails use it too.
+# delivery webhook stays open because scan-report emails use it too. The
+# bullet and summary tools were only used by the builder page, so their AI
+# routes are off with it.
+_BUILDER_ONLY_AI_ROUTES = ('/api/tools/enhance-bullet', '/api/tools/generate-summary')
+
+
 @app.before_request
 def _cv_builder_disabled():
     if os.getenv('CV_BUILDER_ENABLED', 'false').lower() == 'true':
@@ -348,6 +358,7 @@ def _cv_builder_disabled():
     if path == '/api/build/webhook/resend':
         return None
     if (path == '/build' or path.startswith('/build/') or path.startswith('/api/build/')
+            or path.rstrip('/') in _BUILDER_ONLY_AI_ROUTES
             or (path.startswith('/static/')
                 and posixpath.basename(posixpath.normpath(path)) in ('builder.js', 'builder.css'))):
         abort(404)
@@ -737,6 +748,21 @@ def scan_resume():
         return jsonify({"error": "Something went wrong during the analysis. Please try again."}), 500
 
 
+def _ai_tool_response(result, use):
+    """Reply for a free AI tool. The visitor's daily go (use, from
+    ai_ratelimit.check_and_increment, or None for a bundle credit) is given
+    back when nothing was spent on it: Claude failed, the daily budget is
+    spent, or the answer came from the 1-hour cache."""
+    from_cache = result.pop(FROM_CACHE, False)
+    if "error" in result or from_cache:
+        if use is not None:
+            ai_ratelimit.release(use)
+    if "error" in result:
+        status = 503 if result["error"] == ai_budget.BUDGET_EXCEEDED_MESSAGE else 500
+        return jsonify(result), status
+    return jsonify(result)
+
+
 @app.route('/api/generate/cover-letter', methods=['POST'])
 @limiter.limit("10 per minute")
 def generate_cover_letter_endpoint():
@@ -781,21 +807,15 @@ def generate_cover_letter_endpoint():
                     pass
             # If bundle exhausted/expired, fall through to free tier (H6 rule 4)
 
+        use = None
         if not bundle_bypass:
             # Per-visitor daily cap, keyed on the real visitor (_client_ip).
-            if not ai_ratelimit.check_and_increment("cover_letter", _client_ip()):
+            use = ai_ratelimit.check_and_increment("cover_letter", _client_ip())
+            if not use:
                 ai_metrics.record_rate_reject(ai_metrics.TOOL_COVER_LETTER)
                 return jsonify({"error": _daily_limit_message("cover_letter")}), 429
 
-        result = generate_cover_letter(resume_text, job_description)
-
-        if "error" in result:
-            if not bundle_bypass:
-                ai_ratelimit.release("cover_letter", _client_ip())
-            status = 503 if result["error"] == ai_budget.BUDGET_EXCEEDED_MESSAGE else 500
-            return jsonify(result), status
-
-        return jsonify(result)
+        return _ai_tool_response(generate_cover_letter(resume_text, job_description), use)
 
     except Exception as e:
         print(f"Cover letter endpoint error: {log_safe.describe(e)}")
@@ -824,18 +844,12 @@ def enhance_bullet_endpoint():
             return jsonify({"error": "Bullet point is too long (max 500 characters)."}), 400
 
         # In-handler daily cap, keyed on the real visitor (_client_ip).
-        if not ai_ratelimit.check_and_increment("enhance_bullet", _client_ip()):
+        use = ai_ratelimit.check_and_increment("enhance_bullet", _client_ip())
+        if not use:
             ai_metrics.record_rate_reject(ai_metrics.TOOL_ENHANCE_BULLET)
             return jsonify({"error": _daily_limit_message("enhance_bullet")}), 429
 
-        result = enhance_bullet_point(bullet_text, job_context)
-
-        if "error" in result:
-            ai_ratelimit.release("enhance_bullet", _client_ip())
-            status = 503 if result["error"] == ai_budget.BUDGET_EXCEEDED_MESSAGE else 500
-            return jsonify(result), status
-
-        return jsonify(result)
+        return _ai_tool_response(enhance_bullet_point(bullet_text, job_context), use)
 
     except Exception as e:
         print(f"Bullet enhance endpoint error: {log_safe.describe(e)}")
@@ -864,18 +878,12 @@ def generate_summary_endpoint():
             return jsonify({"error": "Please provide a job description."}), 400
 
         # In-handler daily cap, keyed on the real visitor (_client_ip).
-        if not ai_ratelimit.check_and_increment("generate_summary", _client_ip()):
+        use = ai_ratelimit.check_and_increment("generate_summary", _client_ip())
+        if not use:
             ai_metrics.record_rate_reject(ai_metrics.TOOL_GENERATE_SUMMARY)
             return jsonify({"error": _daily_limit_message("generate_summary")}), 429
 
-        result = generate_resume_summary(resume_text, job_description)
-
-        if "error" in result:
-            ai_ratelimit.release("generate_summary", _client_ip())
-            status = 503 if result["error"] == ai_budget.BUDGET_EXCEEDED_MESSAGE else 500
-            return jsonify(result), status
-
-        return jsonify(result)
+        return _ai_tool_response(generate_resume_summary(resume_text, job_description), use)
 
     except Exception as e:
         print(f"Summary generation endpoint error: {log_safe.describe(e)}")
@@ -1368,11 +1376,18 @@ def subscribe_newsletter():
 @app.route('/api/health', methods=['GET'])
 @limiter.exempt
 def health_check():
-    """Health check endpoint."""
+    """Health check endpoint.
+
+    "commit" is the git commit Render deployed (RENDER_GIT_COMMIT, set by
+    Render itself, empty when run anywhere else). The live smoke check after
+    each merge (.github/workflows/live-smoke.yml) waits for it to match the
+    merged commit, so it checks the new release, not the old one.
+    """
     has_api_key = bool(os.getenv('ANTHROPIC_API_KEY')) and os.getenv('ANTHROPIC_API_KEY') != 'your-anthropic-api-key-here'
     return jsonify({
         "status": "healthy",
         "ai_enabled": has_api_key,
+        "commit": os.getenv('RENDER_GIT_COMMIT', ''),
     })
 
 

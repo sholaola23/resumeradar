@@ -83,24 +83,17 @@ test.describe('Cover letter', () => {
   });
 });
 
-test.describe('Bullet and summary tools (API only)', () => {
-  // No page on the site calls these since the builder was switched off, so
-  // the check calls the routes the way that page did.
-  test('improve a bullet', async ({ page }) => {
-    const res = await page.request.post('/api/tools/enhance-bullet', {
-      data: { bullet_text: 'Built weekly sales dashboards for store managers', job_context: fixtures.job_description },
+test.describe('Bullet and summary tools (off with the builder)', () => {
+  // Only the builder page used these, so their AI routes are off with it.
+  for (const route of ['/api/tools/enhance-bullet', '/api/tools/generate-summary']) {
+    test(`${route} is off`, async ({ page }) => {
+      const res = await page.request.post(route, {
+        data: { bullet_text: 'Built weekly sales dashboards for store managers',
+                resume_text: fixtures.cv_text, job_description: fixtures.job_description },
+      });
+      expect(res.status()).toBe(404);
     });
-    expect(res.status()).toBe(200);
-    expect(JSON.stringify(await res.json())).toContain('Sample reply from the user check');
-  });
-
-  test('write a summary', async ({ page }) => {
-    const res = await page.request.post('/api/tools/generate-summary', {
-      data: { resume_text: fixtures.cv_text, job_description: fixtures.job_description },
-    });
-    expect(res.status()).toBe(200);
-    expect(JSON.stringify(await res.json())).toContain('Sample reply from the user check');
-  });
+  }
 });
 
 test.describe('Report: download and email', () => {

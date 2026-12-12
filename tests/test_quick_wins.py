@@ -148,9 +148,8 @@ class ScanCacheTests(unittest.TestCase):
         with patch.object(ai_analyzer.ai_cache, 'cache_get', return_value=None), \
              patch.object(ai_analyzer.ai_cache, 'cache_set') as put, \
              patch.object(ai_analyzer, 'make_client', return_value=client), \
-             patch.object(ai_analyzer.ai_budget, 'check_budget', return_value=True), \
+             patch.object(ai_analyzer.ai_budget, '_redis_expected', return_value=False), \
              patch.object(ai_analyzer.ai_budget, 'spent_fraction', return_value=0), \
-             patch.object(ai_analyzer.ai_budget, 'record_usage'), \
              patch.dict(os.environ, {'ANTHROPIC_API_KEY': 'test-key'}):
             ai_analyzer.get_ai_suggestions('cv', 'job', {'missing_keywords': {}})
         put.assert_not_called()
