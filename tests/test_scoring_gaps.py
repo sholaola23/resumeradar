@@ -48,8 +48,10 @@ class CalculateMatchWeightingTests(unittest.TestCase):
         job = keywords(technical_skills={"python", "docker", "aws", "sql"}, soft_skills={"leadership", "communication"})
         cv = keywords(technical_skills={"python", "docker", "aws", "sql"})
         result = engine.calculate_match(cv, job)
-        # (100 * 0.40 + 0 * 0.15) / 0.55; empty categories are left out.
-        self.assertEqual(result["overall_score"], 72.7)
+        # Empty categories are left out, and a category with fewer than three
+        # terms counts for that share of its weight: soft skills 0.15 * 2/3 = 0.10.
+        # (100 * 0.40 + 0 * 0.10) / 0.50 = 80.
+        self.assertEqual(result["overall_score"], 80.0)
         self.assertEqual(result["category_scores"]["certifications"], {"score": 100, "matched": 0, "total": 0, "weight": 0.20})
 
     def test_matched_missing_and_extra_lists(self):
