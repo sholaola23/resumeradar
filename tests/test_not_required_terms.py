@@ -72,7 +72,8 @@ class NotRequiredClauses(unittest.TestCase):
     def test_negated_terms_are_left_out(self):
         for line in ("- Jenkins (not required)", "You don't need Jenkins experience.",
                      "Jenkins isn't a requirement.", "Jenkins is never required.",
-                     "A bachelor's degree is not necessary."):
+                     "A bachelor's degree is not necessary.", "Jenkins experience is not strictly required.",
+                     "Jenkins is not required, plus a degree is not needed."):
             with self.subTest(line=line):
                 self.assertEqual(self.terms(line), set())
 
@@ -80,9 +81,26 @@ class NotRequiredClauses(unittest.TestCase):
         self.assertEqual(self.terms("Python is essential but Jenkins is not required."), {"python"})
         self.assertEqual(self.terms("Terraform and Ansible are not mandatory, but Docker is."), {"docker"})
         self.assertEqual(self.terms("No degree required. Python required."), {"python"})
+        self.assertEqual(self.terms("Python is a plus but Jenkins is not required."), {"python"})
+        self.assertEqual(self.terms("Kubernetes required, but no Jenkins needed."), {"kubernetes"})
+        self.assertEqual(self.terms("Python skills essential, no degree required."), {"python"})
+
+    def test_required_terms_beside_a_negation_still_count(self):
+        # Code review of this fix: a whole-clause blank dropped these.
+        for line, wanted in (("Overtime is not required, Python and AWS are essential.", {"python", "aws"}),
+                             ("- Python (required), Jenkins (not required)", {"python"}),
+                             ("A degree is not required if you have strong Python and Docker skills.",
+                              {"python", "docker"}),
+                             ("Candidates who do not need visa sponsorship and know Python and Docker.",
+                              {"python", "docker"})):
+            with self.subTest(line=line):
+                self.assertEqual(self.terms(line), wanted)
 
     def test_softer_asks_and_other_uses_of_no_still_count(self):
         self.assertEqual(self.terms("Desirable but not required: Jenkins."), {"jenkins"})
+        self.assertEqual(self.terms("A Jenkins certification is not required but would be advantageous."),
+                         {"jenkins"})
+        self.assertEqual(self.terms("Jenkins is not essential but desired."), {"jenkins"})
         self.assertEqual(self.terms("Kubernetes knowledge with no supervision required."), {"kubernetes"})
 
     def test_positions_still_line_up_for_the_job_view(self):

@@ -604,40 +604,61 @@ def _strip_jd_boilerplate(text):
     return text
 
 
-
 # A job ad that says a skill is not needed ("Jenkins is not required", "No
 # Kubernetes experience needed") is not asking for it. The score, the "why"
 # evidence, the job view and the advice all read the ad through
 # _job_requirement_text, so they agree on what the job asks for.
-_NOT_REQUIRED = re.compile(
-    r"(?:\bnot|\bnever|n['’]t)\s+(?:be\s+)?(?:an?\s+)?(?:required|necessary|essential|mandatory|needed|need|requirement)\b"
-    r"|^\W*no\s+[^.;\n]{0,40}?\b(?:required|necessary|needed)\b", re.IGNORECASE)
-# "Desirable but not required: Jenkins" still asks for Jenkins, as a nice-to-have.
-_SOFTER_ASK = re.compile(r"\b(?:preferred|desirable|bonus|nice[- ]to[- ]have|optional|advantage|plus|"
-                         r"useful|helpful|beneficial|welcome)\b", re.IGNORECASE)
-_CLAUSE_SPLIT = re.compile(r",?\s+(?:but|however|whereas|while|although)\b", re.IGNORECASE)
+_NEGATION = r"(?:\bnot|\bnever|n['’]t)\s+(?:\w+ly\s+)?"
+# "Jenkins is not required": the term comes before.
+_NOT_REQUIRED_AFTER = re.compile(
+    _NEGATION + r"(?:be\s+)?(?:an?\s+)?(?:required|necessary|essential|mandatory|needed|requirement)\b", re.IGNORECASE)
+# "You don't need Jenkins": the term comes after.
+_NOT_NEEDED_BEFORE = re.compile(_NEGATION + r"need\b", re.IGNORECASE)
+# "No Jenkins experience required": the term sits in between.
+_NO_TERM_REQUIRED = re.compile(r"\bno\s+[^.;:,()\n]{0,40}?\b(?:required|necessary|needed)\b", re.IGNORECASE)
+# Where the part of a sentence that a "not required" is about stops.
+_CLAUSE_EDGE = re.compile(r"[,;:()\[\]]|\b(?:but|however|whereas|while|although|though|if|unless|because)\b",
+                          re.IGNORECASE)
+_LIST_EDGE = re.compile(_CLAUSE_EDGE.pattern + r"|\b(?:and|or)\b", re.IGNORECASE)
+# "Not required but would be a bonus: Jenkins" still asks for Jenkins, as a nice-to-have.
+_SOFTER_ASK = re.compile(r"\b(?:prefer\w*|desir\w*|advantag\w*|bonus|nice|optional|useful|helpful|"
+                         r"beneficial|welcome\w*|valued|appreciated)\b", re.IGNORECASE)
+_SOFTER_AFTER = re.compile(r"\s*,?\s*(?:but|though|although|however)\b[^,;]*(?:" + _SOFTER_ASK.pattern + r"|\bplus\b)",
+                           re.IGNORECASE)
+
+
+def _not_required_spans(sentence):
+    """(start, end) stretches of one sentence that a "not required" is about."""
+    spans = []
+    for match in _NOT_REQUIRED_AFTER.finditer(sentence):
+        if _SOFTER_AFTER.match(sentence, match.end()):
+            continue
+        edges = [edge.end() for edge in _CLAUSE_EDGE.finditer(sentence, 0, match.start())]
+        start = edges[-1] if edges else 0
+        if not re.search(r"\w", sentence[start:match.start()]):
+            start = edges[-2] if len(edges) > 1 else 0  # "Jenkins (not required)": the term is before the bracket
+        if not _SOFTER_ASK.search(sentence, start, match.start()):
+            spans.append((start, match.end()))
+    for match in _NOT_NEEDED_BEFORE.finditer(sentence):
+        edge = _LIST_EDGE.search(sentence, match.end())
+        spans.append((match.start(), edge.start() if edge else len(sentence)))
+    spans.extend(match.span() for match in _NO_TERM_REQUIRED.finditer(sentence))
+    return spans
 
 
 def _job_requirement_text(text):
     """The job ad as the matcher reads it: boilerplate cut, "not required" blanked.
 
-    A clause that says a term is not required, not necessary or not needed is
-    replaced with spaces of the same length, so positions still line up with
-    the ad for the job view. Only that clause goes ("Python is essential but
-    Jenkins is not required" keeps Python). A sentence that also calls the
-    term desirable, a bonus or a plus is left alone.
+    The part of a sentence that says a term is not required, not necessary or
+    not needed is replaced with spaces of the same length, so positions still
+    line up with the ad for the job view. Only that part goes ("Python is
+    essential but Jenkins is not required" keeps Python), and "not required
+    but a bonus" is left alone.
     """
     text = _strip_jd_boilerplate(text)
-    blank = []
-    cursor = 0
+    blank, cursor = [], 0
     for end, next_start in [m.span() for m in _JD_SENTENCE_SPLIT.finditer(text)] + [(len(text), len(text))]:
-        sentence = text[cursor:end]
-        if sentence.strip() and not _SOFTER_ASK.search(sentence):
-            clause_start = 0
-            for clause_end in [m.start() for m in _CLAUSE_SPLIT.finditer(sentence)] + [len(sentence)]:
-                if _NOT_REQUIRED.search(sentence[clause_start:clause_end]):
-                    blank.append((cursor + clause_start, cursor + clause_end))
-                clause_start = clause_end
+        blank.extend((cursor + start, cursor + stop) for start, stop in _not_required_spans(text[cursor:end]))
         cursor = next_start
     if not blank:
         return text
@@ -645,6 +666,7 @@ def _job_requirement_text(text):
     for start, end in blank:
         chars[start:end] = " " * (end - start)
     return "".join(chars)
+
 
 # Job ad sections. A term the ad only names when describing the employer, the
 # perks or how to apply ("send your CV to our recruitment team", "progression
