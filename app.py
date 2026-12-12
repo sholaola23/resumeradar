@@ -28,7 +28,7 @@ from backend import log_safe
 from backend.resume_parser import parse_resume
 from backend.fix_ranker import rank_fixes
 from backend.transferable_skills import find_bridges
-from backend.keyword_engine import extract_keywords_from_text, calculate_match, analyze_ats_formatting, calculate_recruiter_tips_score, analyze_requirements, locate_job_terms, keyword_display_map
+from backend.keyword_engine import extract_keywords_from_text, calculate_match, analyze_ats_formatting, calculate_recruiter_tips_score, analyze_requirements, locate_job_terms, keyword_display_map, explain_match
 from backend.ai_analyzer import get_ai_suggestions, generate_cover_letter, enhance_bullet_point, generate_resume_summary, FROM_CACHE
 from backend.report_generator import generate_pdf_report
 from backend.score_format import whole_percent
@@ -711,7 +711,7 @@ def scan_resume():
             "match_score": match_results["overall_score"],
             "score_status": match_results["score_status"],
             "score_explanation": match_results["score_explanation"],
-            "score_version": "2",
+            "score_version": "3",
             "priority_recommendations": match_results["priority_recommendations"],
             "ranked_fixes": ranked_fixes,
             "ranked_fixes_career": ranked_fixes_career,
@@ -727,6 +727,10 @@ def scan_resume():
             # The visitor's own job text, marked up for the "View in job
             # description" panel. Computed per request; never stored or logged.
             "job_description_view": locate_job_terms(job_description, match_results),
+            # Why each term is matched or missing: the job's wording, the CV's
+            # wording and how they met ("K8s" for Kubernetes). From the
+            # visitor's own text in this request; never stored or logged.
+            "match_evidence": explain_match(extracted_resume_text, job_description, match_results),
             "ats_formatting": ats_check,
             "recruiter_tips": recruiter_tips,
             "ai_suggestions": ai_suggestions,

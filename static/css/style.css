@@ -1372,6 +1372,18 @@ textarea::placeholder {
     border: 1px solid var(--primary-light);
 }
 
+.keyword-why {
+    list-style: none;
+    margin: 10px 0 0;
+    padding: 0;
+    font-size: 14px;
+    color: var(--ink);
+}
+
+.keyword-why li + li {
+    margin-top: 4px;
+}
+
 .no-keywords {
     font-size: 14px;
     color: var(--gray-400);

@@ -29,6 +29,8 @@ test.describe('Scan with a CV and a job description', () => {
     await expect(page.locator('#scoreHeading')).toContainText(/keyword coverage|match/i);
     await expect(page.locator('#aiSuggestions')).toContainText('Clear SQL and Python work'); // from the fake Claude reply
     await expect(page.locator('#matchedKeywords')).not.toBeEmpty();
+    // The "why": a term met in other words says how the CV puts it.
+    await expect(page.locator('#matchedKeywords .keyword-why')).toContainText('your CV says “dashboards”');
     await checkPage(page, 'results');
   });
 
