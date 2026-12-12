@@ -463,13 +463,6 @@ def polish_cv_sections(cv_data, tier="standard"):
         ai_metrics.record_error(TOOL)
         return _get_fallback(cv_data)
 
-    if not ai_budget.check_budget():
-        ai_metrics.record_budget_reject(TOOL)
-        return {
-            "error": ai_budget.BUDGET_EXCEEDED_MESSAGE,
-            "ai_polished": False,
-        }
-
     try:
         client = make_client(api_key)
         call_kwargs = _model_kwargs(tier if tier in VALID_TIERS else "standard")
@@ -570,19 +563,21 @@ Respond with ONLY valid JSON in this exact structure:
 
 CRITICAL: Same number of experience and education entries as input. Do NOT invent new jobs, degrees, skills, or metrics. You are optimizing WORDING, not fabricating content."""
 
-        message = client.messages.create(
+        message = ai_budget.billed_create(
+            client,
             messages=[
                 {"role": "user", "content": prompt}
             ],
             **call_kwargs,
         )
+        if message is None:
+            ai_metrics.record_budget_reject(TOOL)
+            return {
+                "error": ai_budget.BUDGET_EXCEEDED_MESSAGE,
+                "ai_polished": False,
+            }
 
         ai_metrics.record_claude_call(TOOL)
-
-        usage = getattr(message, "usage", None)
-        input_tok = getattr(usage, "input_tokens", None) if usage else None
-        output_tok = getattr(usage, "output_tokens", None) if usage else None
-        ai_budget.record_usage(input_tok, output_tok, model=call_kwargs["model"])
 
         response_text = first_text(message)
 
@@ -676,13 +671,6 @@ def extract_and_polish(resume_text, job_description, scan_keywords=None, tier="s
     if not api_key or api_key == "your-anthropic-api-key-here":
         ai_metrics.record_error(TOOL)
         return {"error": "AI service unavailable.", "ai_polished": False}
-
-    if not ai_budget.check_budget():
-        ai_metrics.record_budget_reject(TOOL)
-        return {
-            "error": ai_budget.BUDGET_EXCEEDED_MESSAGE,
-            "ai_polished": False,
-        }
 
     try:
         client = make_client(api_key)
@@ -801,19 +789,21 @@ Respond with ONLY valid JSON:
     ]
 }}"""
 
-        message = client.messages.create(
+        message = ai_budget.billed_create(
+            client,
             messages=[
                 {"role": "user", "content": prompt}
             ],
             **call_kwargs,
         )
+        if message is None:
+            ai_metrics.record_budget_reject(TOOL)
+            return {
+                "error": ai_budget.BUDGET_EXCEEDED_MESSAGE,
+                "ai_polished": False,
+            }
 
         ai_metrics.record_claude_call(TOOL)
-
-        usage = getattr(message, "usage", None)
-        input_tok = getattr(usage, "input_tokens", None) if usage else None
-        output_tok = getattr(usage, "output_tokens", None) if usage else None
-        ai_budget.record_usage(input_tok, output_tok, model=call_kwargs["model"])
 
         response_text = first_text(message)
 

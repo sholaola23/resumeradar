@@ -40,6 +40,9 @@ BLOCKED = [
     ('GET', '/static/js/builder.js/'),
     ('GET', '/static/css/builder.css/.'),
     ('GET', '/static/js/builder.js%2F'),
+    # The bullet and summary AI tools were only used by the builder page.
+    ('POST', '/api/tools/enhance-bullet'),
+    ('POST', '/api/tools/generate-summary'),
 ]
 
 # A link, form or script redirect to /build or /build/..., on this site or by full URL.

@@ -85,24 +85,17 @@ test.describe('Cover letter', () => {
   });
 });
 
-test.describe('Bullet and summary tools (API only)', () => {
-  // No page on the site calls these since the builder was switched off, so
-  // the check calls the routes the way that page did.
-  test('improve a bullet', async ({ page }) => {
-    const res = await page.request.post('/api/tools/enhance-bullet', {
-      data: { bullet_text: 'Built weekly sales dashboards for store managers', job_context: fixtures.job_description },
+test.describe('Bullet and summary tools (off with the builder)', () => {
+  // Only the builder page used these, so their AI routes are off with it.
+  for (const route of ['/api/tools/enhance-bullet', '/api/tools/generate-summary']) {
+    test(`${route} is off`, async ({ page }) => {
+      const res = await page.request.post(route, {
+        data: { bullet_text: 'Built weekly sales dashboards for store managers',
+                resume_text: fixtures.cv_text, job_description: fixtures.job_description },
+      });
+      expect(res.status()).toBe(404);
     });
-    expect(res.status()).toBe(200);
-    expect(JSON.stringify(await res.json())).toContain('Sample reply from the user check');
-  });
-
-  test('write a summary', async ({ page }) => {
-    const res = await page.request.post('/api/tools/generate-summary', {
-      data: { resume_text: fixtures.cv_text, job_description: fixtures.job_description },
-    });
-    expect(res.status()).toBe(200);
-    expect(JSON.stringify(await res.json())).toContain('Sample reply from the user check');
-  });
+  }
 });
 
 test.describe('Report: download and email', () => {
@@ -247,5 +240,46 @@ test.describe('Builder stays off', () => {
     for (const path of ['/static/js/app.js', '/static/css/style.css']) {
       expect((await page.request.get(path)).status(), path).toBe(200);
     }
+  });
+});
+
+test.describe('Ranked fixes and career-changer mode', () => {
+  // Made-up teacher moving into project coordination; not a real person.
+  const teacherCv = [
+    'Sam Carter', 'sam@example.com | 07700 900123', 'Experience',
+    'Primary School Teacher, 2018 to 2025',
+    '- Taught classes of 30 pupils', '- Liaised with parents and external agencies',
+    '- Organised school trips for 200 families', '- Handled complaints from parents calmly',
+    '- Safeguarding lead', 'Education', 'BA Primary Education',
+  ].join('\n');
+  const coordinatorJob = 'Junior Project Coordinator. Requirements: stakeholder management, project management and strong communication are essential. You must have conflict resolution skills and experience with compliance. Experience with Jira is preferred.';
+
+  test('the priorities list is ranked and career mode shows rewording first', async ({ page }) => {
+    await page.goto('/');
+    await page.evaluate(() => sessionStorage.removeItem('resumeradar_career_mode'));
+    await page.locator('.tab-btn[data-tab="paste"]').click();
+    await page.locator('#resumeText').fill(teacherCv);
+    await page.locator('#jobDescription').fill(coordinatorJob);
+    await page.locator('#scanBtn').click();
+    await expectScanResults(page);
+
+    const top = page.locator('#topMissingList > li');
+    await expect(top).toHaveCount(3);
+    await expect(top.first()).toContainText(/required/);
+    await expect(top.first()).toContainText(/keyword match points/);
+    await expect(page.locator('#moreFixes')).toBeVisible();
+
+    await page.locator('#careerMode').check();
+    await expect(page.locator('#careerStatus')).toContainText(/Found \d+ places/);
+    await expect(top.first()).toContainText('Show');
+    await expect(top.first()).toContainText(/Your CV says/);
+    await checkPage(page, 'career mode');
+
+    // The choice lasts for this tab only (privacy page: visit settings go when the tab closes).
+    expect(await page.evaluate(() => sessionStorage.getItem('resumeradar_career_mode'))).toBe('on');
+    expect(await page.evaluate(() => localStorage.getItem('resumeradar_career_mode'))).toBeNull();
+    await page.locator('#careerMode').uncheck();
+    await expect(page.locator('#careerStatus')).toBeEmpty();
+    await expect(top.first()).not.toContainText(/Your CV says/);
   });
 });

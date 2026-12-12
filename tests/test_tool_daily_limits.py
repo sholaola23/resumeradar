@@ -82,6 +82,11 @@ class ToolDailyLimitTest(unittest.TestCase):
     def setUp(self):
         self.redis = _FakeRedis()
         ai_ratelimit.init(self.redis)
+        # The bullet and summary routes are off with the builder (404); turn
+        # it on here so their caps can still be tested.
+        env = patch.dict(os.environ, {'CV_BUILDER_ENABLED': 'true'})
+        env.start()
+        self.addCleanup(env.stop)
         self.addCleanup(ai_ratelimit.init, None)
         # Switch off the per-minute burst limits so only the daily cap decides.
         app_module.limiter.enabled = False
@@ -155,6 +160,39 @@ class ToolDailyLimitTest(unittest.TestCase):
             with patch.object(app_module, fn, return_value={'error': 'AI error'}):
                 self.assertEqual(self._post(tool, CF_EDGES[0], cf_header='198.51.100.23').status_code, 500)
         self.assertEqual(sum(int(v) for v in self.redis.store.values()), 0)
+
+    def test_an_answer_from_the_cache_does_not_use_up_a_go(self):
+        from backend.ai_analyzer import FROM_CACHE
+        for tool, (_, fn, _) in TOOLS.items():
+            with patch.object(app_module, fn, side_effect=lambda *a: {'ok': True, FROM_CACHE: True}):
+                for _ in range(ai_ratelimit.DAILY_LIMITS[tool] + 3):
+                    r = self._post(tool, CF_EDGES[0], cf_header='198.51.100.23')
+                    self.assertEqual(r.status_code, 200, tool)
+                    self.assertEqual(r.get_json(), {'ok': True}, 'the cache marker must not reach the visitor')
+        self.assertEqual(sum(int(v) for v in self.redis.store.values()), 0)
+        # A fresh answer still counts.
+        self._post('cover_letter', CF_EDGES[0], cf_header='198.51.100.23')
+        self.assertEqual(sum(int(v) for v in self.redis.store.values()), 1)
+
+    def test_a_go_is_given_back_to_the_day_it_was_counted_on(self):
+        import datetime as dt
+        days = iter([dt.datetime(2026, 12, 6, 23, 59, 59, tzinfo=dt.timezone.utc)])
+
+        class Clock(dt.datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return next(days, dt.datetime(2026, 12, 7, 0, 0, 1, tzinfo=dt.timezone.utc))
+
+        def fail_after_midnight(*_):
+            return {'error': 'AI error'}
+
+        with patch.object(ai_ratelimit, 'datetime', Clock), \
+                patch.object(app_module, 'generate_cover_letter', side_effect=fail_after_midnight):
+            self._post('cover_letter', CF_EDGES[0], cf_header='198.51.100.23')
+        old_day = 'resumeradar:ratelimit:cover_letter:198.51.100.23:2026-12-06'
+        new_day = 'resumeradar:ratelimit:cover_letter:198.51.100.23:2026-12-07'
+        self.assertEqual(self.redis.store.get(old_day), 0)
+        self.assertNotIn(new_day, self.redis.store)
 
     def test_no_redis_lets_calls_through(self):
         ai_ratelimit.init(None)
