@@ -766,7 +766,7 @@ _ROLE_HEADING = re.compile(
     r"essential|about (?:you|the role|the job|this role|the team)|"
     r"what you(?:['’]ll| will) (?:do|be doing|bring|need)|who you are|you will|you(?:['’]ll| will) need|"
     r"person specification|the ideal candidate|what we(?:['’]re| are) looking for|what we need(?: from you)?|"
-    r"must[ -]haves?|role overview|the job")
+    r"must[ -]haves?|role overview|the job|(?:your|the|candidate) profile")
 # Before the first heading, only lines that talk about the employer count as
 # company text ("Halden is a leading freight firm"); "We use Python and
 # Django" is about the job.
@@ -1586,9 +1586,12 @@ _EXAMPLE_LIST_LEAD = re.compile(
     r'|\b(?:such as|for example|e\.g\.|like)\s*[(:]?\s*$', re.I)
 
 
-# A job heading that sets out what the candidate needs, not what they will do.
-_ASKS_HEADING = re.compile(r"\b(?:essential|must|need|needs|required|requirements?|specification|criteria|"
-                           r"qualifications?|skills?|experience|expect|looking for|bring|have)\b")
+# A job heading about the work itself ("Responsibilities", "The role"),
+# not about what the candidate needs ("Who you are", "Essential").
+_DUTIES_HEADING = re.compile(
+    r"(?:(?:key|main|your|the|core) )?(?:responsibilities|duties|role)(?: (?:and|&) (?:responsibilities|duties))?|"
+    r"about (?:the role|the job|this role|the team)|what you(?:['’]ll| will) (?:do|be doing)|you will|"
+    r"role overview|the job")
 
 
 def analyze_requirements(resume_text, job_description, match_results):
@@ -1623,8 +1626,9 @@ def analyze_requirements(resume_text, job_description, match_results):
             section_priority = 'unspecified'
         elif _heading_kind(quote) == "role":
             # Any other heading the score reads as the job ends a desirable
-            # section: "Essential", "What you'll need", "Person specification".
-            section_priority = 'required' if _ASKS_HEADING.search(heading) else 'unspecified'
+            # section: "Essential", "Who you are", "Person specification"
+            # set out what the job needs; "The role" sets out the work.
+            section_priority = 'unspecified' if _DUTIES_HEADING.fullmatch(heading) else 'required'
         elif _heading_kind(quote) == "company":
             section_priority = 'unspecified'
         terms = extract_keywords_from_text(sentence, strict=True)
