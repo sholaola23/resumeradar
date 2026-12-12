@@ -173,6 +173,10 @@ class NotRequiredClauses(unittest.TestCase):
 
     def test_claude_review_cases(self):
         self.assertEqual(self.terms("You don't need a degree just strong Python skills."), {"python"})
+        # Claude review 2: a stated minimum is not a waiver.
+        self.assertEqual(self.terms("No fewer than 2 years of Python experience required."), {"python"})
+        self.assertIn("bachelor", engine.extract_keywords_from_text(
+            "No less than a bachelor's degree required.", strict=True)["education"])
 
         def priorities_and_reasons(ad):
             advice = engine.analyze_requirements(CV, ad, engine.calculate_match(

@@ -625,7 +625,7 @@ _NOT_NEEDED_BEFORE = re.compile(r"(?:\b(?:do|does|will|would)\s+not|\b(?:don|doe
 # A list of terms ("No Docker or Kubernetes experience required") may cross
 # "and" or "or", but then without "is": "no dress code and SQL is needed"
 # asks for SQL. Never a comma: "No agencies, Jenkins required" asks for Jenkins.
-_NO_WORD = r"(?!(?:and|or|is|are|was|were|the|but|if)\b)\w[\w+#./'’-]*"
+_NO_WORD = r"(?!(?:and|or|is|are|was|were|the|but|if|less|fewer|more|than|later|sooner|longer)\b)\w[\w+#./'’-]*"
 _NO_TERM_REQUIRED = re.compile(
     r"\bno\s+(?:(?:" + _NO_WORD + r"\s+){1,4}?(?:is\s+|are\s+)?"
     r"|(?:" + _NO_WORD + r"(?:\s+(?:and|or)\s+|\s+)){1,8}?)"
