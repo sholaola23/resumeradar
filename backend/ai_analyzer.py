@@ -36,7 +36,12 @@ NO_THINKING = {"thinking": {"type": "disabled"}}
 # changes, so answers written for the old prompt are not reused. The prompt
 # includes analyze_requirements output (priorities, excluded terms) from
 # keyword_engine, so a change there needs a new suffix too.
-SCAN_CACHE_TOOL = "scan_suggestions:v1"
+SCAN_CACHE_TOOL = "scan_suggestions:v2"  # v2: trustworthy score (PR 90)
+# Set on a writing tool's result when it came from the 1-hour cache, so the
+# route can hand back the visitor's daily go (no Claude call was made). The
+# route removes it before replying.
+FROM_CACHE = "_from_cache"
+
 _SCAN_KEYS = {"summary", "strengths", "critical_improvements", "keyword_suggestions",
               "rewrite_suggestions", "quick_wins", "cover_letter_points"}
 
@@ -57,8 +62,10 @@ def _scan_cache_inputs(resume_text, job_description):
 
 def make_client(api_key):
     """Shared Anthropic client. 60s timeout so a hung call fails fast instead
-    of riding the SDK's ~10-min default into gunicorn's 120s worker kill."""
-    return Anthropic(api_key=api_key, timeout=60.0, max_retries=1)
+    of riding the SDK's ~10-min default into gunicorn's 120s worker kill.
+    No automatic retries: each retry would be another billed request that
+    ai_budget.billed_create did not reserve for."""
+    return Anthropic(api_key=api_key, timeout=60.0, max_retries=0)
 
 
 def first_text(message):
@@ -120,14 +127,9 @@ def get_ai_suggestions(resume_text, job_description, keyword_results):
     if cached is not None:
         return cached
 
-    # Free tier degrades in tiers: past the hard cap, no AI spend at all
-    # (rule-based suggestions); past FREE_ECONOMY_THRESHOLD of the daily
-    # cost budget, drop from Sonnet to the economy model.
-    if not ai_budget.check_budget():
-        fallback = _get_fallback_suggestions(keyword_results)
-        fallback["api_error"] = "AI analysis temporarily unavailable. Showing rule-based suggestions."
-        return fallback
-
+    # Free tier degrades in tiers: past FREE_ECONOMY_THRESHOLD of the daily
+    # cost budget, drop from Sonnet to the economy model; past the hard cap,
+    # billed_create refuses and the scan gets rule-based suggestions.
     scan_model = MODEL_FREE
     if ai_budget.spent_fraction() >= FREE_ECONOMY_THRESHOLD:
         scan_model = MODEL_FREE_ECONOMY
@@ -217,7 +219,8 @@ IMPORTANT COACHING FOCUS:
 
 Limit: max 3 strengths, max 3 critical_improvements, max 4 keyword_suggestions, max 2 rewrite_suggestions, max 4 quick_wins, exactly 3 cover_letter_points. Keep each value SHORT. Cover letter points should be specific and actionable, not generic."""
 
-        message = client.messages.create(
+        message = ai_budget.billed_create(
+            client,
             model=scan_model,
             max_tokens=3000,
             messages=[
@@ -225,11 +228,10 @@ Limit: max 3 strengths, max 3 critical_improvements, max 4 keyword_suggestions, 
             ],
             extra_body=NO_THINKING,
         )
-
-        usage = getattr(message, 'usage', None)
-        input_tok = getattr(usage, 'input_tokens', None) if usage else None
-        output_tok = getattr(usage, 'output_tokens', None) if usage else None
-        ai_budget.record_usage(input_tok, output_tok, model=scan_model)
+        if message is None:
+            fallback = _get_fallback_suggestions(keyword_results)
+            fallback["api_error"] = "AI analysis temporarily unavailable. Showing rule-based suggestions."
+            return fallback
 
         # Parse the response
         response_text = first_text(message)
@@ -342,6 +344,7 @@ def generate_cover_letter(resume_text, job_description):
     cached = ai_cache.cache_get(tool, resume_text, job_description)
     if cached is not None:
         ai_metrics.record_cache_hit(tool)
+        cached[FROM_CACHE] = True
         return cached
 
     api_key = os.getenv("ANTHROPIC_API_KEY")
@@ -349,11 +352,6 @@ def generate_cover_letter(resume_text, job_description):
     if not api_key or api_key == "your-anthropic-api-key-here":
         ai_metrics.record_error(tool)
         return {"error": "AI service not configured. Please try again later."}
-
-    # Check budget before calling Claude
-    if not ai_budget.check_budget():
-        ai_metrics.record_budget_reject(tool)
-        return {"error": ai_budget.BUDGET_EXCEEDED_MESSAGE}
 
     try:
         client = make_client(api_key)
@@ -389,7 +387,8 @@ RULES:
 
 Write the cover letter body now:"""
 
-        message = client.messages.create(
+        message = ai_budget.billed_create(
+            client,
             model=MODEL_PAID,
             max_tokens=1500,
             messages=[
@@ -397,14 +396,11 @@ Write the cover letter body now:"""
             ],
             extra_body=NO_THINKING,
         )
+        if message is None:
+            ai_metrics.record_budget_reject(tool)
+            return {"error": ai_budget.BUDGET_EXCEEDED_MESSAGE}
 
         ai_metrics.record_claude_call(tool)
-
-        # Record actual token usage for budget tracking
-        usage = getattr(message, 'usage', None)
-        input_tok = getattr(usage, 'input_tokens', None) if usage else None
-        output_tok = getattr(usage, 'output_tokens', None) if usage else None
-        ai_budget.record_usage(input_tok, output_tok, model=MODEL_PAID)
 
         cover_letter = first_text(message).strip()
 
@@ -446,16 +442,13 @@ def enhance_bullet_point(bullet_text, job_context=None):
     cached = ai_cache.cache_get(tool, bullet_text, job_context or "")
     if cached is not None:
         ai_metrics.record_cache_hit(tool)
+        cached[FROM_CACHE] = True
         return cached
 
     api_key = os.getenv("ANTHROPIC_API_KEY")
     if not api_key or api_key == "your-anthropic-api-key-here":
         ai_metrics.record_error(tool)
         return {"error": "AI service not configured."}
-
-    if not ai_budget.check_budget():
-        ai_metrics.record_budget_reject(tool)
-        return {"error": ai_budget.BUDGET_EXCEEDED_MESSAGE}
 
     try:
         client = make_client(api_key)
@@ -476,19 +469,18 @@ Rules:
 
 Rewritten bullet:"""
 
-        message = client.messages.create(
+        message = ai_budget.billed_create(
+            client,
             model=MODEL_PAID,
             max_tokens=200,
             messages=[{"role": "user", "content": prompt}],
             extra_body=NO_THINKING,
         )
+        if message is None:
+            ai_metrics.record_budget_reject(tool)
+            return {"error": ai_budget.BUDGET_EXCEEDED_MESSAGE}
 
         ai_metrics.record_claude_call(tool)
-
-        usage = getattr(message, 'usage', None)
-        input_tok = getattr(usage, 'input_tokens', None) if usage else None
-        output_tok = getattr(usage, 'output_tokens', None) if usage else None
-        ai_budget.record_usage(input_tok, output_tok, model=MODEL_PAID)
 
         enhanced = first_text(message).strip()
         if enhanced.startswith('- '):
@@ -520,16 +512,13 @@ def generate_resume_summary(resume_text, job_description):
     cached = ai_cache.cache_get(tool, resume_text, job_description)
     if cached is not None:
         ai_metrics.record_cache_hit(tool)
+        cached[FROM_CACHE] = True
         return cached
 
     api_key = os.getenv("ANTHROPIC_API_KEY")
     if not api_key or api_key == "your-anthropic-api-key-here":
         ai_metrics.record_error(tool)
         return {"error": "AI service not configured."}
-
-    if not ai_budget.check_budget():
-        ai_metrics.record_budget_reject(tool)
-        return {"error": ai_budget.BUDGET_EXCEEDED_MESSAGE}
 
     try:
         client = make_client(api_key)
@@ -554,19 +543,18 @@ Rules:
 
 Professional Summary:"""
 
-        message = client.messages.create(
+        message = ai_budget.billed_create(
+            client,
             model=MODEL_PAID,
             max_tokens=300,
             messages=[{"role": "user", "content": prompt}],
             extra_body=NO_THINKING,
         )
+        if message is None:
+            ai_metrics.record_budget_reject(tool)
+            return {"error": ai_budget.BUDGET_EXCEEDED_MESSAGE}
 
         ai_metrics.record_claude_call(tool)
-
-        usage = getattr(message, 'usage', None)
-        input_tok = getattr(usage, 'input_tokens', None) if usage else None
-        output_tok = getattr(usage, 'output_tokens', None) if usage else None
-        ai_budget.record_usage(input_tok, output_tok, model=MODEL_PAID)
 
         summary = first_text(message).strip()
         result = {"summary": summary}
