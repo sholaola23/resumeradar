@@ -2,7 +2,7 @@
 
 Every thing a user can do on ResumeRadar, one row each. Every feature PR updates this file in the same PR.
 
-- **User check** means `tests/user-check/flows.spec.ts`. It walks the flow in a real browser at 375px and 1280px, with axe on each page, against a local server (`tests/user-check/serve.py`) where Claude, Resend and Beehiiv are faked and Redis is a private local copy. CI runs it on every PR ("User check" job). The test name is in brackets.
+- **User check** means `tests/user-check/flows.spec.ts`. It walks the flow in a real browser at 375px and 1280px, with axe on each page, against a local server (`tests/user-check/serve.py`) where Claude, Resend and Beehiiv are faked and Redis is a private local copy. CI runs it on every PR ("User check" job), and the nightly check (`.github/workflows/nightly.yml`) runs it on `master` every night with the live site check. The test name is in brackets.
 - **Unit** means a file in `tests/` run by `unittest discover`. **QA suite** means `tests/qa_suite.py`.
 - **Status:** Live (on the site now), API only (a route with no page that uses it), or Off.
 - **PENDING** means part of the flow can't be tested safely here. The reason is given, and Shola decides if it needs another check.

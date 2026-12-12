@@ -22,12 +22,16 @@ on:
   pull_request:
   push:
     branches: [master]
+  # The nightly check (nightly.yml) calls this workflow on master.
+  workflow_call:
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.event.pull_request.number || github.ref }}
+  # github.workflow is the caller's name when nightly.yml calls this, so the
+  # nightly run never queues behind (or bumps) a push run on master.
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
