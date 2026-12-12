@@ -171,6 +171,23 @@ class NotRequiredClauses(unittest.TestCase):
                     engine.extract_keywords_from_text(CV), engine.extract_keywords_from_text(ad, strict=True)))
                 self.assertEqual({item['keyword']: item['priority'] for item in advice}.get('ansible'), 'unspecified')
 
+    def test_claude_review_cases(self):
+        self.assertEqual(self.terms("You don't need a degree just strong Python skills."), {"python"})
+
+        def priorities_and_reasons(ad):
+            advice = engine.analyze_requirements(CV, ad, engine.calculate_match(
+                engine.extract_keywords_from_text(CV), engine.extract_keywords_from_text(ad, strict=True)))
+            return ({item['keyword']: item['priority'] for item in advice},
+                    {item['keyword']: item['reason'] for item in advice})
+
+        _, reasons = priorities_and_reasons(
+            "Requirements:\nPython is required. Jenkins is not required, but Terraform is essential.")
+        self.assertIn("“Jenkins is not required, but Terraform is essential.”", reasons["terraform"])
+        priorities, _ = priorities_and_reasons(
+            "Requirements:\nKubernetes is a bonus, you don't need Jenkins. Terraform is required.")
+        self.assertEqual(priorities["terraform"], "required")
+        self.assertNotIn("jenkins", priorities)
+
     def test_a_not_required_label_covers_its_list(self):
         self.assertEqual(self.terms("Not required: Jenkins, Docker."), set())
         self.assertEqual(self.terms("Jenkins and Ansible are not required."), set())

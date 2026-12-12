@@ -634,7 +634,8 @@ _TOKEN = re.compile(r"\w[\w+#./'’-]*|[^\w\s]")
 _EDGE_MARKS = set(",;:()[]–—-")
 _EDGE_WORDS = {"but", "however", "whereas", "while", "although", "though", "if", "unless", "because",
                "that", "which", "who", "we", "you", "they"}
-_OBJECT_STOPS = _EDGE_WORDS | {"and", "or", "to", "for", "as", "in", "on", "at", "since", "when"}
+_OBJECT_STOPS = _EDGE_WORDS | {"and", "or", "to", "for", "as", "in", "on", "at", "since", "when",
+                                "just", "only", "instead", "rather"}
 _SUBJECT_WORDS = 5
 # "Docker (desirable, not essential)" is a softer ask, not a waiver.
 _SOFTER_WORD = re.compile(r"(?:prefer\w*|desir\w*|advantag\w*|bonus|nice|optional|useful|helpful|beneficial|"
@@ -686,7 +687,10 @@ def _object_end(sentence, start):
         if token.group(0) in _EDGE_MARKS or token.group(0).lower() in _OBJECT_STOPS or words >= _SUBJECT_WORDS:
             break
         words += 1
-        end = token.end()
+        # "you don't need Jenkins." keeps its full stop, so the sentence still ends.
+        end = token.end() - len(token.group(0)) + len(token.group(0).rstrip(".!?"))
+        if token.group(0)[-1] in ".!?":
+            break
     return end
 
 
@@ -1608,7 +1612,7 @@ def analyze_requirements(resume_text, job_description, match_results):
     reading = _job_requirement_text(job_description)
     evidence = []
     section_priority = "unspecified"
-    for start, end in _sentence_bounds(reading):
+    for start, end in _sentence_bounds(shown):
         sentence = reading[start:end].strip()
         if not sentence:
             continue
