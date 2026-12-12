@@ -89,7 +89,7 @@ Every Claude call runs through a cost-guard layer most side projects skip:
 | Area | Endpoints |
 |------|-----------|
 | Scan (free) | `POST /api/scan` · `POST /api/download-report` · `POST /api/email-report` |
-| Free AI tools | `POST /api/generate/cover-letter` · `POST /api/tools/enhance-bullet` · `POST /api/tools/generate-summary` |
+| Free AI tools | `POST /api/generate/cover-letter` (`POST /api/tools/enhance-bullet` and `POST /api/tools/generate-summary` return 404 while the builder is off) |
 | CV builder | `POST /api/build/generate` · `/generate-from-scan` · `/generate-from-upload` · `GET|POST /api/build/download/<token>` |
 | Payments | `POST /api/build/create-checkout` · `/create-bundle-checkout` · webhooks for Stripe, Paystack, Resend |
 | Bundles | `POST /api/build/bundle-use` · `/bundle-status` · `/bundle-exchange` · `/bundle-recover` · `/bundle-activate-from-payment` |
@@ -151,7 +151,7 @@ python app.py          # http://localhost:5001
 | `BEEHIIV_API_KEY` / `BEEHIIV_PUBLICATION_ID` | Optional | Newsletter subscription |
 | `AUDIT_HMAC_SECRET` / `AUDIT_ADMIN_TOKEN` | Optional | Privacy-preserving audit log + admin lookup |
 | `PUBLIC_BASE_URL` | Prod | Absolute URLs in emails/redirects |
-| `AI_DAILY_COST_LIMIT_USD` / `AI_DAILY_CALL_LIMIT` | Optional | AI budget caps (default $50 / 5000 calls) |
+| `AI_DAILY_COST_LIMIT_USD` / `AI_DAILY_CALL_LIMIT` | Optional | AI budget caps (default $5 / 5000 calls) |
 | `FLASK_SECRET_KEY` / `FLASK_ENV` | Optional | Flask session key / `production` |
 
 ### Testing

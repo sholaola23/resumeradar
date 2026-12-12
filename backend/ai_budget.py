@@ -5,23 +5,42 @@ Dual daily guardrail for Claude API spend:
   1. Primary: estimated cost cap (USD) based on actual token usage
   2. Fallback: raw call count cap
 
-Best-effort: budget failures never break the calling flow,
-but budget exceeded DOES block new calls with a user-safe message.
+Every Claude call goes through billed_create(). Before the request is sent it
+reserves the call's worst-case cost (prompt bytes as input tokens, max_tokens
+as output) in one atomic Redis step, and refuses the call if that would take
+the day past either cap. So concurrent requests cannot all slip in under the
+cap together, and estimated spend never passes the limit. After the reply,
+the reservation is trued up from the reply's real token counts. A call that
+fails in a way that may still be billed (a timeout, a dropped connection, a
+500) keeps its full reservation.
+
+Fails closed: a Redis error refuses the call, and so does having no Redis
+client at all when Redis is expected (REDIS_URL or Render's RENDER is set).
+Only a local run with neither set lets calls through uncounted.
 
 Redis keys:
     resumeradar:ai_cost:{YYYY-MM-DD}    — accumulated USD cost (float as string)
     resumeradar:ai_budget:{YYYY-MM-DD}  — call count (integer)
+    resumeradar:ai_inflight:{YYYY-MM-DD} — reserved cost of calls still running
 TTL: 86400 (auto-expires at end of day)
 """
 
+import logging
+import math
 import os
+import time
 from datetime import datetime, timezone
+
+from anthropic import APIStatusError
+from redis.exceptions import ConnectionError as RedisConnectionError
+from redis.exceptions import TimeoutError as RedisTimeoutError
 
 # ---------------------------------------------------------------------------
 # Constants
 # ---------------------------------------------------------------------------
 _COST_PREFIX = "resumeradar:ai_cost:"
 _BUDGET_PREFIX = "resumeradar:ai_budget:"
+_INFLIGHT_PREFIX = "resumeradar:ai_inflight:"
 _DAY_TTL = 86400  # 24 hours
 
 # Per-model pricing (USD per million tokens) — (input, output)
@@ -62,13 +81,22 @@ def _today_key():
     return datetime.now(timezone.utc).strftime("%Y-%m-%d")
 
 
+# Used when AI_DAILY_COST_LIMIT_USD is missing or unreadable. It matches the
+# value set on Render, so a lost env var never raises the cap.
+_FALLBACK_COST_LIMIT = 5.00
+
+
 def _get_cost_limit():
     """Daily cost limit in USD, from AI_DAILY_COST_LIMIT_USD (5.00 on Render).
-    Falls back to 50.00 when unset or invalid."""
+    Falls back to 5.00 when unset, unreadable, negative or not a finite number
+    ("inf" or "nan" would otherwise switch the cap off)."""
     try:
-        return float(os.getenv("AI_DAILY_COST_LIMIT_USD", "50.00"))
+        limit = float(os.getenv("AI_DAILY_COST_LIMIT_USD", ""))
     except (ValueError, TypeError):
-        return 50.00
+        return _FALLBACK_COST_LIMIT
+    if not math.isfinite(limit) or limit < 0:
+        return _FALLBACK_COST_LIMIT
+    return limit
 
 
 def _get_call_limit():
@@ -78,6 +106,12 @@ def _get_call_limit():
         return int(os.getenv("AI_DAILY_CALL_LIMIT", "5000"))
     except (ValueError, TypeError):
         return 5000
+
+
+def _redis_expected():
+    """True where a budget store must exist: Redis is configured, or this is
+    Render. With no client there, calls are refused, not let through."""
+    return bool(os.getenv("REDIS_URL") or os.getenv("RENDER"))
 
 
 def _estimate_cost(input_tokens, output_tokens, model=None):
@@ -91,43 +125,6 @@ def _estimate_cost(input_tokens, output_tokens, model=None):
 # ---------------------------------------------------------------------------
 # Public API
 # ---------------------------------------------------------------------------
-def check_budget():
-    """
-    Check if we're under both daily limits.
-
-    Returns:
-        True if under budget (safe to proceed), False if either limit exceeded.
-        Fails CLOSED on Redis errors (returns False) — protects unbounded
-        spend if the budget store is unreachable. Returns True if Redis was
-        never configured (no _redis client at all).
-    """
-    try:
-        if not _redis:
-            return True
-
-        today = _today_key()
-
-        # Check cost limit
-        cost_raw = _redis.get(f"{_COST_PREFIX}{today}")
-        if cost_raw is not None:
-            current_cost = float(cost_raw)
-            if current_cost >= _get_cost_limit():
-                return False
-
-        # Check call count limit
-        count_raw = _redis.get(f"{_BUDGET_PREFIX}{today}")
-        if count_raw is not None:
-            current_count = int(count_raw)
-            if current_count >= _get_call_limit():
-                return False
-
-        return True
-    except Exception as e:
-        import logging
-        logging.warning(f"ai_budget check_budget redis error, failing closed: {e}")
-        return False  # Fail-closed: protect spend over availability
-
-
 def spent_fraction():
     """
     Fraction of today's COST budget consumed (0.0 → 1.0+).
@@ -138,60 +135,208 @@ def spent_fraction():
     cap is no useful signal here.
 
     Returns 0.0 when Redis was never configured; 1.0 on Redis errors
-    (same fail-closed posture as check_budget).
+    (the same fail-closed posture as reserve).
     """
     try:
         if not _redis:
             return 0.0
-        cost_raw = _redis.get(f"{_COST_PREFIX}{_today_key()}")
-        current_cost = float(cost_raw) if cost_raw is not None else 0.0
+        if _redis_down():
+            return 1.0
+        today = _today_key()
+        cost_raw, inflight_raw = _redis.mget(f"{_COST_PREFIX}{today}", f"{_INFLIGHT_PREFIX}{today}")
+        # Leave out calls still running: their worst-case reservations would
+        # switch scans to the economy model while little has been spent.
+        current_cost = max(0.0, float(cost_raw or 0) - float(inflight_raw or 0))
         limit = _get_cost_limit()
         if limit <= 0:
             return 1.0
         return current_cost / limit
     except Exception as e:
-        import logging
-        logging.warning(f"ai_budget spent_fraction redis error, failing closed: {e}")
+        _mark_down(e)
+        logging.warning(f"ai_budget spent_fraction redis error, failing closed: {type(e).__name__}")
         return 1.0
 
 
-def record_usage(input_tokens=None, output_tokens=None, model=None):
-    """
-    Record a Claude API call. Increments call count and adds estimated cost.
+# Reserve atomically: refuse if the worst case would pass either cap,
+# otherwise add it to today's cost and count, and to the in-flight total
+# (reservations not yet settled). Returns 1 if reserved.
+_RESERVE_SCRIPT = """
+local cost = tonumber(redis.call('GET', KEYS[1]) or '0')
+local calls = tonumber(redis.call('GET', KEYS[2]) or '0')
+if cost + tonumber(ARGV[1]) > tonumber(ARGV[2]) or calls + 1 > tonumber(ARGV[3]) then
+  return 0
+end
+redis.call('INCRBYFLOAT', KEYS[1], ARGV[1])
+redis.call('EXPIRE', KEYS[1], ARGV[4])
+redis.call('INCR', KEYS[2])
+redis.call('EXPIRE', KEYS[2], ARGV[4])
+redis.call('INCRBYFLOAT', KEYS[3], ARGV[1])
+redis.call('EXPIRE', KEYS[3], ARGV[4])
+return 1
+"""
 
-    Prefers actual token usage from Claude response. Falls back to zero
-    if usage data is missing (call count still incremented as safety net).
+# Close a reservation: add ARGV[1] (final cost minus reserved, so usually
+# negative) to the day's cost and take ARGV[2] (the reserved amount) off the
+# in-flight total. Neither goes below zero.
+_FINISH_SCRIPT = """
+for i = 1, 2 do
+  if redis.call('EXISTS', KEYS[i]) == 1 then
+    local delta = (i == 1) and ARGV[1] or ('-' .. ARGV[2])
+    if tonumber(redis.call('INCRBYFLOAT', KEYS[i], delta)) < 0 then
+      redis.call('SET', KEYS[i], '0', 'KEEPTTL')
+    end
+  end
+end
+return 1
+"""
 
-    Args:
-        input_tokens: actual input_tokens from response.usage (or None)
-        output_tokens: actual output_tokens from response.usage (or None)
-        model: Claude model id used for the call (drives the cost rate).
-            If None, the conservative default (Sonnet rate) is applied.
+# A few tokens for the message framing around the prompt text.
+_FRAMING_TOKENS = 50
+
+# After a Redis connection error, refuse at once for this long instead of
+# waiting out a connect timeout on every request.
+_DOWN_BACKOFF_SECONDS = 5.0
+_down_until = 0.0
+
+
+class Reservation:
+    """A call's reserved worst-case cost. day is None when nothing was
+    counted (no Redis on a local run), so finishing it does nothing."""
+
+    def __init__(self, day, model, cost):
+        self.day = day
+        self.model = model
+        self.cost = cost
+
+
+def _worst_case_cost(model, prompt, max_tokens):
+    # A token is at least one byte of UTF-8, so the byte length is an upper
+    # bound on input tokens; max_tokens bounds the output (thinking included).
+    input_bound = len((prompt or "").encode("utf-8")) + _FRAMING_TOKENS
+    return _estimate_cost(input_bound, max_tokens or 0, model)
+
+
+def _redis_down():
+    return time.monotonic() < _down_until
+
+
+def _mark_down(error):
+    global _down_until
+    if isinstance(error, (RedisConnectionError, RedisTimeoutError)):
+        _down_until = time.monotonic() + _DOWN_BACKOFF_SECONDS
+
+
+def reserve(model, prompt, max_tokens):
     """
+    Reserve a call's worst-case cost before it is sent.
+
+    Returns a Reservation, or None if the call would take the day past the
+    cost or call cap. Fails closed: None on a Redis error, and None when no
+    Redis client exists but one is expected (_redis_expected()).
+    """
+    cost = _worst_case_cost(model, prompt, max_tokens)
+    if not _redis:
+        if _redis_expected():
+            logging.warning("ai_budget: no Redis client where one is expected, failing closed")
+            return None
+        return Reservation(None, model, cost)
+    if _redis_down():
+        return None
     try:
-        if not _redis:
-            return
-
         today = _today_key()
+        ok = _redis.eval(
+            _RESERVE_SCRIPT, 3,
+            f"{_COST_PREFIX}{today}", f"{_BUDGET_PREFIX}{today}", f"{_INFLIGHT_PREFIX}{today}",
+            repr(cost), repr(_get_cost_limit()), str(_get_call_limit()), str(_DAY_TTL),
+        )
+        return Reservation(today, model, cost) if int(ok) == 1 else None
+    except Exception as e:
+        _mark_down(e)
+        logging.warning(f"ai_budget reserve redis error, failing closed: {type(e).__name__}")
+        return None
 
-        # Atomic increment of call count + set TTL
-        count_key = f"{_BUDGET_PREFIX}{today}"
-        pipe = _redis.pipeline(transaction=True)
-        pipe.incr(count_key)
-        pipe.expire(count_key, _DAY_TTL)
-        pipe.execute()
 
-        # Add estimated cost (only if we have token data)
-        if input_tokens is not None or output_tokens is not None:
-            cost = _estimate_cost(input_tokens or 0, output_tokens or 0, model)
-            if cost > 0:
-                cost_key = f"{_COST_PREFIX}{today}"
-                pipe = _redis.pipeline(transaction=True)
-                pipe.incrbyfloat(cost_key, cost)
-                pipe.expire(cost_key, _DAY_TTL)
-                pipe.execute()
-    except Exception:
-        pass  # Best-effort: budget tracking failures don't break calls
+def _finish(reservation, final_cost):
+    """Close a reservation at final_cost. On a Redis error the reserved
+    figure stays in the day's cost: errs towards less spend."""
+    if reservation is None or reservation.day is None or not _redis:
+        return
+    try:
+        _redis.eval(_FINISH_SCRIPT, 2,
+                    f"{_COST_PREFIX}{reservation.day}", f"{_INFLIGHT_PREFIX}{reservation.day}",
+                    repr(final_cost - reservation.cost), repr(reservation.cost))
+    except Exception as e:
+        _mark_down(e)
+
+
+def settle(reservation, input_tokens, output_tokens):
+    """True up a reservation from the reply's real token counts. If the
+    counts are missing, the reserved worst case stays."""
+    if input_tokens is None and output_tokens is None:
+        _finish(reservation, reservation.cost)
+        return
+    _finish(reservation, _estimate_cost(input_tokens or 0, output_tokens or 0, reservation.model))
+
+
+def release(reservation):
+    """Give back a reservation's cost for a request the API turned away
+    unprocessed. The call still counts towards the call cap."""
+    _finish(reservation, 0.0)
+
+
+def _turned_away_unbilled(error):
+    """A request the API refused without generating anything: a 4xx (bad
+    request, auth, rate limit) or 529 overloaded. Timeouts, dropped
+    connections and 500s may still have been processed, so they are not."""
+    status = getattr(error, "status_code", None)
+    return isinstance(error, APIStatusError) and isinstance(status, int) and (
+        400 <= status < 500 or status == 529)
+
+
+def _worth_retrying(error):
+    """Busy signals (429 rate limit, 529 overloaded): unbilled, and likely
+    to work a moment later."""
+    return isinstance(error, APIStatusError) and getattr(error, "status_code", None) in (429, 529)
+
+
+# One retry after a busy signal, as the SDK's own retry used to give.
+_RETRY_DELAY_SECONDS = 1.0
+
+
+def billed_create(client, *, model, max_tokens, messages, **kwargs):
+    """
+    Send one Claude request inside the daily budget.
+
+    Returns the reply, or None when the budget is spent (or cannot be
+    checked). Exceptions from the request are re-raised once the
+    reservation is closed. The client must not retry on its own
+    (ai_analyzer.make_client sets max_retries=0), or a retry would be a
+    billed request no reservation covers. This function retries once
+    itself after a 429 or 529, with a fresh reservation.
+    """
+    prompt = "".join(m.get("content", "") for m in messages
+                     if isinstance(m.get("content"), str))
+    for attempt in range(2):
+        reservation = reserve(model, prompt, max_tokens)
+        if reservation is None:
+            return None
+        try:
+            message = client.messages.create(
+                model=model, max_tokens=max_tokens, messages=messages, **kwargs)
+        except Exception as e:
+            if _turned_away_unbilled(e):
+                release(reservation)
+                if attempt == 0 and _worth_retrying(e):
+                    time.sleep(_RETRY_DELAY_SECONDS)
+                    continue
+            else:
+                _finish(reservation, reservation.cost)  # may be billed in full
+            raise
+        usage = getattr(message, "usage", None)
+        settle(reservation,
+               getattr(usage, "input_tokens", None) if usage else None,
+               getattr(usage, "output_tokens", None) if usage else None)
+        return message
 
 
 def get_daily_usage():
