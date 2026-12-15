@@ -363,7 +363,7 @@ def generate_cover_letter(resume_text, job_description):
 
 Write 3-4 paragraphs that:
 1. Open with a concrete fact from the CV that matters for this job (a piece of work, a result, a responsibility), NOT "I am writing to apply for..."
-2. Connect the candidate's most relevant experience to the job's requirements
+2. Show which of the job's requirements the CV meets: name the requirement, then give the CV fact that meets it
 3. Mention the results the CV states, with its own figures; if the CV gives no figures, describe the work plainly
 4. Close with a clear, confident next step
 5. Use a professional but warm tone
@@ -372,7 +372,11 @@ TRUTHFULNESS (the most important part):
 - Use only facts the CV states. No stories, scenes, quotes, testimonials, feelings or outcomes the CV does not contain.
 - Keep each duty at the level the CV gives it. If the CV says "deployed", "helped", "worked on" or "supported", do not write "led", "owned" or "drove". Do not turn one into several, a course or exam in progress into a qualification held, or one project into "years of" experience.
 - Do not add results the CV does not state, such as "without disruption", "on time" or "under budget".
-- Where the job asks for something the CV does not show, do not claim it. Either leave it out, or link it honestly to the nearest thing the CV does show.
+- State each fact as the CV states it. Do not join separate CV lines into a new claim (one causing, enabling or happening alongside another), and give a length of time only to the employer or role the CV ties it to.
+- A skill, task, tool or setting that appears in the job description but not in the CV must never be written as something the candidate has done, used, learned, been exposed to or is comfortable with. Do not say a CV activity "taught", "gave", "involved" or "prepared" the candidate for something the CV does not mention.
+- Do not say the candidate's experience covers, matches or is close to the whole role or its core. Point only to the specific requirements the CV meets.
+- Where the job asks for something the CV does not show, either leave it out or say plainly that the candidate has not done it yet and wants to learn it.
+- Before you finish, check every sentence that uses a term from the job description. If the CV does not show that term for this candidate, rewrite or remove the sentence.
 
 CV:
 {_safe_truncate(resume_text, 6000)}
