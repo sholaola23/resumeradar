@@ -112,7 +112,7 @@
   "heldout--receptionist--career_changer"
  ],
  "split_note": "test_ids is the held-out set (fresh2 ads, roles never in train). Tune on train only.",
- "current_round": 2,
+ "current_round": 3,
  "reps": 2,
  "approve_each_round": false,
  "goal": {
@@ -143,6 +143,15 @@
    "change": "state experience only as the CV states it",
    "kept": true,
    "train_pass": 0.688
+  },
+  {
+   "round": 3,
+   "variant": "v3",
+   "change": "length target 230-300 words, 350 hard limit",
+   "kept": true,
+   "train_pass": 0.656,
+   "note": "format UP at 4 reps; pass flat"
   }
- ]
+ ],
+ "reps_note": "v2 and v3 have 4 reps on train (2 added to settle the length round)"
 }

@@ -389,7 +389,7 @@ Today's date: {today}
 RULES:
 - Do NOT state a years-of-experience figure unless the CV explicitly states one — never derive it from dates or echo the job description's requirement
 - Do NOT include placeholder text like [Company Name] or [Your Name] — use generic "your team" / "this role" if company name isn't in the job description
-- Keep it under 350 words
+- Length: aim for 230 to 300 words. 350 words is a hard limit, so if a draft runs long, cut the least relevant point rather than squeezing every sentence
 - Write in first person
 - Do NOT include "Dear Hiring Manager" or sign-off — just the body paragraphs
 - Make every sentence count — no filler
