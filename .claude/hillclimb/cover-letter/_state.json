@@ -111,5 +111,31 @@
   "heldout--cloud-engineer--career_changer",
   "heldout--receptionist--career_changer"
  ],
- "split_note": "test_ids is the held-out set (fresh2 ads, roles never in train). Tune on train only."
+ "split_note": "test_ids is the held-out set (fresh2 ads, roles never in train). Tune on train only.",
+ "current_round": 1,
+ "reps": 2,
+ "approve_each_round": false,
+ "goal": {
+  "target": "truthful",
+  "then": "format_ok (under 350 words)",
+  "direction": "higher",
+  "hold": [
+   "relevant",
+   "specific",
+   "opening",
+   "years_ok",
+   "pass"
+  ]
+ },
+ "keep_rule": "paired 95% t interval over the 24 train cases (eval/ai/compare.py) must sit above 0 on the round's target, with no guardrail DOWN",
+ "budget_usd": 20,
+ "rounds": [
+  {
+   "round": 1,
+   "variant": "v1",
+   "change": "ground the prompt in the CV",
+   "kept": true,
+   "train_pass": 0.5
+  }
+ ]
 }
