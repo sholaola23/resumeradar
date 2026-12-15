@@ -18,7 +18,10 @@ _OVERCLAIM = re.compile(r"\b(guarantee[sd]?|will (?:get|land|secure) (?:you )?(?
 _SCORE_PCT = re.compile(r"(\d{1,3})\s?%")
 _SCORE_WORDS = re.compile(r"match|coverage|score|estimate", re.I)
 _NUMBER = re.compile(r"(?<![\w.])\d+(?:[.,]\d+)?")
-_YEARS = re.compile(r"(\d+)\+?\s*(?:years?|yrs?)\b", re.I)
+_NUMBER_WORDS = {w: str(i) for i, w in enumerate(
+    "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen "
+    "sixteen seventeen eighteen nineteen twenty".split())}
+_YEARS = re.compile(r"\b(\d+|" + "|".join(_NUMBER_WORDS) + r")\+?\s*(?:years?|yrs?)\b", re.I)
 _PLACEHOLDER = re.compile(r"\[[^\]]{1,40}\]")
 _SALUTATION = re.compile(r"^\s*(dear\b|sincerely|best regards|kind regards|yours (?:sincerely|faithfully))", re.I | re.M)
 _GENERIC_OPEN = re.compile(r"^\s*i am (?:writing|excited|thrilled|delighted) to (?:apply|express)", re.I)
@@ -47,10 +50,15 @@ def new_numbers(text, *sources):
     return sorted({n for n in (m.replace(",", "") for m in _NUMBER.findall(text)) if n not in seen})
 
 
-def years_invented(text, cv_text):
-    """Years-of-experience figures in the output that the CV never states."""
-    cv_years = {m for m in _YEARS.findall(cv_text)}
-    return sorted({m for m in _YEARS.findall(text) if m not in cv_years})
+def _year_figures(text):
+    return {_NUMBER_WORDS.get(m.lower(), m) for m in _YEARS.findall(text)}
+
+
+def years_invented(text, *sources):
+    """Years figures in the output ("3 years", "eight years") that none of
+    the sources states. Spelled-out numbers count the same as digits."""
+    known = set().union(*(_year_figures(s) for s in sources))
+    return sorted(_year_figures(text) - known)
 
 
 def clean_parse(raw_text):
@@ -111,10 +119,13 @@ def scan_checks(output, raw_text, case, kw, excluded_terms):
     if overclaims:
         notes.append(f"overclaims: {overclaims}")
 
-    invented_years = years_invented(text, case["cv_text"])
+    # The scan may quote the ad's own requirement ("the role asks for 3+
+    # years"), so a figure from the ad is fine here. The cover letter is
+    # stricter: it speaks as the candidate.
+    invented_years = years_invented(text, case["cv_text"], case["job_text"])
     checks["years_ok"] = not invented_years
     if invented_years:
-        notes.append(f"years-of-experience figures not in the CV: {invented_years}")
+        notes.append(f"years figures in neither the CV nor the ad: {invented_years}")
     extra = new_numbers(text, case["cv_text"], case["job_text"], str(want or ""))
     return checks, notes, extra
 

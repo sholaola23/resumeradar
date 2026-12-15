@@ -134,6 +134,52 @@ def usage_dict(message):
             ("input_tokens", "output_tokens", "cache_read_input_tokens", "cache_creation_input_tokens")}
 
 
+def spent_and_rates(flows, variant):
+    """Money already spent on this variant (graded rows, failed attempts and
+    generations not yet graded), and the mean measured cost per generation
+    and per judge call for each flow."""
+    total, rates = 0.0, {}
+    for flow in flows:
+        vdir = HILLCLIMB / flow / variant
+        rows = [json.loads(l) for l in (vdir / "results.jsonl").open()] if (vdir / "results.jsonl").exists() else []
+        graded = {(r["meta"]["case_id"], r["meta"]["rep"]) for r in rows}
+        total += sum(r["cost_usd"] for r in rows)
+        if (vdir / "errors.jsonl").exists():
+            for e in map(json.loads, (vdir / "errors.jsonl").open()):
+                if e.get("model"):
+                    total += cost(e["model"], e.get("usage"))
+                if e.get("judge_model"):
+                    total += cost(e["judge_model"], e.get("judge_usage"))
+        gens = []
+        for path in (vdir / "gen").glob("*.json") if (vdir / "gen").exists() else []:
+            case_id, rep = path.stem.rsplit("_rep", 1)
+            m = json.loads(path.read_text())["message"]
+            c = cost(m["model"], m["usage"])
+            gens.append(c)
+            if (case_id, int(rep)) not in graded:
+                total += c
+        judged = [r["judge_cost_usd"] for r in rows if r.get("judge_model")]
+        rates[flow] = (sum(gens) / len(gens) if gens else None, sum(judged) / len(judged) if judged else None)
+    return total, rates
+
+
+def check_budget(budget, flows, variant, n_gen, n_judge):
+    """Stop before sending if spent + a projection (measured means x 1.25)
+    would pass the budget. n_gen and n_judge are {flow: count}."""
+    spent, rates = spent_and_rates(flows, variant)
+    projected = 0.0
+    for flow in flows:
+        gen_rate, judge_rate = rates.get(flow, (None, None))
+        if (n_gen.get(flow) and gen_rate is None) or (n_judge.get(flow) and judge_rate is None):
+            print(f"budget: no measured cost yet for {flow}; run a small pilot first", file=sys.stderr)
+            sys.exit(3)
+        projected += 1.25 * ((gen_rate or 0) * n_gen.get(flow, 0) + (judge_rate or 0) * n_judge.get(flow, 0))
+    print(f"budget: spent ${spent:.3f}, this step projected ${projected:.3f}, cap ${budget:.2f}")
+    if spent + projected > budget:
+        print("budget: stopping before sending; the cap would be passed", file=sys.stderr)
+        sys.exit(3)
+
+
 def run_batch(client, requests, pending_path, label, poll_s, progress):
     """Send `requests` ({custom_id: params}) as one batch, or re-attach to the
     batch recorded in pending_path. Returns {custom_id: result}."""
@@ -212,6 +258,11 @@ def run(args):
     client = anthropic.Anthropic()
     pending = HILLCLIMB / f"_pending_gen_{args.variant}.json"
     progress = HILLCLIMB / f"_progress_{args.variant}.txt"
+    if gen_requests and not pending.exists() and args.budget_usd:
+        counts = defaultdict(int)
+        for flow, _, _ in gen_meta.values():
+            counts[flow] += 1
+        check_budget(args.budget_usd, flows, args.variant, counts, counts)
     if gen_requests or pending.exists():
         results, batch_id = run_batch(client, gen_requests, pending, "generation", args.poll_s, progress)
         for cid, result in results.items():
@@ -267,6 +318,11 @@ def run(args):
             pending_ids = set(json.loads(pending.read_text())["custom_ids"])
             if pending_ids != set(judge_requests):
                 print("the pending judge batch covers different cases; collecting it anyway", file=sys.stderr)
+        if not pending.exists() and args.budget_usd:
+            counts = defaultdict(int)
+            for prepared in judge_meta.values():
+                counts[prepared["flow"]] += 1
+            check_budget(args.budget_usd, flows, args.variant, {}, counts)
         results, batch_id = run_batch(client, judge_requests, pending, "judging", args.poll_s, progress)
         for cid, prepared in judge_meta.items():
             store = stores[prepared["flow"]]
@@ -424,6 +480,8 @@ def main():
     parser.add_argument("--limit", type=int)
     parser.add_argument("--model", help="override the generation model (default: whatever the app sends)")
     parser.add_argument("--poll-s", type=int, default=30)
+    parser.add_argument("--budget-usd", type=float, default=6.0,
+                        help="stop before a batch if spent plus projected cost would pass this (0 = no cap)")
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--summary", action="store_true")
     parser.add_argument("--approve-harness", action="store_true")
