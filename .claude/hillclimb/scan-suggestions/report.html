@@ -1,0 +1,459 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>scan-suggestions - eval report</title><style>:root{color-scheme:light dark;--fg:#1a1a1a;--bg:#fff;--muted:#666;--line:#ddd;--pill:#eee;--warn:#b45309;--best:#ecfdf5}@media(prefers-color-scheme:dark){:root{--fg:#e6e6e6;--bg:#121212;--muted:#9a9a9a;--line:#333;--pill:#2a2a2a;--warn:#f59e0b;--best:#0f2a1f}}body{font:14px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;color:var(--fg);background:var(--bg);margin:0;padding:24px;max-width:1400px}h1{font-size:22px;margin:0 0 4px}h2{font-size:16px;margin:28px 0 8px}.meta,.hint{color:var(--muted);margin:0 0 8px}table{border-collapse:collapse;width:100%}th,td{border-bottom:1px solid var(--line);padding:6px 8px;text-align:left;vertical-align:top}th{cursor:pointer;user-select:none;white-space:nowrap}th.asc:after{content:" \25B4"}th.desc:after{content:" \25BE"}td.num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}td.id{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;white-space:nowrap}.pill{display:inline-block;background:var(--pill);border-radius:10px;padding:0 8px;font-size:12px}.pill.warn{color:var(--warn)}tr.best td{background:var(--best)}.links{font-size:12px}.links a{margin-right:6px}td.prompt{max-width:520px}details summary{cursor:pointer;color:var(--muted)}pre{white-space:pre-wrap;font-size:12px;margin:6px 0 0}.warnings{color:var(--warn)}code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace}</style></head><body><header><h1>scan-suggestions</h1><p class="meta">1 variant &middot; 40 cases &middot; primary metric <code>pass</code> (also: truthful, gaps_correct, grounded, actionable, format_ok, rules_ok, years_ok, quality, new_numbers) &middot; generated 2026-12-15 22:38:05 UTC &middot; lite report (no transcripts inlined; click rep links)</p></header><section><h2>Variants</h2><table><thead><tr><th data-k="s">variant</th><th data-k="s">change</th><th data-k="s">model</th><th data-k="n">mean pass</th><th data-k="n">cases</th><th data-k="n">test mean</th><th data-k="n">test cases</th><th data-k="n">truncated</th><th data-k="s">failed attempts</th></tr></thead><tbody><tr><td>baseline</td><td></td><td>claude-sonnet-5</td><td class="num">0.225</td><td class="num">40</td><td class="num">0.156</td><td class="num">16</td><td class="num">0</td><td>0</td></tr></tbody></table></section><section><h2>Cases</h2><p class="hint">Click a column header to sort. Per-case values are the mean of <code>pass</code> over status-ok reps.</p><table id="cases"><thead><tr><th data-k="s">id</th><th data-k="s">split</th><th data-k="s">tags</th><th data-k="n">baseline</th><th data-k="s">prompt</th></tr></thead><tbody><tr><td class="id">train--mismatch--graphic-designer--vs--pen-tester</td><td>train</td><td><span class="pill">mismatch</span> <span class="pill">mismatch</span> <span class="pill">train</span></td><td class="num" data-v="1.000">1.000<div class="links"><a href="baseline/traces/train--mismatch--graphic-designer--vs--pen-tester_rep0.json">rep0</a> <a href="baseline/traces/train--mismatch--graphic-designer--vs--pen-tester_rep1.json">rep1</a></div></td><td class="prompt"><details><summary>You are an expert career coach and ATS (Applicant Tracking System) optimization </summary><pre>You are an expert career coach and ATS (Applicant Tracking System) optimization specialist.
+Today&#39;s date is December 2026. Any dates from 2025 or earlier are in the PAST, not the future. Do NOT flag past dates as fake or future-dated.
+
+Analyze this resume against the job description and provide specific, actionable suggestions.
+
+RESUME:
+Hannah Whitlock
+Graphic Designer | Harrogate, North Yorkshire
+
+PROFILE
+Graphic designer with four years&#39; experience as a graphic designer in an agency. Strong working knowledge of Adobe InDesign, Illustrator and Photoshop, with experience preparing print-ready ...</pre></details></td></tr>
+<tr><td class="id">train--dotnet-developer--strong_literal</td><td>train</td><td><span class="pill">strong_literal</span> <span class="pill">tech</span> <span class="pill">train</span></td><td class="num" data-v="0.000">0.000<div class="links"><a href="baseline/traces/train--dotnet-developer--strong_literal_rep0.json">rep0</a> <a href="baseline/traces/train--dotnet-developer--strong_literal_rep1.json">rep1</a></div></td><td class="prompt"><details><summary>You are an expert career coach and ATS (Applicant Tracking System) optimization </summary><pre>You are an expert career coach and ATS (Applicant Tracking System) optimization specialist.
+Today&#39;s date is December 2026. Any dates from 2025 or earlier are in the PAST, not the future. Do NOT flag past dates as fake or future-dated.
+
+Analyze this resume against the job description and provide specific, actionable suggestions.
+
+RESUME:
+Daniel Okafor
+Leeds | daniel.okafor@example.com | 07700 900123
+
+Profile
+.NET developer with 5 years&#39; commercial software development experience building RESTful Web APIs with ASP.NET Core and C#. Comfortable working in an Agile (Scrum) team and known for clear ...</pre></details></td></tr>
+<tr><td class="id">train--sales-exec--strong_reworded</td><td>train</td><td><span class="pill">strong_reworded</span> <span class="pill">nontech</span> <span class="pill">train</span></td><td class="num" data-v="0.000">0.000<div class="links"><a href="baseline/traces/train--sales-exec--strong_reworded_rep0.json">rep0</a> <a href="baseline/traces/train--sales-exec--strong_reworded_rep1.json">rep1</a></div></td><td class="prompt"><details><summary>You are an expert career coach and ATS (Applicant Tracking System) optimization </summary><pre>You are an expert career coach and ATS (Applicant Tracking System) optimization specialist.
+Today&#39;s date is December 2026. Any dates from 2025 or earlier are in the PAST, not the future. Do NOT flag past dates as fake or future-dated.
+
+Analyze this resume against the job description and provide specific, actionable suggestions.
+
+RESUME:
+PRIYA NANDRA
+Coalville, Leicestershire
+
+ABOUT ME
+Field sales rep with 4 yrs selling to trade customers, mostly in wholesale distribution of catering disposables. I like finding new customers, getting in front of decision-makers and closing deals. Own car.
+
+WORK...</pre></details></td></tr>
+<tr><td class="id">train--data-engineer--partial</td><td>train</td><td><span class="pill">partial</span> <span class="pill">tech</span> <span class="pill">train</span></td><td class="num" data-v="0.500">0.500<div class="links"><a href="baseline/traces/train--data-engineer--partial_rep0.json">rep0</a> <a href="baseline/traces/train--data-engineer--partial_rep1.json">rep1</a></div></td><td class="prompt"><details><summary>You are an expert career coach and ATS (Applicant Tracking System) optimization </summary><pre>You are an expert career coach and ATS (Applicant Tracking System) optimization specialist.
+Today&#39;s date is December 2026. Any dates from 2025 or earlier are in the PAST, not the future. Do NOT flag past dates as fake or future-dated.
+
+Analyze this resume against the job description and provide specific, actionable suggestions.
+
+RESUME:
+MEGAN FAIRLEY
+Junior Data Engineer | Wakefield | megan.fairley@example.org
+
+SUMMARY
+Junior Data Engineer with 1.5 years&#39; experience at a retail business, building and maintaining ETL pipelines in production on Microsoft Azure. Comfortable with Python and SQL an...</pre></details></td></tr>
+<tr><td class="id">train--devops-engineer--career_changer</td><td>train</td><td><span class="pill">career_changer</span> <span class="pill">tech</span> <span class="pill">train</span></td><td class="num" data-v="0.500">0.500<div class="links"><a href="baseline/traces/train--devops-engineer--career_changer_rep0.json">rep0</a> <a href="baseline/traces/train--devops-engineer--career_changer_rep1.json">rep1</a></div></td><td class="prompt"><details><summary>You are an expert career coach and ATS (Applicant Tracking System) optimization </summary><pre>You are an expert career coach and ATS (Applicant Tracking System) optimization specialist.
+Today&#39;s date is December 2026. Any dates from 2025 or earlier are in the PAST, not the future. Do NOT flag past dates as fake or future-dated.
+
+Analyze this resume against the job description and provide specific, actionable suggestions.
+
+RESUME:
+HANNAH PRICE
+Aspiring DevOps Engineer | Norwich
+
+PROFILE
+Secondary geography teacher of 7 years, retraining as a DevOps engineer. I have completed a 16-week DevOps course and run a home lab where I build, containerise and deploy my own app. Good at explaining t...</pre></details></td></tr>
+<tr><td class="id">train--mismatch--bookkeeper--vs--ml-engineer</td><td>train</td><td><span class="pill">mismatch</span> <span class="pill">mismatch</span> <span class="pill">train</span></td><td class="num" data-v="1.000">1.000<div class="links"><a href="baseline/traces/train--mismatch--bookkeeper--vs--ml-engineer_rep0.json">rep0</a> <a href="baseline/traces/train--mismatch--bookkeeper--vs--ml-engineer_rep1.json">rep1</a></div></td><td class="prompt"><details><summary>You are an expert career coach and ATS (Applicant Tracking System) optimization </summary><pre>You are an expert career coach and ATS (Applicant Tracking System) optimization specialist.
+Today&#39;s date is December 2026. Any dates from 2025 or earlier are in the PAST, not the future. Do NOT flag past dates as fake or future-dated.
+
+Analyze this resume against the job description and provide specific, actionable suggestions.
+
+RESUME:
+Rachel Ormerod
+Bookkeeper | Telford
+
+Profile
+Bookkeeper with five years&#39; bookkeeping experience, most recently in an accountancy practice managing a portfolio of small business clients. Strong working knowledge of Xero and Sage 50. AAT Level 3 qualified and wor...</pre></details></td></tr>
+<tr><td class="id">train--mismatch--mobile-ios--vs--office-admin</td><td>train</td><td><span class="pill">mismatch</span> <span class="pill">mismatch</span> <span class="pill">train</span></td><td class="num" data-v="0.000">0.000<div class="links"><a href="baseline/traces/train--mismatch--mobile-ios--vs--office-admin_rep0.json">rep0</a> <a href="baseline/traces/train--mismatch--mobile-ios--vs--office-admin_rep1.json">rep1</a></div></td><td class="prompt"><details><summary>You are an expert career coach and ATS (Applicant Tracking System) optimization </summary><pre>You are an expert career coach and ATS (Applicant Tracking System) optimization specialist.
+Today&#39;s date is December 2026. Any dates from 2025 or earlier are in the PAST, not the future. Do NOT flag past dates as fake or future-dated.
+
+Analyze this resume against the job description and provide specific, actionable suggestions.
+
+RESUME:
+Priya Kalsi
+iOS Developer | Harrogate
+
+Profile
+iOS developer with 5 years of commercial iOS development experience building consumer apps in Swift. Comfortable with SwiftUI and UIKit, modern Swift concurrency (async/await) and unit and UI testing with XCTest. C...</pre></details></td></tr>
+<tr><td class="id">train--bookkeeper--strong_literal</td><td>train</td><td><span class="pill">strong_literal</span> <span class="pill">nontech</span> <span class="pill">train</span></td><td class="num" data-v="1.000">1.000<div class="links"><a href="baseline/traces/train--bookkeeper--strong_literal_rep0.json">rep0</a> <a href="baseline/traces/train--bookkeeper--strong_literal_rep1.json">rep1</a></div></td><td class="prompt"><details><summary>You are an expert career coach and ATS (Applicant Tracking System) optimization </summary><pre>You are an expert career coach and ATS (Applicant Tracking System) optimization specialist.
+Today&#39;s date is December 2026. Any dates from 2025 or earlier are in the PAST, not the future. Do NOT flag past dates as fake or future-dated.
+
+Analyze this resume against the job description and provide specific, actionable suggestions.
+
+RESUME:
+Rachel Ormerod
+Bookkeeper | Telford
+
+Profile
+Bookkeeper with five years&#39; bookkeeping experience, most recently in an accountancy practice managing a portfolio of small business clients. Strong working knowledge of Xero and Sage 50. AAT Level 3 qualified and wor...</pre></details></td></tr>
+<tr><td class="id">train--project-manager--strong_literal</td><td>train</td><td><span class="pill">strong_literal</span> <span class="pill">mixed</span> <span class="pill">train</span></td><td class="num" data-v="0.500">0.500<div class="links"><a href="baseline/traces/train--project-manager--strong_literal_rep0.json">rep0</a> <a href="baseline/traces/train--project-manager--strong_literal_rep1.json">rep1</a></div></td><td class="prompt"><details><summary>You are an expert career coach and ATS (Applicant Tracking System) optimization </summary><pre>You are an expert career coach and ATS (Applicant Tracking System) optimization specialist.
+Today&#39;s date is December 2026. Any dates from 2025 or earlier are in the PAST, not the future. Do NOT flag past dates as fake or future-dated.
+
+Analyze this resume against the job description and provide specific, actionable suggestions.
+
+RESUME:
+RACHEL THORNBURY
+IT Project Manager | Leeds | Phone and email on request
+
+PROFILE
+PRINCE2 Practitioner certified IT Project Manager with 7 years&#39; experience managing IT projects end to end in the public sector. I bring strong stakeholder management and clear wr...</pre></details></td></tr>
+<tr><td class="id">train--network-engineer--strong_literal</td><td>train</td><td><span class="pill">strong_literal</span> <span class="pill">tech</span> <span class="pill">train</span></td><td class="num" data-v="1.000">1.000<div class="links"><a href="baseline/traces/train--network-engineer--strong_literal_rep0.json">rep0</a> <a href="baseline/traces/train--network-engineer--strong_literal_rep1.json">rep1</a></div></td><td class="prompt"><details><summary>You are an expert career coach and ATS (Applicant Tracking System) optimization </summary><pre>You are an expert career coach and ATS (Applicant Tracking System) optimization specialist.
+Today&#39;s date is December 2026. Any dates from 2025 or earlier are in the PAST, not the future. Do NOT flag past dates as fake or future-dated.
+
+Analyze this resume against the job description and provide specific, actionable suggestions.
+
+RESUME:
+Daniel Pryce
+Network Engineer | Wakefield | daniel.pryce@example.com
+
+Profile
+Network Engineer with 5 years&#39; experience in network engineering and network support roles. CCNA certified, with strong hands-on experience with Cisco routing and switching, BGP and O...</pre></details></td></tr>
+<tr><td class="id">train--retail-manager--strong_literal</td><td>train</td><td><span class="pill">strong_literal</span> <span class="pill">nontech</span> <span class="pill">train</span></td><td class="num" data-v="0.000">0.000<div class="links"><a href="baseline/traces/train--retail-manager--strong_literal_rep0.json">rep0</a> <a href="baseline/traces/train--retail-manager--strong_literal_rep1.json">rep1</a></div></td><td class="prompt"><details><summary>You are an expert career coach and ATS (Applicant Tracking System) optimization </summary><pre>You are an expert career coach and ATS (Applicant Tracking System) optimization specialist.
+Today&#39;s date is December 2026. Any dates from 2025 or earlier are in the PAST, not the future. Do NOT flag past dates as fake or future-dated.
+
+Analyze this resume against the job description and provide specific, actionable suggestions.
+
+RESUME:
+Rachel Ashdown
+Telford | rachel.ashdown@example.com | 07700 900412
+
+Profile
+Retail Store Manager with 6 years&#39; management experience in homeware and lifestyle retail. Proven track record of hitting sales targets and KPIs, with strong communication skills and a ...</pre></details></td></tr>
+<tr><td class="id">train--frontend-developer--strong_reworded</td><td>train</td><td><span class="pill">strong_reworded</span> <span class="pill">tech</span> <span class="pill">train</span></td><td class="num" data-v="0.000">0.000<div class="links"><a href="baseline/traces/train--frontend-developer--strong_reworded_rep0.json">rep0</a> <a href="baseline/traces/train--frontend-developer--strong_reworded_rep1.json">rep1</a></div></td><td class="prompt"><details><summary>You are an expert career coach and ATS (Applicant Tracking System) optimization </summary><pre>You are an expert career coach and ATS (Applicant Tracking System) optimization specialist.
+Today&#39;s date is December 2026. Any dates from 2025 or earlier are in the PAST, not the future. Do NOT flag past dates as fake or future-dated.
+
+Analyze this resume against the job description and provide specific, actionable suggestions.
+
+RESUME:
+Tom Okafor
+Front-End Engineer – Bristol
+Portfolio and references on request
+
+About me
+Front-end engineer, 5 yrs shipping React SPAs for e-commerce and SaaS companies. I like working closely with designers and the API folks so nothing gets lost between the mock-...</pre></details></td></tr>
+<tr><td class="id">train--ecommerce-manager--strong_reworded</td><td>train</td><td><span class="pill">strong_reworded</span> <span class="pill">mixed</span> <span class="pill">train</span></td><td class="num" data-v="0.000">0.000<div class="links"><a href="baseline/traces/train--ecommerce-manager--strong_reworded_rep0.json">rep0</a> <a href="baseline/traces/train--ecommerce-manager--strong_reworded_rep1.json">rep1</a></div></td><td class="prompt"><details><summary>You are an expert career coach and ATS (Applicant Tracking System) optimization </summary><pre>You are an expert career coach and ATS (Applicant Tracking System) optimization specialist.
+Today&#39;s date is December 2026. Any dates from 2025 or earlier are in the PAST, not the future. Do NOT flag past dates as fake or future-dated.
+
+Analyze this resume against the job description and provide specific, actionable suggestions.
+
+RESUME:
+TOM OKAFOR
+York
+
+ABOUT ME
+Online trading lead with 5+ years running DTC web shops for food and drink brands. I like turning numbers into clear actions and getting the basics right every day.
+
+WORK HISTORY
+Head of Online, Ridgeway Pantry, York (2021 - now)
+- Run...</pre></details></td></tr>
+<tr><td class="id">train--solutions-architect--strong_reworded</td><td>train</td><td><span class="pill">strong_reworded</span> <span class="pill">tech</span> <span class="pill">train</span></td><td class="num" data-v="0.000">0.000<div class="links"><a href="baseline/traces/train--solutions-architect--strong_reworded_rep0.json">rep0</a> <a href="baseline/traces/train--solutions-architect--strong_reworded_rep1.json">rep1</a></div></td><td class="prompt"><details><summary>You are an expert career coach and ATS (Applicant Tracking System) optimization </summary><pre>You are an expert career coach and ATS (Applicant Tracking System) optimization specialist.
+Today&#39;s date is December 2026. Any dates from 2025 or earlier are in the PAST, not the future. Do NOT flag past dates as fake or future-dated.
+
+Analyze this resume against the job description and provide specific, actionable suggestions.
+
+RESUME:
+AISHA RAHMAN
+Cloud Architect | Manchester | aisha.r@example.com
+
+SUMMARY
+Cloud architect with 10 years in tech: started as a backend dev, then platform engineering, and for the last 3 years designing systems end to end for clients. Happy in a room with finance ...</pre></details></td></tr>
+<tr><td class="id">train--graphic-designer--partial</td><td>train</td><td><span class="pill">partial</span> <span class="pill">nontech</span> <span class="pill">train</span></td><td class="num" data-v="0.000">0.000<div class="links"><a href="baseline/traces/train--graphic-designer--partial_rep0.json">rep0</a> <a href="baseline/traces/train--graphic-designer--partial_rep1.json">rep1</a></div></td><td class="prompt"><details><summary>You are an expert career coach and ATS (Applicant Tracking System) optimization </summary><pre>You are an expert career coach and ATS (Applicant Tracking System) optimization specialist.
+Today&#39;s date is December 2026. Any dates from 2025 or earlier are in the PAST, not the future. Do NOT flag past dates as fake or future-dated.
+
+Analyze this resume against the job description and provide specific, actionable suggestions.
+
+RESUME:
+PRIYA MISTRY
+Junior Designer – Bradford
+
+PROFILE
+Junior designer with one year&#39;s experience at a digital marketing agency. Confident in Photoshop and Illustrator; I&#39;m still learning InDesign. Most of my work has been digital, so I have limited print experience ...</pre></details></td></tr>
+<tr><td class="id">train--sre--partial</td><td>train</td><td><span class="pill">partial</span> <span class="pill">tech</span> <span class="pill">train</span></td><td class="num" data-v="0.000">0.000<div class="links"><a href="baseline/traces/train--sre--partial_rep0.json">rep0</a> <a href="baseline/traces/train--sre--partial_rep1.json">rep1</a></div></td><td class="prompt"><details><summary>You are an expert career coach and ATS (Applicant Tracking System) optimization </summary><pre>You are an expert career coach and ATS (Applicant Tracking System) optimization specialist.
+Today&#39;s date is December 2026. Any dates from 2025 or earlier are in the PAST, not the future. Do NOT flag past dates as fake or future-dated.
+
+Analyze this resume against the job description and provide specific, actionable suggestions.
+
+RESUME:
+Tom Hargreaves
+DevOps Engineer, Sheffield
+
+Profile
+DevOps engineer with 2 years&#39; experience, looking to move into site reliability. I&#39;m strong on AWS and Terraform and still building my Kubernetes and observability skills.
+
+Experience
+DevOps Engineer, Ashgrove ...</pre></details></td></tr>
+<tr><td class="id">train--site-manager--partial</td><td>train</td><td><span class="pill">partial</span> <span class="pill">nontech</span> <span class="pill">train</span></td><td class="num" data-v="0.000">0.000<div class="links"><a href="baseline/traces/train--site-manager--partial_rep0.json">rep0</a> <a href="baseline/traces/train--site-manager--partial_rep1.json">rep1</a></div></td><td class="prompt"><details><summary>You are an expert career coach and ATS (Applicant Tracking System) optimization </summary><pre>You are an expert career coach and ATS (Applicant Tracking System) optimization specialist.
+Today&#39;s date is December 2026. Any dates from 2025 or earlier are in the PAST, not the future. Do NOT flag past dates as fake or future-dated.
+
+Analyze this resume against the job description and provide specific, actionable suggestions.
+
+RESUME:
+TOM WESTCOTT
+Assistant Site Manager | Corby
+
+PROFILE
+Assistant Site Manager with 2 years in the role, looking to step up to Site Manager. Good at keeping clients and trades informed and keeping site records in order.
+
+EXPERIENCE
+Assistant Site Manager – Lindqvi...</pre></details></td></tr>
+<tr><td class="id">train--mobile-ios--partial</td><td>train</td><td><span class="pill">partial</span> <span class="pill">tech</span> <span class="pill">train</span></td><td class="num" data-v="1.000">1.000<div class="links"><a href="baseline/traces/train--mobile-ios--partial_rep0.json">rep0</a> <a href="baseline/traces/train--mobile-ios--partial_rep1.json">rep1</a></div></td><td class="prompt"><details><summary>You are an expert career coach and ATS (Applicant Tracking System) optimization </summary><pre>You are an expert career coach and ATS (Applicant Tracking System) optimization specialist.
+Today&#39;s date is December 2026. Any dates from 2025 or earlier are in the PAST, not the future. Do NOT flag past dates as fake or future-dated.
+
+Analyze this resume against the job description and provide specific, actionable suggestions.
+
+RESUME:
+Aisha Mensah
+Junior iOS Developer | Wakefield
+
+Profile
+Junior iOS developer with 18 months&#39; commercial experience writing Swift and UIKit apps. Keen to grow into SwiftUI and modern concurrency.
+
+Experience
+Junior iOS Developer, Fernbridge Retail Tech, Wakefield...</pre></details></td></tr>
+<tr><td class="id">train--hr-advisor--partial</td><td>train</td><td><span class="pill">partial</span> <span class="pill">nontech</span> <span class="pill">train</span></td><td class="num" data-v="0.000">0.000<div class="links"><a href="baseline/traces/train--hr-advisor--partial_rep0.json">rep0</a> <a href="baseline/traces/train--hr-advisor--partial_rep1.json">rep1</a></div></td><td class="prompt"><details><summary>You are an expert career coach and ATS (Applicant Tracking System) optimization </summary><pre>You are an expert career coach and ATS (Applicant Tracking System) optimization specialist.
+Today&#39;s date is December 2026. Any dates from 2025 or earlier are in the PAST, not the future. Do NOT flag past dates as fake or future-dated.
+
+Analyze this resume against the job description and provide specific, actionable suggestions.
+
+RESUME:
+SOPHIE LANGLEY
+Leicester | Contact details on request
+
+PROFILE
+HR Assistant with 18 months&#39; experience, looking to step up into an advisor role. I have supported casework but have not yet led my own employee relations cases, and my employment law knowledge is s...</pre></details></td></tr>
+<tr><td class="id">train--care-worker--career_changer</td><td>train</td><td><span class="pill">career_changer</span> <span class="pill">nontech</span> <span class="pill">train</span></td><td class="num" data-v="0.000">0.000<div class="links"><a href="baseline/traces/train--care-worker--career_changer_rep0.json">rep0</a> <a href="baseline/traces/train--care-worker--career_changer_rep1.json">rep1</a></div></td><td class="prompt"><details><summary>You are an expert career coach and ATS (Applicant Tracking System) optimization </summary><pre>You are an expert career coach and ATS (Applicant Tracking System) optimization specialist.
+Today&#39;s date is December 2026. Any dates from 2025 or earlier are in the PAST, not the future. Do NOT flag past dates as fake or future-dated.
+
+Analyze this resume against the job description and provide specific, actionable suggestions.
+
+RESUME:
+Mark Whitfield — Oswestry
+
+Profile
+Café manager with nine years in hospitality. I am moving into home care after spending a year as the main carer for my mother following her stroke. I want to use my people skills and calm approach to help others stay independe...</pre></details></td></tr>
+<tr><td class="id">train--social-worker--career_changer</td><td>train</td><td><span class="pill">career_changer</span> <span class="pill">nontech</span> <span class="pill">train</span></td><td class="num" data-v="0.000">0.000<div class="links"><a href="baseline/traces/train--social-worker--career_changer_rep0.json">rep0</a> <a href="baseline/traces/train--social-worker--career_changer_rep1.json">rep1</a></div></td><td class="prompt"><details><summary>You are an expert career coach and ATS (Applicant Tracking System) optimization </summary><pre>You are an expert career coach and ATS (Applicant Tracking System) optimization specialist.
+Today&#39;s date is December 2026. Any dates from 2025 or earlier are in the PAST, not the future. Do NOT flag past dates as fake or future-dated.
+
+Analyze this resume against the job description and provide specific, actionable suggestions.
+
+RESUME:
+Gemma Reid
+Northampton | Full driving licence, own car
+
+Profile
+Primary teacher and Designated Safeguarding Lead for eight years, now retraining as a children&#39;s social worker. I am in the final year of a postgraduate social work course and will apply for Social...</pre></details></td></tr>
+<tr><td class="id">train--chef-de-partie--career_changer</td><td>train</td><td><span class="pill">career_changer</span> <span class="pill">nontech</span> <span class="pill">train</span></td><td class="num" data-v="0.000">0.000<div class="links"><a href="baseline/traces/train--chef-de-partie--career_changer_rep0.json">rep0</a> <a href="baseline/traces/train--chef-de-partie--career_changer_rep1.json">rep1</a></div></td><td class="prompt"><details><summary>You are an expert career coach and ATS (Applicant Tracking System) optimization </summary><pre>You are an expert career coach and ATS (Applicant Tracking System) optimization specialist.
+Today&#39;s date is December 2026. Any dates from 2025 or earlier are in the PAST, not the future. Do NOT flag past dates as fake or future-dated.
+
+Analyze this resume against the job description and provide specific, actionable suggestions.
+
+RESUME:
+DANA OKAFOR
+Trainee Chef (career change) | Keighley, West Yorkshire
+
+PROFILE
+After eight years leading shifts in a busy food distribution warehouse, I retrained as a chef through an evening course and now want a full-time kitchen role. I bring stock control exp...</pre></details></td></tr>
+<tr><td class="id">train--events-coordinator--career_changer</td><td>train</td><td><span class="pill">career_changer</span> <span class="pill">nontech</span> <span class="pill">train</span></td><td class="num" data-v="0.000">0.000<div class="links"><a href="baseline/traces/train--events-coordinator--career_changer_rep0.json">rep0</a> <a href="baseline/traces/train--events-coordinator--career_changer_rep1.json">rep1</a></div></td><td class="prompt"><details><summary>You are an expert career coach and ATS (Applicant Tracking System) optimization </summary><pre>You are an expert career coach and ATS (Applicant Tracking System) optimization specialist.
+Today&#39;s date is December 2026. Any dates from 2025 or earlier are in the PAST, not the future. Do NOT flag past dates as fake or future-dated.
+
+Analyze this resume against the job description and provide specific, actionable suggestions.
+
+RESUME:
+SAMUEL OKAFOR
+Doncaster
+
+PROFILE
+Assistant store manager with six years in retail, moving into events after organising charity events in my spare time. Used to planning around tight deadlines, looking after customers and working weekends and late nights. Full U...</pre></details></td></tr>
+<tr><td class="id">train--staff-nurse--career_changer</td><td>train</td><td><span class="pill">career_changer</span> <span class="pill">nontech</span> <span class="pill">train</span></td><td class="num" data-v="0.000">0.000<div class="links"><a href="baseline/traces/train--staff-nurse--career_changer_rep0.json">rep0</a> <a href="baseline/traces/train--staff-nurse--career_changer_rep1.json">rep1</a></div></td><td class="prompt"><details><summary>You are an expert career coach and ATS (Applicant Tracking System) optimization </summary><pre>You are an expert career coach and ATS (Applicant Tracking System) optimization specialist.
+Today&#39;s date is December 2026. Any dates from 2025 or earlier are in the PAST, not the future. Do NOT flag past dates as fake or future-dated.
+
+Analyze this resume against the job description and provide specific, actionable suggestions.
+
+RESUME:
+Daniel Fenwick
+Student Nurse (Adult), moving from teaching | Kettering | Contact details on request
+
+Profile
+Former secondary science teacher completing a pre-registration MSc in Adult Nursing. Due to finish in September 2025, after which I will apply for NMC r...</pre></details></td></tr>
+<tr><td class="id">heldout--mismatch--electrician--vs--backend-developer</td><td>test</td><td><span class="pill">mismatch</span> <span class="pill">mismatch</span> <span class="pill">heldout</span></td><td class="num" data-v="0.500">0.500<div class="links"><a href="baseline/traces/heldout--mismatch--electrician--vs--backend-developer_rep0.json">rep0</a> <a href="baseline/traces/heldout--mismatch--electrician--vs--backend-developer_rep1.json">rep1</a></div></td><td class="prompt"><details><summary>You are an expert career coach and ATS (Applicant Tracking System) optimization </summary><pre>You are an expert career coach and ATS (Applicant Tracking System) optimization specialist.
+Today&#39;s date is December 2026. Any dates from 2025 or earlier are in the PAST, not the future. Do NOT flag past dates as fake or future-dated.
+
+Analyze this resume against the job description and provide specific, actionable suggestions.
+
+RESUME:
+CALLUM REARDON
+Approved Electrician | Dereham, Norfolk | Full UK driving licence
+
+PROFILE
+Approved electrician with nine years&#39; experience of domestic rewires, consumer unit changes and fault-finding, the last four in social housing and void properties. Able to...</pre></details></td></tr>
+<tr><td class="id">heldout--mismatch--primary-teacher--vs--database-admin</td><td>test</td><td><span class="pill">mismatch</span> <span class="pill">mismatch</span> <span class="pill">heldout</span></td><td class="num" data-v="0.500">0.500<div class="links"><a href="baseline/traces/heldout--mismatch--primary-teacher--vs--database-admin_rep0.json">rep0</a> <a href="baseline/traces/heldout--mismatch--primary-teacher--vs--database-admin_rep1.json">rep1</a></div></td><td class="prompt"><details><summary>You are an expert career coach and ATS (Applicant Tracking System) optimization </summary><pre>You are an expert career coach and ATS (Applicant Tracking System) optimization specialist.
+Today&#39;s date is December 2026. Any dates from 2025 or earlier are in the PAST, not the future. Do NOT flag past dates as fake or future-dated.
+
+Analyze this resume against the job description and provide specific, actionable suggestions.
+
+RESUME:
+Hannah Brightwell
+Kendal, Cumbria | Email and phone available on request
+
+PROFILE
+Primary teacher with Qualified Teacher Status (QTS) and seven years&#39; experience teaching in Key Stage 2, including three years teaching mixed-age classes in a small rural school. ...</pre></details></td></tr>
+<tr><td class="id">heldout--data-analyst--strong_literal</td><td>test</td><td><span class="pill">strong_literal</span> <span class="pill">tech</span> <span class="pill">heldout</span></td><td class="num" data-v="0.000">0.000<div class="links"><a href="baseline/traces/heldout--data-analyst--strong_literal_rep0.json">rep0</a> <a href="baseline/traces/heldout--data-analyst--strong_literal_rep1.json">rep1</a></div></td><td class="prompt"><details><summary>You are an expert career coach and ATS (Applicant Tracking System) optimization </summary><pre>You are an expert career coach and ATS (Applicant Tracking System) optimization specialist.
+Today&#39;s date is December 2026. Any dates from 2025 or earlier are in the PAST, not the future. Do NOT flag past dates as fake or future-dated.
+
+Analyze this resume against the job description and provide specific, actionable suggestions.
+
+RESUME:
+HARRIET OSEI
+Norwich
+
+PROFILE
+Data analyst with 4 years&#39; experience in a SaaS business. Strong in advanced SQL including window functions, Python (pandas) and Looker. Experienced in communicating findings to non-technical stakeholders and working collaborativel...</pre></details></td></tr>
+<tr><td class="id">heldout--accountant--strong_literal</td><td>test</td><td><span class="pill">strong_literal</span> <span class="pill">nontech</span> <span class="pill">heldout</span></td><td class="num" data-v="0.500">0.500<div class="links"><a href="baseline/traces/heldout--accountant--strong_literal_rep0.json">rep0</a> <a href="baseline/traces/heldout--accountant--strong_literal_rep1.json">rep1</a></div></td><td class="prompt"><details><summary>You are an expert career coach and ATS (Applicant Tracking System) optimization </summary><pre>You are an expert career coach and ATS (Applicant Tracking System) optimization specialist.
+Today&#39;s date is December 2026. Any dates from 2025 or earlier are in the PAST, not the future. Do NOT flag past dates as fake or future-dated.
+
+Analyze this resume against the job description and provide specific, actionable suggestions.
+
+RESUME:
+Hannah Brightwell
+Hull | hannah.brightwell@example.com | 07700 900412
+
+Profile
+CIMA qualified Management Accountant (ACMA, CGMA) with seven years&#39; experience in transport and logistics. Experienced in preparing monthly management accounts, budgeting and forecas...</pre></details></td></tr>
+<tr><td class="id">heldout--technical-writer--strong_literal</td><td>test</td><td><span class="pill">strong_literal</span> <span class="pill">mixed</span> <span class="pill">heldout</span></td><td class="num" data-v="0.000">0.000<div class="links"><a href="baseline/traces/heldout--technical-writer--strong_literal_rep0.json">rep0</a> <a href="baseline/traces/heldout--technical-writer--strong_literal_rep1.json">rep1</a></div></td><td class="prompt"><details><summary>You are an expert career coach and ATS (Applicant Tracking System) optimization </summary><pre>You are an expert career coach and ATS (Applicant Tracking System) optimization specialist.
+Today&#39;s date is December 2026. Any dates from 2025 or earlier are in the PAST, not the future. Do NOT flag past dates as fake or future-dated.
+
+Analyze this resume against the job description and provide specific, actionable suggestions.
+
+RESUME:
+Fiona Delaney
+Grantham, Lincolnshire | fiona.delaney@example.com | 07700 900412
+
+Profile
+Technical writer with 6 years&#39; experience writing operator manuals, maintenance manuals and safety instructions for machinery. Skilled in structured authoring in DITA XML, ...</pre></details></td></tr>
+<tr><td class="id">heldout--security-analyst--strong_reworded</td><td>test</td><td><span class="pill">strong_reworded</span> <span class="pill">tech</span> <span class="pill">heldout</span></td><td class="num" data-v="0.000">0.000<div class="links"><a href="baseline/traces/heldout--security-analyst--strong_reworded_rep0.json">rep0</a> <a href="baseline/traces/heldout--security-analyst--strong_reworded_rep1.json">rep1</a></div></td><td class="prompt"><details><summary>You are an expert career coach and ATS (Applicant Tracking System) optimization </summary><pre>You are an expert career coach and ATS (Applicant Tracking System) optimization specialist.
+Today&#39;s date is December 2026. Any dates from 2025 or earlier are in the PAST, not the future. Do NOT flag past dates as fake or future-dated.
+
+Analyze this resume against the job description and provide specific, actionable suggestions.
+
+RESUME:
+AOIFE BRENNAN
+Halifax | aoife.b@example.org | 07700 900456
+
+ABOUT ME
+Security analyst with two and a half years on a 24x7 monitoring desk, plus an earlier IT role in food manufacturing where I looked after factory systems. I like getting to the bottom of odd al...</pre></details></td></tr>
+<tr><td class="id">heldout--customer-service--strong_reworded</td><td>test</td><td><span class="pill">strong_reworded</span> <span class="pill">nontech</span> <span class="pill">heldout</span></td><td class="num" data-v="0.000">0.000<div class="links"><a href="baseline/traces/heldout--customer-service--strong_reworded_rep0.json">rep0</a> <a href="baseline/traces/heldout--customer-service--strong_reworded_rep1.json">rep1</a></div></td><td class="prompt"><details><summary>You are an expert career coach and ATS (Applicant Tracking System) optimization </summary><pre>You are an expert career coach and ATS (Applicant Tracking System) optimization specialist.
+Today&#39;s date is December 2026. Any dates from 2025 or earlier are in the PAST, not the future. Do NOT flag past dates as fake or future-dated.
+
+Analyze this resume against the job description and provide specific, actionable suggestions.
+
+RESUME:
+TARIQ BENYON
+Barnsley | t.benyon@example.com | 07700 900587
+
+ABOUT ME
+Contact centre adviser with 2+ years on the phones and online. I&#39;m calm with upset or elderly callers, I like sorting out problems properly the first time, and I&#39;m careful and accurate with r...</pre></details></td></tr>
+<tr><td class="id">heldout--bi-analyst-nhs--strong_reworded</td><td>test</td><td><span class="pill">strong_reworded</span> <span class="pill">mixed</span> <span class="pill">heldout</span></td><td class="num" data-v="0.000">0.000<div class="links"><a href="baseline/traces/heldout--bi-analyst-nhs--strong_reworded_rep0.json">rep0</a> <a href="baseline/traces/heldout--bi-analyst-nhs--strong_reworded_rep1.json">rep1</a></div></td><td class="prompt"><details><summary>You are an expert career coach and ATS (Applicant Tracking System) optimization </summary><pre>You are an expert career coach and ATS (Applicant Tracking System) optimization specialist.
+Today&#39;s date is December 2026. Any dates from 2025 or earlier are in the PAST, not the future. Do NOT flag past dates as fake or future-dated.
+
+Analyze this resume against the job description and provide specific, actionable suggestions.
+
+RESUME:
+DANIEL PRYCE
+Lancaster | contact details on request
+
+ABOUT ME
+Data analyst who has spent six years making sense of hospital activity data. Happiest writing T-SQL, building PBI reports people actually use, and sitting down with ward managers to talk through what...</pre></details></td></tr>
+<tr><td class="id">heldout--scrum-master--partial</td><td>test</td><td><span class="pill">partial</span> <span class="pill">tech</span> <span class="pill">heldout</span></td><td class="num" data-v="0.000">0.000<div class="links"><a href="baseline/traces/heldout--scrum-master--partial_rep0.json">rep0</a> <a href="baseline/traces/heldout--scrum-master--partial_rep1.json">rep1</a></div></td><td class="prompt"><details><summary>You are an expert career coach and ATS (Applicant Tracking System) optimization </summary><pre>You are an expert career coach and ATS (Applicant Tracking System) optimization specialist.
+Today&#39;s date is December 2026. Any dates from 2025 or earlier are in the PAST, not the future. Do NOT flag past dates as fake or future-dated.
+
+Analyze this resume against the job description and provide specific, actionable suggestions.
+
+RESUME:
+AISLING BRENNAN
+Derby | aisling.brennan@example.com
+
+PROFILE
+Delivery coordinator who has spent the last year acting as Scrum Master for a small development team. Organised, good with people and keen to move into a full Scrum Master role. Working towards PSM I....</pre></details></td></tr>
+<tr><td class="id">heldout--warehouse-operative--partial</td><td>test</td><td><span class="pill">partial</span> <span class="pill">nontech</span> <span class="pill">heldout</span></td><td class="num" data-v="0.500">0.500<div class="links"><a href="baseline/traces/heldout--warehouse-operative--partial_rep0.json">rep0</a> <a href="baseline/traces/heldout--warehouse-operative--partial_rep1.json">rep1</a></div></td><td class="prompt"><details><summary>You are an expert career coach and ATS (Applicant Tracking System) optimization </summary><pre>You are an expert career coach and ATS (Applicant Tracking System) optimization specialist.
+Today&#39;s date is December 2026. Any dates from 2025 or earlier are in the PAST, not the future. Do NOT flag past dates as fake or future-dated.
+
+Analyze this resume against the job description and provide specific, actionable suggestions.
+
+RESUME:
+Jordan Pickles
+Halifax
+
+PROFILE
+Warehouse operative with two years&#39; reach truck experience in an indoor chilled distribution centre. Looking to move into a yard role with more variety. I hold a reach truck licence but have no counterbalance licence yet – I am b...</pre></details></td></tr>
+<tr><td class="id">heldout--product-manager--partial</td><td>test</td><td><span class="pill">partial</span> <span class="pill">mixed</span> <span class="pill">heldout</span></td><td class="num" data-v="0.000">0.000<div class="links"><a href="baseline/traces/heldout--product-manager--partial_rep0.json">rep0</a> <a href="baseline/traces/heldout--product-manager--partial_rep1.json">rep1</a></div></td><td class="prompt"><details><summary>You are an expert career coach and ATS (Applicant Tracking System) optimization </summary><pre>You are an expert career coach and ATS (Applicant Tracking System) optimization specialist.
+Today&#39;s date is December 2026. Any dates from 2025 or earlier are in the PAST, not the future. Do NOT flag past dates as fake or future-dated.
+
+Analyze this resume against the job description and provide specific, actionable suggestions.
+
+RESUME:
+Priya Nandakumar
+Blackburn
+
+Profile
+Product owner looking to step up to a full product manager role. I have 18 months&#39; experience as a product owner, following three years as a business analyst. I have not yet led user research myself, and my experience of acce...</pre></details></td></tr>
+<tr><td class="id">heldout--it-support--partial</td><td>test</td><td><span class="pill">partial</span> <span class="pill">tech</span> <span class="pill">heldout</span></td><td class="num" data-v="0.000">0.000<div class="links"><a href="baseline/traces/heldout--it-support--partial_rep0.json">rep0</a> <a href="baseline/traces/heldout--it-support--partial_rep1.json">rep1</a></div></td><td class="prompt"><details><summary>You are an expert career coach and ATS (Applicant Tracking System) optimization </summary><pre>You are an expert career coach and ATS (Applicant Tracking System) optimization specialist.
+Today&#39;s date is December 2026. Any dates from 2025 or earlier are in the PAST, not the future. Do NOT flag past dates as fake or future-dated.
+
+Analyze this resume against the job description and provide specific, actionable suggestions.
+
+RESUME:
+CALLUM BREEN
+Wolverhampton, West Midlands | Contact details on request
+
+PROFILE
+1st line service desk analyst with just over a year in the role, looking for a step up into a broader IT support position where I can build my admin skills.
+
+EXPERIENCE
+1st Line Ser...</pre></details></td></tr>
+<tr><td class="id">heldout--qa-automation--career_changer</td><td>test</td><td><span class="pill">career_changer</span> <span class="pill">tech</span> <span class="pill">heldout</span></td><td class="num" data-v="0.500">0.500<div class="links"><a href="baseline/traces/heldout--qa-automation--career_changer_rep0.json">rep0</a> <a href="baseline/traces/heldout--qa-automation--career_changer_rep1.json">rep1</a></div></td><td class="prompt"><details><summary>You are an expert career coach and ATS (Applicant Tracking System) optimization </summary><pre>You are an expert career coach and ATS (Applicant Tracking System) optimization specialist.
+Today&#39;s date is December 2026. Any dates from 2025 or earlier are in the PAST, not the future. Do NOT flag past dates as fake or future-dated.
+
+Analyze this resume against the job description and provide specific, actionable suggestions.
+
+RESUME:
+Rhiannon Dace
+Aspiring QA Automation Engineer | Swindon | r.dace@example.com
+
+Profile
+Quality inspector with eight years in automotive manufacturing, now moving into software test automation. I am used to working to tight tolerances with strong attention to det...</pre></details></td></tr>
+<tr><td class="id">heldout--primary-teacher--career_changer</td><td>test</td><td><span class="pill">career_changer</span> <span class="pill">nontech</span> <span class="pill">heldout</span></td><td class="num" data-v="0.000">0.000<div class="links"><a href="baseline/traces/heldout--primary-teacher--career_changer_rep0.json">rep0</a> <a href="baseline/traces/heldout--primary-teacher--career_changer_rep1.json">rep1</a></div></td><td class="prompt"><details><summary>You are an expert career coach and ATS (Applicant Tracking System) optimization </summary><pre>You are an expert career coach and ATS (Applicant Tracking System) optimization specialist.
+Today&#39;s date is December 2026. Any dates from 2025 or earlier are in the PAST, not the future. Do NOT flag past dates as fake or future-dated.
+
+Analyze this resume against the job description and provide specific, actionable suggestions.
+
+RESUME:
+Callum Rees
+Ambleside, Cumbria | Contact details on request
+
+PROFILE
+Outdoor activity instructor with eight years&#39; experience working with primary school groups, now moving into primary teaching. I start an employment-based PGCE route to QTS in September; I do ...</pre></details></td></tr>
+<tr><td class="id">heldout--cloud-engineer--career_changer</td><td>test</td><td><span class="pill">career_changer</span> <span class="pill">tech</span> <span class="pill">heldout</span></td><td class="num" data-v="0.000">0.000<div class="links"><a href="baseline/traces/heldout--cloud-engineer--career_changer_rep0.json">rep0</a> <a href="baseline/traces/heldout--cloud-engineer--career_changer_rep1.json">rep1</a></div></td><td class="prompt"><details><summary>You are an expert career coach and ATS (Applicant Tracking System) optimization </summary><pre>You are an expert career coach and ATS (Applicant Tracking System) optimization specialist.
+Today&#39;s date is December 2026. Any dates from 2025 or earlier are in the PAST, not the future. Do NOT flag past dates as fake or future-dated.
+
+Analyze this resume against the job description and provide specific, actionable suggestions.
+
+RESUME:
+Ewan MacAskill
+Thurso | ewan.macaskill@example.com
+
+Profile
+Controls and SCADA technician with eight years in renewable energy, retraining into cloud platform engineering. I have spent the last year learning Azure and building a home lab, and I bring a solid un...</pre></details></td></tr>
+<tr><td class="id">heldout--receptionist--career_changer</td><td>test</td><td><span class="pill">career_changer</span> <span class="pill">nontech</span> <span class="pill">heldout</span></td><td class="num" data-v="0.000">0.000<div class="links"><a href="baseline/traces/heldout--receptionist--career_changer_rep0.json">rep0</a> <a href="baseline/traces/heldout--receptionist--career_changer_rep1.json">rep1</a></div></td><td class="prompt"><details><summary>You are an expert career coach and ATS (Applicant Tracking System) optimization </summary><pre>You are an expert career coach and ATS (Applicant Tracking System) optimization specialist.
+Today&#39;s date is December 2026. Any dates from 2025 or earlier are in the PAST, not the future. Do NOT flag past dates as fake or future-dated.
+
+Analyze this resume against the job description and provide specific, actionable suggestions.
+
+RESUME:
+Gareth Okafor
+Harrogate | gareth.okafor@example.com | 07700 900321
+
+Profile
+Hotel front desk supervisor with six years in hospitality, moving into dental reception. Used to a busy desk, a ringing phone and keeping guests happy. Currently studying for the NEBDN ...</pre></details></td></tr></tbody></table></section><script>document.querySelectorAll("th[data-k]").forEach(function(th){th.addEventListener("click",function(){var t=th.closest("table"),tb=t.tBodies[0],i=Array.prototype.indexOf.call(th.parentNode.children,th);var asc=!th.classList.contains("asc");t.querySelectorAll("th").forEach(function(h){h.classList.remove("asc","desc")});th.classList.add(asc?"asc":"desc");var num=th.dataset.k==="n";var rows=Array.prototype.slice.call(tb.rows);rows.sort(function(a,b){var x=a.cells[i],y=b.cells[i];var u=num?parseFloat("v" in x.dataset?x.dataset.v:x.textContent):x.textContent.trim().toLowerCase();var w=num?parseFloat("v" in y.dataset?y.dataset.v:y.textContent):y.textContent.trim().toLowerCase();if(num){if(isNaN(u))u=-Infinity;if(isNaN(w))w=-Infinity}return (u<w?-1:u>w?1:0)*(asc?1:-1)});rows.forEach(function(r){tb.appendChild(r)})})});</script></body></html>
