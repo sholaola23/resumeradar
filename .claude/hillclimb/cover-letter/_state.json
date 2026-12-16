@@ -112,7 +112,7 @@
   "heldout--receptionist--career_changer"
  ],
  "split_note": "test_ids is the held-out set (fresh2 ads, roles never in train). Tune on train only.",
- "current_round": 3,
+ "current_round": 4,
  "reps": 2,
  "approve_each_round": false,
  "goal": {
@@ -151,7 +151,33 @@
    "kept": true,
    "train_pass": 0.656,
    "note": "format UP at 4 reps; pass flat"
+  },
+  {
+   "round": 4,
+   "variant": "v4",
+   "change": "no lengths of time the CV doesn't state in words",
+   "kept": false,
+   "note": "years_ok +0.076 +/-0.083 at 6 reps, inside noise; reverted"
   }
  ],
- "reps_note": "v2 and v3 have 4 reps on train (2 added to settle the length round)"
+ "reps_note": "v2 and v3 have 4 reps on train (2 added to settle the length round)",
+ "best": {
+  "round": 3,
+  "variant": "v3",
+  "test_score": 0.75,
+  "train_score": 0.674
+ },
+ "final": {
+  "heldout_pass": {
+   "baseline": 0.188,
+   "v3": 0.75,
+   "diff": "+0.562 +/-0.191"
+  },
+  "train_pass": {
+   "baseline": 0.146,
+   "v3": 0.674,
+   "diff": "+0.528 +/-0.169"
+  },
+  "hillclimb_spend_usd": 9.556
+ }
 }
