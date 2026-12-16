@@ -1,0 +1,13 @@
+diff --git a/backend/ai_analyzer.py b/backend/ai_analyzer.py
+index cd51025..2921361 100644
+--- a/backend/ai_analyzer.py
++++ b/backend/ai_analyzer.py
+@@ -387,7 +387,7 @@ JOB DESCRIPTION:
+ Today's date: {today}
+ 
+ RULES:
+-- Do NOT state a years-of-experience figure unless the CV explicitly states one — never derive it from dates or echo the job description's requirement
++- Lengths of time: write a number of years or months only when the CV states that exact length in words (for example "five years' experience"). Never work one out from dates, even for a single job or certificate. Never repeat the job description's years requirement, even when admitting a gap: write "I don't yet have the experience level you ask for" instead of naming the figure.
+ - Do NOT include placeholder text like [Company Name] or [Your Name] — use generic "your team" / "this role" if company name isn't in the job description
+ - Length: aim for 230 to 300 words. 350 words is a hard limit, so if a draft runs long, cut the least relevant point rather than squeezing every sentence
+ - Write in first person

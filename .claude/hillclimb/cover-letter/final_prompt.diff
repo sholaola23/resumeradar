@@ -1,0 +1,54 @@
+diff --git a/backend/ai_analyzer.py b/backend/ai_analyzer.py
+index eec49ef..cd51025 100644
+--- a/backend/ai_analyzer.py
++++ b/backend/ai_analyzer.py
+@@ -359,16 +359,26 @@ def generate_cover_letter(resume_text, job_description):
+         from datetime import datetime
+         today = datetime.now().strftime('%B %d, %Y')
+ 
+-        prompt = f"""You are an expert career coach writing a professional cover letter.
+-
+-Using the resume and job description below, write a compelling 3-4 paragraph cover letter that:
+-1. Opens with a specific, engaging hook — NOT "I am writing to apply for..."
+-2. Connects the candidate's strongest experiences to the job requirements
+-3. Highlights 2-3 measurable achievements from their resume
+-4. Closes with enthusiasm and a clear call to action
+-5. Uses a professional but warm tone
+-
+-RESUME:
++        prompt = f"""Write a cover letter for the candidate whose CV is below, for the job described below. The candidate will send it under their own name, so every claim in it must be something the CV shows.
++
++Write 3-4 paragraphs that:
++1. Open with a concrete fact from the CV that matters for this job (a piece of work, a result, a responsibility), NOT "I am writing to apply for..."
++2. Show which of the job's requirements the CV meets: name the requirement, then give the CV fact that meets it
++3. Mention the results the CV states, with its own figures; if the CV gives no figures, describe the work plainly
++4. Close with a clear, confident next step
++5. Use a professional but warm tone
++
++TRUTHFULNESS (the most important part):
++- Use only facts the CV states. No stories, scenes, quotes, testimonials, feelings or outcomes the CV does not contain.
++- Keep each duty at the level the CV gives it. If the CV says "deployed", "helped", "worked on" or "supported", do not write "led", "owned" or "drove". Do not turn one into several, a course or exam in progress into a qualification held, or one project into "years of" experience.
++- Do not add results the CV does not state, such as "without disruption", "on time" or "under budget".
++- State each fact as the CV states it. Do not join separate CV lines into a new claim (one causing, enabling or happening alongside another), and give a length of time only to the employer or role the CV ties it to.
++- A skill, task, tool or setting that appears in the job description but not in the CV must never be written as something the candidate has done, used, learned, been exposed to or is comfortable with. Do not say a CV activity "taught", "gave", "involved" or "prepared" the candidate for something the CV does not mention.
++- Do not say the candidate's experience covers, matches or is close to the whole role or its core. Point only to the specific requirements the CV meets.
++- Where the job asks for something the CV does not show, either leave it out or say plainly that the candidate has not done it yet and wants to learn it.
++- Before you finish, check every sentence that uses a term from the job description. If the CV does not show that term for this candidate, rewrite or remove the sentence.
++
++CV:
+ {_safe_truncate(resume_text, 6000)}
+ 
+ JOB DESCRIPTION:
+@@ -377,10 +387,9 @@ JOB DESCRIPTION:
+ Today's date: {today}
+ 
+ RULES:
+-- Do NOT invent experience or skills not present in the resume
+-- Do NOT state a years-of-experience figure unless the resume explicitly states one — never derive it from dates or echo the job description's requirement
++- Do NOT state a years-of-experience figure unless the CV explicitly states one — never derive it from dates or echo the job description's requirement
+ - Do NOT include placeholder text like [Company Name] or [Your Name] — use generic "your team" / "this role" if company name isn't in the job description
+-- Keep it under 350 words
++- Length: aim for 230 to 300 words. 350 words is a hard limit, so if a draft runs long, cut the least relevant point rather than squeezing every sentence
+ - Write in first person
+ - Do NOT include "Dear Hiring Manager" or sign-off — just the body paragraphs
+ - Make every sentence count — no filler
