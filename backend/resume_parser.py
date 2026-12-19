@@ -173,7 +173,7 @@ def extract_text_from_pdf(file_path):
         if not _pdf_content_size_ok(reader):
             return None, _PDF_TOO_COMPLEX
 
-        # CPU time of this thread only: gunicorn runs 4 threads per worker,
+        # CPU time of this thread only: gunicorn runs 6 threads per worker,
         # and wall-clock time would count the other requests' work against
         # this one (Grok on PR 34).
         deadline = time.thread_time() + PDF_EXTRACT_SECONDS
