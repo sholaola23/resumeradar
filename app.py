@@ -3694,7 +3694,7 @@ def clinic_scan():
             # that failed keeps it, or failures could be repeated for free.
             clinic.give_back(use)
 
-        _increment_scan_count()
+        # Workshop scans stay out of the public "CVs scanned" count (Shola).
         return _clinic_json({
             "success": True,
             "match_score": match_results["overall_score"],

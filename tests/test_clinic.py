@@ -278,6 +278,12 @@ class ScanTests(ClinicTestCase):
         self.assertEqual(self.client.post('/api/clinic/rewrite',
                                           json={'resume_text': CV, 'job_description': JD}).status_code, 429)
 
+    def test_clinic_scans_not_in_public_count(self):
+        before = self.client.get('/api/scan-count').get_json()
+        self.enter()
+        self.assertEqual(self.scan().status_code, 200)
+        self.assertEqual(self.client.get('/api/scan-count').get_json(), before)
+
     def test_paid_but_unusable_rewrite_keeps_the_go(self):
         self.enter()
         self.fake.rewrite_reply = 'no json here'
