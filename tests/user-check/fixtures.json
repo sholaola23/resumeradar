@@ -24,6 +24,15 @@
     },
     "cover_letter": "Sample reply from the user check. I am applying for the Data Analyst role in your commercial team. At Northfield Retail I build weekly Power BI dashboards and write SQL to clean and join sales data.\n\nI also automated a monthly report with Python. I would welcome the chance to bring this reporting experience to your team.",
     "bullet": "Sample reply from the user check: built weekly Power BI sales dashboards used by twelve store managers.",
-    "summary": "Sample reply from the user check: data analyst with four years of SQL, Python and Power BI reporting for retail and logistics teams."
-  }
+    "summary": "Sample reply from the user check: data analyst with four years of SQL, Python and Power BI reporting for retail and logistics teams.",
+    "clinic_rewrite": {
+      "summary": "Sample reply from the user check: data analyst with experience building dashboards for operations teams.",
+      "skills": ["SQL", "Python", "Power BI", "Stakeholder communication"],
+      "experience": [
+        {"heading": "Data Analyst, Example Logistics, 2021 to 2024", "bullets": ["Built Power BI dashboards used by the operations team", "Wrote SQL queries to combine shipment data from three systems"]}
+      ],
+      "education": ["BSc Mathematics, Example University, 2020"]
+    }
+  },
+  "clinic_code": "CLINIC-TEST-2027"
 }

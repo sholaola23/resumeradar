@@ -397,3 +397,87 @@ test.describe('Ranked fixes and career-changer mode', () => {
     await expect(top.first()).not.toContainText(/Your CV says/);
   });
 });
+
+// Clinic mode: a private page for a workshop (backend/clinic.py). serve.py
+// opens it with the code in fixtures.json.
+test.describe('Clinic mode', () => {
+  async function enterClinic(page: import('@playwright/test').Page) {
+    await page.goto('/clinic');
+    await page.locator('#clinicCode').fill(fixtures.clinic_code.toLowerCase());
+    await page.locator('#codeBtn').click();
+    await expect(page.locator('#scanForm')).toBeVisible();
+  }
+
+  test('a wrong code is refused, the right one opens the form', async ({ page, guard }) => {
+    guard.allowConsole.push(/status of 403/);
+    await page.goto('/clinic');
+    await expect(page.locator('#privacyLine')).toContainText("We don't keep your CV.");
+    await checkPage(page, 'clinic code');
+    await page.locator('#clinicCode').fill('WRONG-CODE');
+    await page.locator('#codeBtn').click();
+    await expect(page.locator('#codeError')).toContainText("isn't right");
+    await expect(page.locator('#scanForm')).toBeHidden();
+    await page.locator('#clinicCode').fill(fixtures.clinic_code);
+    await page.locator('#codeBtn').click();
+    await expect(page.locator('#scanForm')).toBeVisible();
+    // The device cookie keeps it open on reload.
+    await page.reload();
+    await expect(page.locator('#scanForm')).toBeVisible();
+    await expect(page.locator('#codeStep')).toBeHidden();
+  });
+
+  test('scan, then a Canva-ready version with copy buttons', async ({ page }) => {
+    await enterClinic(page);
+    await page.locator('input[name=role][value=ba]').check();
+    await page.locator('#jobDescription').fill(fixtures.job_description);
+    await page.locator('#resumeText').fill(fixtures.cv_text);
+    await page.locator('#scanBtn').click();
+    await expect(page.locator('#results')).toBeVisible();
+    await expect(page.locator('#scoreValue')).toHaveText(/\d+%|Not scored/);
+    await expect(page.locator('#aiSummary')).toContainText('Sample reply from the user check');
+    await expect(page.locator('#fixList li').first()).toBeVisible();
+    await checkPage(page, 'clinic results');
+    await page.locator('#rewriteBtn').click();
+    await expect(page.locator('#rewrite')).toBeVisible();
+    await expect(page.locator('#rewrite pre').first()).toContainText('Sample reply from the user check');
+    await page.getByRole('button', { name: 'Copy skills' }).click();
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toContain('Power BI');
+    await checkPage(page, 'clinic Canva-ready');
+    // Clinic mode saves nothing in the browser.
+    expect(await page.evaluate(() => localStorage.length)).toBe(0);
+  });
+
+  test('sample advert, tips and the fallback prompt', async ({ page }) => {
+    await enterClinic(page);
+    await page.locator('input[name=role][value=security]').check();
+    await page.locator('#sampleBtn').click();
+    await expect(page.locator('#jobDescription')).toHaveValue(/SAMPLE ADVERT.*ISO\/IEC 27001/);
+    await page.locator('#tipsPanel summary').click();
+    await expect(page.locator('#tipsPanel')).toContainText('Placeholder Keep it to two pages');
+    await expect(page.locator('#tipsPanel')).toContainText('Confirmed Use a clear file name');
+    await page.locator('#fallback summary').click();
+    await page.locator('#copyPrompt').click();
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toContain('Do not invent any experience');
+    await checkPage(page, 'clinic tips and fallback');
+  });
+
+  test('with the AI down the scan still answers with rule-based tips', async ({ page }) => {
+    await page.request.post('/__user-check/ai/down');
+    await enterClinic(page);
+    await page.locator('#jobDescription').fill(fixtures.job_description);
+    await page.locator('#resumeText').fill(fixtures.cv_text);
+    await page.locator('#scanBtn').click();
+    await expect(page.locator('#results')).toBeVisible();
+    await expect(page.locator('#aiNote')).toContainText('rule-based');
+    await expect(page.locator('#fixList li').first()).toBeVisible();
+  });
+
+  test('the clinic is not linked from the public site', async ({ page }) => {
+    for (const path of ['/', '/privacy', '/robots.txt', '/sitemap.xml']) {
+      const body = await (await page.request.get(path)).text();
+      expect(body, path).not.toContain('/clinic');
+    }
+    const res = await page.request.get('/clinic');
+    expect(res.headers()['x-robots-tag']).toBe('noindex, nofollow');
+  });
+});

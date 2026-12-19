@@ -162,7 +162,15 @@ os.environ.update({
     'PUBLIC_BASE_URL': f'http://127.0.0.1:{PORT}',
     'FLASK_ENV': 'production',
     'REDIS_URL': _start_redis(),
+    # Clinic mode open for the whole run (code in fixtures.json).
+    'CLINIC_OPENS': '2000-01-01T00:00+00:00',
+    'CLINIC_CLOSES': '2999-01-01T00:00+00:00',
+    'CLINIC_TIPS': 'Keep it to two pages\n+Use a clear file name',
 })
+with open(os.path.join(HERE, 'fixtures.json'), encoding='utf-8') as _fh:
+    os.environ['CLINIC_ACCESS_CODE'] = json.load(_fh)['clinic_code']
+for name in ('CLINIC_PEAK_COST_LIMIT_USD', 'CLINIC_PEAK_UNTIL', 'CLINIC_DAILY_COST_LIMIT_USD'):
+    os.environ.pop(name, None)
 for name in ('STRIPE_SECRET_KEY', 'STRIPE_PRICE_ID', 'PAYSTACK_SECRET_KEY', 'RENDER'):
     os.environ.pop(name, None)
 
@@ -196,6 +204,8 @@ class _Messages:
         prompt = messages[0]['content'] if messages else ''
         if 'cover_letter_points' in prompt:
             return _Message(SCAN_REPLY)
+        if 'CV design template' in prompt:
+            return _Message(json.dumps(FIXTURES['fake_ai']['clinic_rewrite']))
         if 'cover letter' in prompt.lower():
             return _Message(FIXTURES['fake_ai']['cover_letter'])
         if 'bullet' in prompt.lower():
@@ -312,11 +322,12 @@ def _ai_mode(mode):
     if mode not in ('ok', 'down', 'budget-spent'):
         return jsonify({'error': 'unknown mode'}), 400
     AI_STATE['mode'] = 'down' if mode == 'down' else 'ok'
-    cost_key = f'{ai_budget._COST_PREFIX}{ai_budget._today_key()}'
-    if mode == 'budget-spent':
-        resumeradar._redis_client.set(cost_key, str(ai_budget._get_cost_limit() + 1), ex=ai_budget._DAY_TTL)
-    else:
-        resumeradar._redis_client.delete(cost_key)
+    for pool in (ai_budget.PUBLIC, ai_budget.CLINIC):
+        cost_key = f'{pool.cost_prefix}{ai_budget._today_key()}'
+        if mode == 'budget-spent':
+            resumeradar._redis_client.set(cost_key, str(pool.cost_limit() + 1), ex=ai_budget._DAY_TTL)
+        else:
+            resumeradar._redis_client.delete(cost_key)
     return jsonify({'ai': mode})
 
 

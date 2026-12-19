@@ -4,6 +4,7 @@ A tool that helps job seekers optimize their resumes for ATS systems.
 Built by Olushola Oladipupo
 """
 
+import io
 import os
 import time
 import posixpath
@@ -17,7 +18,7 @@ from concurrent.futures import ThreadPoolExecutor
 import html as html_module
 import re as re_module
 from datetime import datetime, timezone, timedelta
-from flask import Flask, request, jsonify, render_template, send_from_directory, Response, abort
+from flask import Flask, request, jsonify, render_template, send_from_directory, Response, abort, make_response
 from flask_cors import CORS
 from flask_limiter import Limiter
 from dotenv import load_dotenv
@@ -29,7 +30,7 @@ from backend.resume_parser import parse_resume
 from backend.fix_ranker import rank_fixes
 from backend.transferable_skills import find_bridges
 from backend.keyword_engine import extract_keywords_from_text, calculate_match, analyze_ats_formatting, calculate_recruiter_tips_score, analyze_requirements, locate_job_terms, keyword_display_map, explain_match
-from backend.ai_analyzer import get_ai_suggestions, generate_cover_letter, enhance_bullet_point, generate_resume_summary, FROM_CACHE
+from backend.ai_analyzer import get_ai_suggestions, generate_cover_letter, enhance_bullet_point, generate_resume_summary, generate_clinic_rewrite, FROM_CACHE
 from backend.report_generator import generate_pdf_report
 from backend.score_format import whole_percent
 from backend import report_signing
@@ -58,6 +59,7 @@ from backend import ai_ratelimit
 from backend import bundle_credits
 from backend import funnel_metrics
 from backend import feedback
+from backend import clinic
 
 # Load environment variables (override=True ensures .env values take priority)
 load_dotenv(override=True)
@@ -252,6 +254,7 @@ ai_cache.init(_redis_client)
 ai_budget.init(_ai_redis_client)
 ai_metrics.init(_redis_client)
 ai_ratelimit.init(_redis_client)
+clinic.init(_redis_client)
 bundle_credits.init(_redis_client)
 funnel_metrics.init(_redis_client)
 feedback.init(_redis_client)
@@ -3532,6 +3535,195 @@ def _origin_allowed(origin_or_referer):
     return candidate in allowed_origins
 
 
+# ============================================================
+# CLINIC MODE (backend/clinic.py)
+# ============================================================
+# A private page for a live workshop: opened with an access code, only
+# between CLINIC_OPENS and CLINIC_CLOSES, and the normal 404 at any other
+# time. Not linked, not in the sitemap or robots.txt, noindex. Keeps less than
+# the public site: no AI cache, no email, no history; limits are per device.
+
+CLINIC_REENTER_MESSAGE = "Please enter the clinic code again."
+CLINIC_BUSY_MESSAGE = "The clinic is busy. You're in the queue; trying again in a moment."
+
+
+def _clinic_device():
+    return clinic.device_from_token(request.cookies.get(clinic.COOKIE_NAME))
+
+
+def _clinic_private(response):
+    response.headers['X-Robots-Tag'] = 'noindex, nofollow'
+    response.headers['Cache-Control'] = 'no-store, max-age=0'
+    return response
+
+
+def _clinic_json(payload, status=200):
+    return _clinic_private(make_response(jsonify(payload), status))
+
+
+@app.route('/clinic')
+@limiter.exempt
+def clinic_page():
+    if not clinic.is_open():
+        abort(404)
+    page = render_template(
+        'clinic.html',
+        entered=_clinic_device() is not None,
+        roles=clinic.ROLES,
+        tips=clinic.tips(),
+        daily_scans=clinic.DAILY_LIMITS["scan"],
+        daily_rewrites=clinic.DAILY_LIMITS["rewrite"],
+        max_jd=MAX_JOB_DESCRIPTION_CHARS,
+        max_cv=MAX_RESUME_CHARS,
+    )
+    return _clinic_private(make_response(page))
+
+
+@app.route('/api/clinic/enter', methods=['POST'])
+# Counts only wrong codes, so a room entering the right code on one Wi-Fi
+# address is never blocked.
+@limiter.limit("40 per 10 minutes", deduct_when=lambda response: response.status_code == 403)
+def clinic_enter():
+    if not clinic.is_open():
+        abort(404)
+    data = request.get_json(silent=True) or {}
+    if not clinic.code_matches(data.get('code')):
+        return _clinic_json({"error": "That code isn't right. Check the screen and try again."}, 403)
+    token, expires = clinic.new_device_token()
+    if not token:
+        abort(404)
+    response = _clinic_json({"success": True})
+    response.set_cookie(clinic.COOKIE_NAME, token, expires=expires, path='/',
+                        secure=not app.debug, httponly=True, samesite='Lax')
+    return response
+
+
+def _clinic_limit_message(kind):
+    if kind == "scan":
+        return (f"You've used today's {clinic.DAILY_LIMITS['scan']} checks on this device. "
+                "Use the prompt below in any free AI chat tool, or come back tomorrow.")
+    return (f"You've used today's {clinic.DAILY_LIMITS['rewrite']} Canva-ready versions on this device. "
+            "Come back tomorrow, or use the prompt below.")
+
+
+@app.route('/api/clinic/scan', methods=['POST'])
+@limiter.limit("600 per hour")
+def clinic_scan():
+    if not clinic.is_open():
+        abort(404)
+    device = _clinic_device()
+    if not device:
+        return _clinic_json({"error": CLINIC_REENTER_MESSAGE, "reenter": True}, 401)
+    try:
+        job_description = request.form.get('job_description', '').strip()
+        if not job_description or len(job_description.split()) < 10:
+            return _clinic_json({"error": "Please paste the full job advert."}, 400)
+        if len(job_description) > MAX_JOB_DESCRIPTION_CHARS:
+            return _clinic_json({"error": f"The job advert is too long (up to {MAX_JOB_DESCRIPTION_CHARS:,} characters)."}, 400)
+        role = clinic.ROLES.get(request.form.get('role', ''))
+
+        resume_text = request.form.get('resume_text', '').strip()
+        resume_file = request.files.get('resume_file')
+        if resume_file and resume_file.filename:
+            if not allowed_file(resume_file.filename):
+                return _clinic_json({"error": "Please upload a PDF or DOCX file."}, 400)
+            # Read into memory: clinic mode never writes a CV to disk.
+            # MAX_CONTENT_LENGTH (5 MB) bounds the size.
+            file_type = resume_file.filename.rsplit('.', 1)[1].lower()
+            parse_result = parse_resume(file_path=io.BytesIO(resume_file.read()), file_type=file_type)
+        elif resume_text:
+            if len(resume_text) > MAX_RESUME_CHARS:
+                return _clinic_json({"error": f"Your CV text is too long (up to {MAX_RESUME_CHARS:,} characters)."}, 400)
+            parse_result = parse_resume(pasted_text=resume_text)
+        else:
+            return _clinic_json({"error": "Please paste your CV or choose a file."}, 400)
+        if parse_result["error"]:
+            return _clinic_json({"error": parse_result["error"]}, 400)
+        # Contact details are removed before anything else sees the text, but
+        # the formatting check (local, rule-based) reads the original, so it
+        # doesn't tell people to add details they had.
+        cv_text = clinic.remove_identifiers(parse_result["text"])
+        if len(cv_text) > MAX_RESUME_CHARS:
+            return _clinic_json({"error": "That file holds more text than a CV usually does. Please paste just your CV."}, 400)
+
+        use = clinic.take("scan", device)
+        if not use:
+            return _clinic_json({"error": _clinic_limit_message("scan"), "limit": True}, 429)
+
+        resume_keywords = extract_keywords_from_text(cv_text)
+        job_keywords = extract_keywords_from_text(job_description, strict=True)
+        match_results = calculate_match(resume_keywords, job_keywords)
+        match_results['priority_recommendations'] = analyze_requirements(cv_text, job_description, match_results)
+        ats_check = analyze_ats_formatting(parse_result["text"])
+        recruiter_tips = calculate_recruiter_tips_score(cv_text, job_description)
+        bridges = find_bridges(cv_text, match_results, match_results['priority_recommendations'])
+        ranked_fixes = rank_fixes(match_results['priority_recommendations'], resume_keywords, job_keywords,
+                                  match_results, ats_check, recruiter_tips, bridges=bridges)
+
+        with clinic.ai_slot() as slot:
+            if not slot.ok:
+                clinic.give_back(use)
+                return _clinic_json({"error": CLINIC_BUSY_MESSAGE, "busy": True}, 503)
+            ai = get_ai_suggestions(cv_text, job_description, match_results, clinic=True, role=role)
+        if ai.get("api_error"):
+            clinic.give_back(use)
+
+        _increment_scan_count()
+        return _clinic_json({
+            "success": True,
+            "match_score": match_results["overall_score"],
+            "score_status": match_results["score_status"],
+            "score_explanation": match_results["score_explanation"],
+            "matched_keywords": match_results["matched_keywords"],
+            "missing_keywords": match_results["missing_keywords"],
+            "keyword_display": keyword_display_map(match_results["matched_keywords"], match_results["missing_keywords"]),
+            "ranked_fixes": ranked_fixes[:6],
+            "ai_suggestions": {k: ai.get(k) for k in (
+                "summary", "strengths", "critical_improvements", "keyword_suggestions",
+                "quick_wins", "ai_powered", "api_error")},
+            # The CV text with identifiers removed, for the Canva-ready step.
+            "resume_text": cv_text,
+        })
+    except Exception as e:
+        print(f"Clinic scan error: {log_safe.describe(e)}")
+        return _clinic_json({"error": "Something went wrong. Please try again."}, 500)
+
+
+@app.route('/api/clinic/rewrite', methods=['POST'])
+@limiter.limit("300 per hour")
+def clinic_rewrite():
+    if not clinic.is_open():
+        abort(404)
+    device = _clinic_device()
+    if not device:
+        return _clinic_json({"error": CLINIC_REENTER_MESSAGE, "reenter": True}, 401)
+    try:
+        data = request.get_json(silent=True) or {}
+        resume_text = clinic.remove_identifiers(str(data.get('resume_text') or '').strip())
+        job_description = str(data.get('job_description') or '').strip()
+        if len(resume_text) < 50 or len(resume_text) > MAX_RESUME_CHARS:
+            return _clinic_json({"error": "Please check your CV first."}, 400)
+        if len(job_description.split()) < 10 or len(job_description) > MAX_JOB_DESCRIPTION_CHARS:
+            return _clinic_json({"error": "Please paste the full job advert."}, 400)
+        role = clinic.ROLES.get(str(data.get('role') or ''))
+
+        use = clinic.take("rewrite", device)
+        if not use:
+            return _clinic_json({"error": _clinic_limit_message("rewrite"), "limit": True}, 429)
+        with clinic.ai_slot() as slot:
+            if not slot.ok:
+                clinic.give_back(use)
+                return _clinic_json({"error": CLINIC_BUSY_MESSAGE, "busy": True}, 503)
+            result = generate_clinic_rewrite(resume_text, job_description, role)
+        if "error" in result:
+            clinic.give_back(use)
+            return _clinic_json(result, 503)
+        return _clinic_json(result)
+    except Exception as e:
+        print(f"Clinic rewrite error: {log_safe.describe(e)}")
+        return _clinic_json({"error": "Something went wrong. Please try again."}, 500)
+
+
 @app.route('/api/event', methods=['POST'])
 @limiter.limit("60 per hour")
 def track_client_event():
@@ -3689,7 +3881,10 @@ def admin_ai_metrics():
                 totals[field] = totals.get(field, 0) + (value or 0)
         tools[tool] = {"totals": totals, "by_date": by_date}
 
-    resp = jsonify({"dates": dates, "tools": tools})
+    resp = jsonify({"dates": dates, "tools": tools,
+                    # Today's spend in each pool (clinic mode has its own).
+                    "budget_today": {"public": ai_budget.get_daily_usage(),
+                                     "clinic": ai_budget.get_daily_usage(ai_budget.CLINIC)}})
     resp.headers['Cache-Control'] = 'no-store'
     return resp, 200
 

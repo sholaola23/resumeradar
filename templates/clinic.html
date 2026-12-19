@@ -1,0 +1,145 @@
+<!DOCTYPE html>
+<html lang="en-GB">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="robots" content="noindex, nofollow">
+    <meta name="referrer" content="no-referrer">
+    <title>CV clinic | ResumeRadar</title>
+    <link rel="icon" href="/static/favicon.ico" sizes="any">
+    <link rel="stylesheet" href="/static/css/clinic.css?v=1">
+</head>
+<body>
+<header class="top">
+    <span class="brand">ResumeRadar</span> <span class="tag">CV clinic</span>
+</header>
+<main id="main">
+    <h1>Match your CV to one job</h1>
+    <p class="privacy" id="privacyLine"><strong>We don't keep your CV.</strong> It is sent once to our AI provider to write your suggestions, and they delete it within 30 days. Remove your address, date of birth, photo and ID card or passport number before you start.</p>
+
+    <section id="codeStep" class="card" {% if entered %}hidden{% endif %}>
+        <form id="codeForm" novalidate>
+            <label for="clinicCode">Clinic code</label>
+            <p class="hint" id="codeHint">Your trainer shows it on the screen.</p>
+            <div class="row">
+                <input id="clinicCode" name="code" type="text" autocomplete="off" autocapitalize="characters" spellcheck="false" aria-describedby="codeHint codeError" required>
+                <button type="submit" id="codeBtn">Start</button>
+            </div>
+            <p class="error" id="codeError" role="alert" hidden></p>
+        </form>
+    </section>
+
+    <section id="scanStep" {% if not entered %}hidden{% endif %}>
+        <form id="scanForm" class="card" novalidate>
+            <fieldset class="roles">
+                <legend>1. Which kind of role? <span class="hint">(optional)</span></legend>
+                {% for key, label in roles.items() %}
+                <label class="chip"><input type="radio" name="role" value="{{ key }}"> {{ label }}</label>
+                {% endfor %}
+            </fieldset>
+
+            <label for="jobDescription">2. Paste the job advert</label>
+            <p class="hint" id="jdHint">Copy the whole advert from the job site. <button type="button" class="link" id="sampleBtn">No advert yet? Use a sample</button></p>
+            <textarea id="jobDescription" name="job_description" rows="6" maxlength="{{ max_jd }}" aria-describedby="jdHint" required></textarea>
+
+            <label for="resumeText">3. Paste your CV</label>
+            <p class="hint" id="cvHint">Paste the text, or choose a PDF or Word file instead.</p>
+            <textarea id="resumeText" name="resume_text" rows="6" maxlength="{{ max_cv }}" aria-describedby="cvHint"></textarea>
+            <label class="file" for="resumeFile">Or choose a file (PDF or DOCX, up to 5 MB)</label>
+            <input id="resumeFile" name="resume_file" type="file" accept=".pdf,.docx">
+
+            <button type="submit" id="scanBtn" class="primary">Check my CV</button>
+            <p class="hint">Up to {{ daily_scans }} checks a day on each device.</p>
+        </form>
+
+        <div id="progress" class="card" role="status" aria-live="polite" hidden>
+            <p id="progressText">Sending…</p>
+            <ol class="steps">
+                <li data-step="0">Sending your CV</li>
+                <li data-step="1">Comparing it with the job</li>
+                <li data-step="2">Writing suggestions</li>
+            </ol>
+            <p class="hint">This can take up to a minute on a slow connection. Keep this page open.</p>
+        </div>
+
+        <div id="scanError" class="card error-card" role="alert" tabindex="-1" hidden>
+            <p id="scanErrorText"></p>
+            <button type="button" id="retryBtn" class="primary" hidden>Try again</button>
+        </div>
+
+        <section id="results" hidden aria-labelledby="resultsTitle">
+            <h2 id="resultsTitle" tabindex="-1">Your result</h2>
+            <div class="card">
+                <p class="score"><span id="scoreValue"></span> <span class="hint">keyword match estimate</span></p>
+                <p class="hint" id="scoreNote"></p>
+                <p id="aiSummary"></p>
+                <p class="hint" id="aiNote" hidden></p>
+            </div>
+            <div class="card">
+                <h3>Fix these first</h3>
+                <ol id="fixList"></ol>
+            </div>
+            <div class="card" id="missingCard">
+                <h3>In the advert, not in your CV</h3>
+                <p class="hint">Add one only if it is true for you.</p>
+                <ul id="missingList" class="pills"></ul>
+            </div>
+            <div class="card" id="winsCard">
+                <h3>Quick wins</h3>
+                <ul id="winsList"></ul>
+            </div>
+            <div class="card">
+                <h3>Ready to put it into a Canva template?</h3>
+                <p class="hint">We lay your CV out in sections for this job, using only what your CV says. Up to {{ daily_rewrites }} a day.</p>
+                <button type="button" id="rewriteBtn" class="primary">Make a Canva-ready version</button>
+                <p id="rewriteStatus" role="status" aria-live="polite"></p>
+                <div id="rewrite" hidden></div>
+            </div>
+            <button type="button" id="againBtn">Check another job</button>
+        </section>
+    </section>
+
+    <details class="card" id="tipsPanel">
+        <summary>Local CV tips</summary>
+        {% if tips %}
+        <ul class="tips">
+            {% for tip in tips %}
+            <li>{% if tip.confirmed %}<span class="ok">Confirmed</span>{% else %}<span class="pending">Placeholder</span>{% endif %} {{ tip.text }}</li>
+            {% endfor %}
+        </ul>
+        {% else %}
+        <p>Tips are on their way from our recruiter session.</p>
+        {% endif %}
+        <p class="hint">Tips marked Placeholder are waiting for a local recruiter to confirm them.</p>
+    </details>
+
+    <details class="card" id="fallback">
+        <summary>Site not working? Use this prompt in any free AI chat tool</summary>
+        <p>Take your address, phone number, date of birth, photo and ID card or passport number out of your CV first.</p>
+        <button type="button" id="copyPrompt">Copy the prompt</button> <span id="copyPromptStatus" role="status"></span>
+        <pre id="fallbackPrompt">I want to tailor my CV to one job. My CV and the job advert are below.
+
+Rules: use only facts from my CV. Do not invent any experience, skills, qualifications, numbers or dates. If the advert asks for something my CV does not show, list it as a gap. Do not add it.
+
+1. List the 10 most important skills or requirements in the job advert. For each, say whether my CV shows it: yes, partly or no.
+2. Give me the 5 changes that would most improve my CV for this job, most important first.
+3. Rewrite my CV in these sections, each under a plain heading so I can copy it into a CV template. Leave out my contact details.
+   - Summary (3 sentences)
+   - Skills (up to 12)
+   - Experience (for each role, 3 to 5 bullet points that start with an action verb, with results where my CV gives them)
+   - Education
+4. List questions I should answer to fill any gaps honestly.
+
+Use British English and plain language.
+
+MY CV (with my address, phone number, date of birth, photo and ID card or passport number removed):
+[paste your CV here]
+
+JOB ADVERT:
+[paste the job advert here]</pre>
+    </details>
+    <p class="hint foot">The score is a keyword match estimate against this advert, not an employer's score. It can't promise an interview.</p>
+</main>
+<script src="/static/js/clinic.js?v=1"></script>
+</body>
+</html>

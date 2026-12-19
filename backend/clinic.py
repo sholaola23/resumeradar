@@ -1,0 +1,307 @@
+"""
+Clinic mode: a private, time-boxed copy of the CV check for a live workshop.
+
+It opens at /clinic only while an access code is set and the current time is
+inside the window, and returns the normal 404 otherwise. Everything is set on
+Render, never in the repo:
+
+    CLINIC_ACCESS_CODE   the code people type (6+ characters)
+    CLINIC_OPENS         start, ISO 8601 with offset, e.g. 2027-01-17T00:00+08:00
+    CLINIC_CLOSES        end (exclusive), same format
+    CLINIC_TIPS          optional tips, one per line; a line starting with "+"
+                         is confirmed, any other line shows as a placeholder
+
+Clinic mode keeps less than the public site: no AI cache, no stored text, and
+only counters in Redis (a hash of a random device id, daily counts). Limits are
+counted per device (a signed cookie), not per IP address, because a whole room
+on one Wi-Fi shares an IP. AI spend comes from its own pool in ai_budget.
+"""
+
+import hashlib
+import hmac
+import os
+import re
+import secrets
+import threading
+from datetime import datetime, timezone
+
+COOKIE_NAME = "rr_clinic"
+
+# Per device, per UTC day.
+DAILY_LIMITS = {"scan": 10, "rewrite": 3}
+# Per code, per UTC day: a backstop if the code is shared widely.
+CODE_DAILY_SCAN_LIMIT = 500
+
+# Clinic AI calls in flight at once, per gunicorn worker (3 workers on Render,
+# so 9 in all), so a room of people can't take all 12 request slots from the
+# public site. A request waits only briefly for a slot, then gets a 503 "busy"
+# and the page retries a few seconds later: waiting longer would hold a
+# request slot doing nothing.
+AI_SLOTS_PER_WORKER = 3
+AI_SLOT_WAIT_SECONDS = 2
+
+_MIN_CODE_LENGTH = 6
+_COUNT_PREFIX = "resumeradar:clinic:"
+_DAY_TTL = 86400
+
+_redis = None
+_slots = threading.BoundedSemaphore(AI_SLOTS_PER_WORKER)
+_process_key = None
+
+
+def init(redis_client):
+    global _redis
+    _redis = redis_client
+
+
+# ---------------------------------------------------------------------------
+# Window and code
+# ---------------------------------------------------------------------------
+def _parse_time(value):
+    """An ISO 8601 time; one with no offset is taken as UTC. None if unreadable."""
+    try:
+        when = datetime.fromisoformat((value or "").strip())
+    except ValueError:
+        return None
+    if when.tzinfo is None:
+        when = when.replace(tzinfo=timezone.utc)
+    return when
+
+
+def _code():
+    code = (os.getenv("CLINIC_ACCESS_CODE") or "").strip()
+    return code if len(code) >= _MIN_CODE_LENGTH else ""
+
+
+def closes_at():
+    return _parse_time(os.getenv("CLINIC_CLOSES"))
+
+
+def is_open(now=None):
+    """True only with a code set and now inside [CLINIC_OPENS, CLINIC_CLOSES).
+    Anything missing or unreadable means closed."""
+    if not _code():
+        return False
+    opens, closes = _parse_time(os.getenv("CLINIC_OPENS")), closes_at()
+    if opens is None or closes is None:
+        return False
+    now = now or datetime.now(timezone.utc)
+    return opens <= now < closes
+
+
+def _normalise_code(value):
+    return re.sub(r"\s+", "", str(value or "")).upper()
+
+
+def code_matches(attempt):
+    code = _code()
+    if not code:
+        return False
+    return hmac.compare_digest(_normalise_code(attempt).encode("utf-8"),
+                               _normalise_code(code).encode("utf-8"))
+
+
+# ---------------------------------------------------------------------------
+# Device cookie
+# ---------------------------------------------------------------------------
+def _key():
+    global _process_key
+    secret = os.getenv("FLASK_SECRET_KEY") or os.getenv("AUDIT_HMAC_SECRET")
+    if not secret:
+        # Local runs only; production sets FLASK_SECRET_KEY (see report_signing).
+        if _process_key is None:
+            _process_key = secrets.token_bytes(32)
+        return _process_key
+    return hmac.new(secret.encode("utf-8"), b"resumeradar-clinic-device-v1", hashlib.sha256).digest()
+
+
+def _sign(device_id, expires, code):
+    # The code is part of the signature, so changing CLINIC_ACCESS_CODE
+    # signs every existing device out.
+    msg = f"{device_id}.{expires}.{_normalise_code(code)}".encode("utf-8")
+    return hmac.new(_key(), msg, hashlib.sha256).hexdigest()
+
+
+def new_device_token(now=None):
+    """A fresh signed token for a device that entered the right code, and its
+    expiry (the window's close). None if the clinic is closed."""
+    closes = closes_at()
+    if not is_open(now) or closes is None:
+        return None, None
+    device_id = secrets.token_hex(16)
+    expires = int(closes.timestamp())
+    return f"v1.{device_id}.{expires}.{_sign(device_id, expires, _code())}", expires
+
+
+_TOKEN_RE = re.compile(r"v1\.([0-9a-f]{32})\.([0-9]{1,12})\.([0-9a-f]{64})", re.ASCII)
+
+
+def device_from_token(token, now=None):
+    """The device id from a valid, unexpired token while the clinic is open,
+    else None."""
+    if not is_open(now):
+        return None
+    match = _TOKEN_RE.fullmatch(token or "")
+    if not match:
+        return None
+    device_id, expires, sig = match.group(1), int(match.group(2)), match.group(3)
+    now_ts = (now or datetime.now(timezone.utc)).timestamp()
+    if expires <= now_ts:
+        return None
+    if not hmac.compare_digest(sig, _sign(device_id, expires, _code())):
+        return None
+    return device_id
+
+
+# ---------------------------------------------------------------------------
+# Daily counts
+# ---------------------------------------------------------------------------
+def _redis_expected():
+    return bool(os.getenv("REDIS_URL") or os.getenv("RENDER"))
+
+
+def _day():
+    return datetime.now(timezone.utc).strftime("%Y-%m-%d")
+
+
+def _device_hash(device_id):
+    return hmac.new(_key(), device_id.encode("utf-8"), hashlib.sha256).hexdigest()[:32]
+
+
+class Use:
+    """One counted go, so it can be given back when nothing was spent."""
+
+    def __init__(self, keys):
+        self.keys = keys
+
+
+# Count a go against the device and (for scans) the code, refusing if either
+# is spent. Returns 1 if counted.
+_TAKE_SCRIPT = """
+for i = 1, #KEYS do
+  if tonumber(redis.call('GET', KEYS[i]) or '0') + 1 > tonumber(ARGV[i]) then
+    return 0
+  end
+end
+for i = 1, #KEYS do
+  redis.call('INCR', KEYS[i])
+  redis.call('EXPIRE', KEYS[i], ARGV[#KEYS + 1])
+end
+return 1
+"""
+
+
+def take(kind, device_id):
+    """Count one go of kind ("scan" or "rewrite") for this device today.
+    Returns a Use, or None when a limit is reached or the count can't be
+    checked where Redis is expected (fails closed)."""
+    day = _day()
+    keys = [f"{_COUNT_PREFIX}{kind}:{day}:{_device_hash(device_id)}"]
+    limits = [DAILY_LIMITS[kind]]
+    if kind == "scan":
+        keys.append(f"{_COUNT_PREFIX}code_scans:{day}")
+        limits.append(CODE_DAILY_SCAN_LIMIT)
+    if not _redis:
+        return None if _redis_expected() else Use([])
+    try:
+        ok = _redis.eval(_TAKE_SCRIPT, len(keys), *keys, *[str(n) for n in limits], str(_DAY_TTL))
+        return Use(keys) if int(ok) == 1 else None
+    except Exception:
+        return None
+
+
+def give_back(use):
+    """Return a go that cost nothing (the AI failed or the budget is spent)."""
+    if use is None or not use.keys or not _redis:
+        return
+    try:
+        for key in use.keys:
+            if int(_redis.decr(key)) < 0:
+                _redis.set(key, 0, keepttl=True)
+    except Exception:
+        pass
+
+
+# ---------------------------------------------------------------------------
+# AI slots
+# ---------------------------------------------------------------------------
+class ai_slot:
+    """Context manager: hold one of this worker's clinic AI slots. .ok is
+    False if none came free within AI_SLOT_WAIT_SECONDS."""
+
+    def __init__(self, wait=None):
+        self.wait = AI_SLOT_WAIT_SECONDS if wait is None else wait
+        self.ok = False
+
+    def __enter__(self):
+        self.ok = _slots.acquire(timeout=self.wait)
+        return self
+
+    def __exit__(self, *exc):
+        if self.ok:
+            _slots.release()
+        return False
+
+
+# ---------------------------------------------------------------------------
+# Identifier removal
+# ---------------------------------------------------------------------------
+REMOVED = "[removed]"
+
+_EMAIL_RE = re.compile(r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}")
+# 12-digit ID card numbers (YYMMDD-NN-NNNN, with or without separators).
+_ID_CARD_RE = re.compile(r"(?<!\d)\d{6}[- ]?\d{2}[- ]?\d{4}(?!\d)")
+# Passport-style numbers: one or two capital letters, then 6 to 9 digits.
+_PASSPORT_RE = re.compile(r"(?<![A-Za-z0-9])[A-Z]{1,2}\d{6,9}(?![A-Za-z0-9])")
+# Runs of digits with spaces, dashes, dots or brackets on one line,
+# optionally after "+".
+_PHONE_RE = re.compile(r"(?<![\w+])\+?\(?\d[\d \t().\-]{6,}\d(?!\w)")
+_YEAR_RE = re.compile(r"(?:19|20)\d\d")
+
+
+def _phone_or_keep(match):
+    text = match.group(0)
+    digits = re.sub(r"\D", "", text)
+    if not 9 <= len(digits) <= 15:
+        return text
+    # Date ranges such as "2019 - 2023" or "2018-2020 2021" are all years.
+    groups = re.findall(r"\d+", text)
+    if all(len(g) == 4 and _YEAR_RE.fullmatch(g) for g in groups):
+        return text
+    return REMOVED
+
+
+def remove_identifiers(text):
+    """Remove email addresses, phone numbers, ID card numbers and
+    passport-style numbers from CV text before it goes anywhere else."""
+    if not text:
+        return text
+    text = _EMAIL_RE.sub(REMOVED, text)
+    text = _ID_CARD_RE.sub(REMOVED, text)
+    text = _PASSPORT_RE.sub(REMOVED, text)
+    return _PHONE_RE.sub(_phone_or_keep, text)
+
+
+# ---------------------------------------------------------------------------
+# Page content
+# ---------------------------------------------------------------------------
+ROLES = {
+    "ai": "Entry-level AI or machine learning practitioner",
+    "ba": "Business analyst",
+    "security": "Cybersecurity or ISO 27001 information security role",
+}
+
+
+def tips():
+    """The tips panel, from CLINIC_TIPS: [{"text", "confirmed"}]. Text is
+    escaped by the template."""
+    out = []
+    for line in (os.getenv("CLINIC_TIPS") or "").replace("\\n", "\n").splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        confirmed = line.startswith("+")
+        text = line[1:].strip() if confirmed else line
+        if text:
+            out.append({"text": text[:300], "confirmed": confirmed})
+    return out[:15]
