@@ -270,6 +270,26 @@ class ScanTests(ClinicTestCase):
         self.assertEqual(self.client.post('/api/clinic/rewrite',
                                           json={'resume_text': CV, 'job_description': JD}).status_code, 429)
 
+    def test_entering_again_keeps_the_same_device(self):
+        self.enter()
+        for _ in range(clinic.DAILY_LIMITS['rewrite']):
+            self.client.post('/api/clinic/rewrite', json={'resume_text': CV, 'job_description': JD})
+        r = self.enter()
+        self.assertNotIn('Set-Cookie', r.headers)
+        self.assertEqual(self.client.post('/api/clinic/rewrite',
+                                          json={'resume_text': CV, 'job_description': JD}).status_code, 429)
+
+    def test_rewrites_capped_across_the_code(self):
+        self.enter()
+        with patch.object(clinic, 'CODE_DAILY_REWRITE_LIMIT', 2):
+            for _ in range(2):
+                self.assertEqual(self.client.post('/api/clinic/rewrite',
+                                                  json={'resume_text': CV, 'job_description': JD}).status_code, 200)
+            other = app.test_client()
+            self.enter(other)
+            self.assertEqual(other.post('/api/clinic/rewrite',
+                                        json={'resume_text': CV, 'job_description': JD}).status_code, 429)
+
     def test_busy_returns_503_and_gives_go_back(self):
         self.enter()
         with patch.object(clinic, 'AI_SLOT_WAIT_SECONDS', 0.01):
@@ -330,7 +350,8 @@ class IdentifierTests(unittest.TestCase):
 
     def test_kept(self):
         for text in ('2019 - 2023', 'Jan 2018 - Dec 2020', '2018-2020 2021', 'ISO 27001:2022',
-                     'GPA 3.75', 'Raised 1,200,000', 'Python 3.11', 'AWS', 'team of 12'):
+                     'GPA 3.75', 'Raised 1,200,000', 'Python 3.11', 'AWS', 'team of 12',
+                     '01.2019 - 03.2023', '2019.01 - 2023.03', '85.5 90.2 77.1'):
             self.assertEqual(clinic.remove_identifiers(text), text, text)
 
 

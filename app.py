@@ -3589,6 +3589,10 @@ def clinic_enter():
     data = request.get_json(silent=True) or {}
     if not clinic.code_matches(data.get('code')):
         return _clinic_json({"error": "That code isn't right. Check the screen and try again."}, 403)
+    if _clinic_device():
+        # Already signed in for this code: keep the same device and its
+        # daily counts rather than starting a fresh one.
+        return _clinic_json({"success": True})
     token, expires = clinic.new_device_token()
     if not token:
         abort(404)

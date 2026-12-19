@@ -31,6 +31,10 @@ COOKIE_NAME = "rr_clinic"
 DAILY_LIMITS = {"scan": 10, "rewrite": 3}
 # Per code, per UTC day: a backstop if the code is shared widely.
 CODE_DAILY_SCAN_LIMIT = 500
+# Canva-ready versions across every device on the code in one day. A new
+# device cookie resets the per-device count, so this caps what one person
+# clearing cookies can spend (200 x about $0.025 = $5).
+CODE_DAILY_REWRITE_LIMIT = 200
 
 # Clinic AI calls in flight at once, per gunicorn worker (3 workers on Render,
 # so 9 in all), so a room of people can't take all 12 request slots from the
@@ -201,6 +205,9 @@ def take(kind, device_id):
     if kind == "scan":
         keys.append(f"{_COUNT_PREFIX}code_scans:{day}")
         limits.append(CODE_DAILY_SCAN_LIMIT)
+    else:
+        keys.append(f"{_COUNT_PREFIX}code_rewrites:{day}")
+        limits.append(CODE_DAILY_REWRITE_LIMIT)
     if not _redis:
         return None if _redis_expected() else Use([])
     try:
@@ -264,9 +271,11 @@ def _phone_or_keep(match):
     digits = re.sub(r"\D", "", text)
     if not 9 <= len(digits) <= 15:
         return text
-    # Date ranges such as "2019 - 2023" or "2018-2020 2021" are all years.
+    # Dates such as "2019 - 2023", "01.2019 - 03.2023" or "2019.01" and
+    # lists of scores such as "85.5 90.2" are only years and one- or
+    # two-digit groups. Phone numbers always have a longer group.
     groups = re.findall(r"\d+", text)
-    if all(len(g) == 4 and _YEAR_RE.fullmatch(g) for g in groups):
+    if all(len(g) <= 2 or _YEAR_RE.fullmatch(g) for g in groups):
         return text
     return REMOVED
 

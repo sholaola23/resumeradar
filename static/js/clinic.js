@@ -70,9 +70,11 @@
 
     function openFallback() { $('fallback').open = true; }
 
-    // ---- Requests with a timeout, a queue for "busy", and one automatic retry ----
+    // ---- Requests with a timeout and a queue for "busy". A timeout or a
+    // dropped connection is not retried by itself: the server may already
+    // have counted the go and paid for the AI call, so the person chooses. ----
     function send(url, options, onBusy) {
-        var busyLeft = BUSY_RETRIES, netLeft = 1;
+        var busyLeft = BUSY_RETRIES;
         return new Promise(function (resolve, reject) {
             function attempt() {
                 var ctrl = window.AbortController ? new AbortController() : null;
@@ -91,7 +93,6 @@
                     });
                 }).catch(function () {
                     clearTimeout(timer);
-                    if (netLeft > 0) { netLeft--; setTimeout(attempt, 2000); return; }
                     reject(new Error('network'));
                 });
             }
