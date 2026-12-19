@@ -64,12 +64,24 @@ from backend import clinic
 # Load environment variables (override=True ensures .env values take priority)
 load_dotenv(override=True)
 
+class _Request(Flask.request_class):
+    """Clinic uploads stay in memory. Werkzeug's default spills an upload
+    over 500 KB to a temporary file on disk; MAX_CONTENT_LENGTH (5 MB)
+    bounds the memory this uses. Every other route keeps the default."""
+
+    def _get_file_stream(self, total_content_length, content_type, filename=None, content_length=None):
+        if self.path.startswith('/api/clinic/'):
+            return io.BytesIO()
+        return super()._get_file_stream(total_content_length, content_type, filename, content_length)
+
+
 # Initialize Flask app
 app = Flask(
     __name__,
     template_folder='templates',
     static_folder='static'
 )
+app.request_class = _Request
 app.secret_key = os.getenv('FLASK_SECRET_KEY', secrets.token_hex(32))
 
 # CORS: lock to known production origins. Webhook routes are POST-from-Stripe/

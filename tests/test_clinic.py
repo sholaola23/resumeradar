@@ -235,11 +235,14 @@ class ScanTests(ClinicTestCase):
         doc.save(buf)
         self.enter()
         before = set(os.listdir(app.config['UPLOAD_FOLDER']))
-        with patch('werkzeug.datastructures.FileStorage.save') as save:
+        with patch('werkzeug.datastructures.FileStorage.save') as save, \
+                patch('werkzeug.wrappers.request.default_stream_factory') as spill:
             r = self.client.post('/api/clinic/scan', data={
                 'job_description': JD, 'resume_file': (io.BytesIO(buf.getvalue()), 'cv.docx')})
         self.assertEqual(r.status_code, 200, r.get_json())
         save.assert_not_called()
+        # Werkzeug's default would spool an upload over 500 KB to disk.
+        spill.assert_not_called()
         self.assertEqual(set(os.listdir(app.config['UPLOAD_FOLDER'])), before)
         self.assertNotIn('jane@example.com', self.fake.prompts[-1])
 
