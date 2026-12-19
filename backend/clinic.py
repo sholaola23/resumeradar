@@ -36,14 +36,15 @@ CODE_DAILY_SCAN_LIMIT = 500
 # clearing cookies can spend (200 x about $0.025 = $5).
 CODE_DAILY_REWRITE_LIMIT = 200
 
-# Clinic AI calls in flight at once, per gunicorn worker (3 workers on Render,
-# so 9 in all), so a room of people can't take all 12 request slots from the
-# public site. A request that finds no slot free gets a 503 "busy" at once
-# and the page retries 4 to 9 seconds later. Waiting here would hold one of
-# the worker's 4 request threads doing nothing: a load test of 60 phones
-# showed the public home page stalling for up to 36 seconds with a 2-second
-# wait, and under 10 with none.
-AI_SLOTS_PER_WORKER = 3
+# Clinic AI calls in flight at once, per gunicorn worker (3 workers with 6
+# threads each on Render, so 12 of the 18 request slots), so a room of
+# people always leaves 2 threads per worker for the public site. A request
+# that finds no slot free gets a 503 "busy" at once and the page retries 4
+# to 9 seconds later; waiting here would hold a request thread doing
+# nothing. A load test of a 60-person room (4 scans and 2 Canva versions
+# each) served every request with these settings and the public home page
+# never took over 0.1 s; with 4 threads and 3 slots it stalled for up to 18 s.
+AI_SLOTS_PER_WORKER = 4
 AI_SLOT_WAIT_SECONDS = 0
 
 _MIN_CODE_LENGTH = 6
