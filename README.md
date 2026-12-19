@@ -80,7 +80,7 @@ Every Claude call runs through a cost-guard layer most side projects skip:
 ├── templates/                    # index.html (scan), build.html (CV builder), 404.html
 ├── static/                       # css/, js/ (app.js, builder.js), robots.txt
 ├── tests/qa_suite.py             # 460+ checks incl. multi-threaded double-spend race tests
-├── render.yaml / Procfile        # Render deployment (gunicorn, 3 workers × 4 threads)
+├── render.yaml / Procfile        # Render deployment (gunicorn, 3 workers × 6 threads)
 └── requirements.txt
 ```
 
