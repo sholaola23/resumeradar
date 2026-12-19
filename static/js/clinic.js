@@ -4,7 +4,7 @@
     'use strict';
     var $ = function (id) { return document.getElementById(id); };
     var TIMEOUT_MS = 90000;
-    var BUSY_RETRIES = 8;
+    var BUSY_RETRIES = 20;  // about 2 to 3 minutes in the queue
 
     // Short sample adverts for people who haven't found a job yet. Marked as samples.
     var SAMPLES = {

@@ -38,11 +38,13 @@ CODE_DAILY_REWRITE_LIMIT = 200
 
 # Clinic AI calls in flight at once, per gunicorn worker (3 workers on Render,
 # so 9 in all), so a room of people can't take all 12 request slots from the
-# public site. A request waits only briefly for a slot, then gets a 503 "busy"
-# and the page retries a few seconds later: waiting longer would hold a
-# request slot doing nothing.
+# public site. A request that finds no slot free gets a 503 "busy" at once
+# and the page retries 4 to 9 seconds later. Waiting here would hold one of
+# the worker's 4 request threads doing nothing: a load test of 60 phones
+# showed the public home page stalling for up to 36 seconds with a 2-second
+# wait, and under 10 with none.
 AI_SLOTS_PER_WORKER = 3
-AI_SLOT_WAIT_SECONDS = 2
+AI_SLOT_WAIT_SECONDS = 0
 
 _MIN_CODE_LENGTH = 6
 _COUNT_PREFIX = "resumeradar:clinic:"
