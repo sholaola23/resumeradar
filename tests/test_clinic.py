@@ -58,11 +58,15 @@ class FakeClaude:
     def __init__(self):
         self.prompts = []
         self.messages = self
+        self.rewrite_reply = None
+        self.raise_error = None
 
     def create(self, model=None, max_tokens=None, messages=None, **_):
         prompt = messages[0]['content']
         self.prompts.append(prompt)
-        text = REWRITE_REPLY if 'CV design template' in prompt else SCAN_REPLY
+        if self.raise_error:
+            raise self.raise_error
+        text = (self.rewrite_reply or REWRITE_REPLY) if 'CV design template' in prompt else SCAN_REPLY
         return types.SimpleNamespace(
             content=[types.SimpleNamespace(type='text', text=text)],
             usage=types.SimpleNamespace(input_tokens=1000, output_tokens=500))
@@ -269,6 +273,25 @@ class ScanTests(ClinicTestCase):
             self.client.post('/api/clinic/rewrite', json={'resume_text': CV, 'job_description': JD})
         self.assertEqual(self.client.post('/api/clinic/rewrite',
                                           json={'resume_text': CV, 'job_description': JD}).status_code, 429)
+
+    def test_paid_but_unusable_rewrite_keeps_the_go(self):
+        self.enter()
+        self.fake.rewrite_reply = 'no json here'
+        codes = [self.client.post('/api/clinic/rewrite', json={'resume_text': CV, 'job_description': JD}).status_code
+                 for _ in range(5)]
+        self.assertEqual(codes, [500, 500, 500, 429, 429])
+        self.assertEqual(ai_budget.get_daily_usage(ai_budget.CLINIC)['calls'], 3)
+        self.assertTrue(app_module._clinic_counts_towards_ip_limit(app.response_class(status=500)))
+
+    def test_paid_but_failed_scan_keeps_the_go(self):
+        self.enter()
+        self.fake.raise_error = TimeoutError('slow')
+        for _ in range(clinic.DAILY_LIMITS['scan']):
+            r = self.scan()
+            self.assertEqual(r.status_code, 200)
+            self.assertFalse(r.get_json()['ai_suggestions']['ai_powered'])
+            self.assertNotIn('unbilled', r.get_json()['ai_suggestions'])
+        self.assertEqual(self.scan().status_code, 429)
 
     def test_entering_again_keeps_the_same_device(self):
         self.enter()

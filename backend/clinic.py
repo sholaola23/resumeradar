@@ -218,7 +218,8 @@ def take(kind, device_id):
 
 
 def give_back(use):
-    """Return a go that cost nothing (the AI failed or the budget is spent)."""
+    """Return a go that cost nothing: busy, or the budget refused before
+    any AI call was sent."""
     if use is None or not use.keys or not _redis:
         return
     try:

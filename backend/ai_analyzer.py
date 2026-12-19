@@ -240,6 +240,9 @@ Limit: max 3 strengths, max 3 critical_improvements, max 4 keyword_suggestions, 
         if message is None:
             fallback = _get_fallback_suggestions(keyword_results)
             fallback["api_error"] = "AI analysis temporarily unavailable. Showing rule-based suggestions."
+            if clinic:
+                # The budget refused before sending, so nothing was billed.
+                fallback["unbilled"] = True
             return fallback
 
         # Parse the response
@@ -615,11 +618,12 @@ def generate_clinic_rewrite(resume_text, job_description, role=None):
     bullets, education) to paste into a CV template, aimed at one job.
 
     Uses only facts in the CV. Counts against the clinic pool, and nothing
-    is cached. Returns the sections, or {"error": ...}.
+    is cached. Returns the sections, or {"error": ...} with "unbilled": True
+    only when nothing was sent (no key, or the budget refused).
     """
     api_key = os.getenv("ANTHROPIC_API_KEY")
     if not api_key or api_key == "your-anthropic-api-key-here":
-        return {"error": CLINIC_REWRITE_UNAVAILABLE}
+        return {"error": CLINIC_REWRITE_UNAVAILABLE, "unbilled": True}
 
     model = MODEL_FREE
     if ai_budget.spent_fraction(ai_budget.CLINIC) >= FREE_ECONOMY_THRESHOLD:
@@ -656,7 +660,7 @@ Respond with ONLY valid JSON, no other text:
             pool=ai_budget.CLINIC,
         )
         if message is None:
-            return {"error": ai_budget.BUDGET_EXCEEDED_MESSAGE}
+            return {"error": ai_budget.BUDGET_EXCEEDED_MESSAGE, "unbilled": True}
         text = first_text(message)
         start, end = text.find("{"), text.rfind("}")
         try:

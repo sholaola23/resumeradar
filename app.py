@@ -3552,8 +3552,10 @@ def _clinic_device():
 
 
 def _clinic_counts_towards_ip_limit(response):
-    # A room shares one IP. Busy (503), signed-out (401) and per-device
-    # limit (429) answers did no work, so they don't use up the room's limit.
+    # A room shares one IP. Signed-out (401), per-device limit (429) and
+    # 503 answers (busy, or the budget refused before sending) made no AI
+    # call, so they don't use up the room's limit. A paid call that failed
+    # answers 500 and counts.
     return response.status_code not in (401, 429, 503)
 
 
@@ -3675,7 +3677,9 @@ def clinic_scan():
                 clinic.give_back(use)
                 return _clinic_json({"error": CLINIC_BUSY_MESSAGE, "busy": True}, 503)
             ai = get_ai_suggestions(cv_text, job_description, match_results, clinic=True, role=role)
-        if ai.get("api_error"):
+        if ai.pop("unbilled", False):
+            # Only a call that was never sent gives the go back. A paid call
+            # that failed keeps it, or failures could be repeated for free.
             clinic.give_back(use)
 
         _increment_scan_count()
@@ -3726,8 +3730,11 @@ def clinic_rewrite():
                 return _clinic_json({"error": CLINIC_BUSY_MESSAGE, "busy": True}, 503)
             result = generate_clinic_rewrite(resume_text, job_description, role)
         if "error" in result:
-            clinic.give_back(use)
-            return _clinic_json(result, 503)
+            if result.pop("unbilled", False):
+                clinic.give_back(use)
+                return _clinic_json(result, 503)
+            # Paid for but unusable: keep the go and count it per IP too.
+            return _clinic_json(result, 500)
         return _clinic_json(result)
     except Exception as e:
         print(f"Clinic rewrite error: {log_safe.describe(e)}")
