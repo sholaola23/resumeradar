@@ -255,15 +255,30 @@ class ai_slot:
 # ---------------------------------------------------------------------------
 REMOVED = "[removed]"
 
-_EMAIL_RE = re.compile(r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}")
-# 12-digit ID card numbers (YYMMDD-NN-NNNN, with or without separators).
-_ID_CARD_RE = re.compile(r"(?<!\d)\d{6}[- ]?\d{2}[- ]?\d{4}(?!\d)")
-# Passport-style numbers: one or two capital letters, then 6 to 9 digits.
-_PASSPORT_RE = re.compile(r"(?<![A-Za-z0-9])[A-Z]{1,2}\d{6,9}(?![A-Za-z0-9])")
+_EMAIL_RE = re.compile(r"[A-Za-z0-9._%+'\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}")
+# 12-digit national ID numbers (NNNNNN-NN-NNNN, with or without separators).
+_ID_CARD_RE = re.compile(r"(?<![\d+])\d{6}[- ]?\d{2}[- ]?\d{4}(?!\d)")
+# Passport-style numbers: one or two letters, then 6 to 9 digits. Capitals
+# may have a space or dash before the digits ("P 12345678"); lower case
+# only joined ("a12345678"), so ordinary words before a number are kept.
+_PASSPORT_RE = re.compile(
+    r"(?<![A-Za-z0-9])(?:[A-Z]{1,2}[- ]?|[a-z]{1,2})\d{6,9}(?![A-Za-z0-9])")
+# A number after a label such as "Passport No:" or "NRIC", whatever its
+# layout. The label is kept and the number removed.
+_LABELLED_ID_RE = re.compile(
+    r"(?i)(\b(?:passport|nric|ic|nin|id)(?:\s*(?:no\.?|number|num|#))?\s*[:.#\-]?\s*)"
+    r"([A-Za-z]{0,2}[- ]?\d[\d \-]{3,14}\d)")
 # Runs of digits with spaces, dashes, dots or brackets on one line,
 # optionally after "+".
 _PHONE_RE = re.compile(r"(?<![\w+])\+?\(?\d[\d \t().\-]{6,}\d(?!\w)")
 _YEAR_RE = re.compile(r"(?:19|20)\d\d")
+
+
+def _labelled_or_keep(match):
+    # Only a number with 5 or more digits counts, so "IC design 2" is kept.
+    if len(re.sub(r"\D", "", match.group(2))) < 5:
+        return match.group(0)
+    return match.group(1) + REMOVED
 
 
 def _phone_or_keep(match):
@@ -277,6 +292,9 @@ def _phone_or_keep(match):
     groups = re.findall(r"\d+", text)
     if all(len(g) <= 2 or _YEAR_RE.fullmatch(g) for g in groups):
         return text
+    # Keep an opening bracket whose closing one is outside the match.
+    if text.startswith("(") and text.count("(") > text.count(")"):
+        return "(" + REMOVED
     return REMOVED
 
 
@@ -286,6 +304,7 @@ def remove_identifiers(text):
     if not text:
         return text
     text = _EMAIL_RE.sub(REMOVED, text)
+    text = _LABELLED_ID_RE.sub(_labelled_or_keep, text)
     text = _ID_CARD_RE.sub(REMOVED, text)
     text = _PASSPORT_RE.sub(REMOVED, text)
     return _PHONE_RE.sub(_phone_or_keep, text)

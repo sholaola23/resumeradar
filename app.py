@@ -3551,6 +3551,12 @@ def _clinic_device():
     return clinic.device_from_token(request.cookies.get(clinic.COOKIE_NAME))
 
 
+def _clinic_counts_towards_ip_limit(response):
+    # A room shares one IP. Busy (503), signed-out (401) and per-device
+    # limit (429) answers did no work, so they don't use up the room's limit.
+    return response.status_code not in (401, 429, 503)
+
+
 def _clinic_private(response):
     response.headers['X-Robots-Tag'] = 'noindex, nofollow'
     response.headers['Cache-Control'] = 'no-store, max-age=0'
@@ -3582,7 +3588,7 @@ def clinic_page():
 @app.route('/api/clinic/enter', methods=['POST'])
 # Counts only wrong codes, so a room entering the right code on one Wi-Fi
 # address is never blocked.
-@limiter.limit("40 per 10 minutes", deduct_when=lambda response: response.status_code == 403)
+@limiter.limit("300 per 10 minutes", deduct_when=lambda response: response.status_code == 403)
 def clinic_enter():
     if not clinic.is_open():
         abort(404)
@@ -3611,7 +3617,7 @@ def _clinic_limit_message(kind):
 
 
 @app.route('/api/clinic/scan', methods=['POST'])
-@limiter.limit("600 per hour")
+@limiter.limit("600 per hour", deduct_when=_clinic_counts_towards_ip_limit)
 def clinic_scan():
     if not clinic.is_open():
         abort(404)
@@ -3694,7 +3700,7 @@ def clinic_scan():
 
 
 @app.route('/api/clinic/rewrite', methods=['POST'])
-@limiter.limit("300 per hour")
+@limiter.limit("300 per hour", deduct_when=_clinic_counts_towards_ip_limit)
 def clinic_rewrite():
     if not clinic.is_open():
         abort(404)

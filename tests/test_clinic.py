@@ -37,7 +37,7 @@ OPEN_ENV = {
     'FLASK_SECRET_KEY': 'test-secret-for-clinic',
     'ANTHROPIC_API_KEY': 'fake-key',
 }
-CV = ("Jane Example. Email jane@example.com, phone +60 12-345 6789, ID 900101-14-5678, "
+CV = ("Jane Example. Email jane@example.com, phone +99 12-345 6789, ID 123456-78-9012, "
       "passport A12345678. Data analyst 2019 - 2023 building dashboards with Python, SQL "
       "and Power BI for operations teams. Led a team of four analysts and gathered "
       "requirements from stakeholders. BSc Mathematics, Example University, 2018.")
@@ -189,7 +189,7 @@ class GateTests(ClinicTestCase):
     def test_wrong_codes_limited_but_right_codes_are_not(self):
         for _ in range(45):
             self.client.post('/api/clinic/enter', json={'code': CODE})
-        for _ in range(40):
+        for _ in range(300):
             self.client.post('/api/clinic/enter', json={'code': 'WRONG-CODE'})
         self.assertEqual(self.client.post('/api/clinic/enter', json={'code': 'WRONG-CODE'}).status_code, 429)
 
@@ -200,7 +200,7 @@ class ScanTests(ClinicTestCase):
         r = self.scan()
         self.assertEqual(r.status_code, 200)
         prompt = self.fake.prompts[-1]
-        for secret in ('jane@example.com', '12-345 6789', '900101-14-5678', 'A12345678'):
+        for secret in ('jane@example.com', '12-345 6789', '123456-78-9012', 'A12345678'):
             self.assertNotIn(secret, prompt)
             self.assertNotIn(secret, r.get_json()['resume_text'])
         self.assertIn('2019 - 2023', prompt)
@@ -304,6 +304,23 @@ class ScanTests(ClinicTestCase):
         day = clinic._day()
         self.assertEqual(sum(int(self.redis.get(k)) for k in self.redis.keys(f'resumeradar:clinic:scan:{day}:*')), 0)
 
+    def test_busy_answers_do_not_use_the_room_ip_limit(self):
+        self.enter()
+        r = app_module._clinic_counts_towards_ip_limit
+        self.assertFalse(r(app.response_class(status=503)))
+        self.assertFalse(r(app.response_class(status=429)))
+        self.assertFalse(r(app.response_class(status=401)))
+        self.assertTrue(r(app.response_class(status=200)))
+        with patch.object(clinic, 'AI_SLOT_WAIT_SECONDS', 0.001):
+            held = [clinic._slots.acquire() for _ in range(clinic.AI_SLOTS_PER_WORKER)]
+            try:
+                for _ in range(605):
+                    self.assertEqual(self.scan().status_code, 503)
+            finally:
+                for _ in held:
+                    clinic._slots.release()
+        self.assertEqual(self.scan().status_code, 200)
+
     def test_fails_closed_without_redis_where_expected(self):
         self.enter()
         clinic.init(None)
@@ -344,14 +361,22 @@ class BudgetPoolTests(ClinicTestCase):
 
 class IdentifierTests(unittest.TestCase):
     def test_removed(self):
-        for text in ('me@x.com', '+60 12-345 6789', '012-3456789', '(020) 7946 0958',
-                     '900101-14-5678', '900101145678', 'A12345678', 'AB1234567'):
+        for text in ('me@x.com', '+99 12-345 6789', '012-3456789', '(020) 7946 0958',
+                     '123456-78-9012', '123456789012', 'A12345678', 'AB1234567', 'a12345678',
+                     'P 12345678', "Jane.O'Neil@example.com", '+447700900123'):
             self.assertEqual(clinic.remove_identifiers(text), clinic.REMOVED, text)
+        for text, kept in (('Passport No: A 12345678', 'Passport No: '), ('passport a12345678', 'passport '),
+                           ('Passport A1234 5678', 'Passport '), ('NRIC: 123456-78-9012', 'NRIC: '),
+                           ('ID 1234 5678 9', 'ID ')):
+            self.assertEqual(clinic.remove_identifiers(text), kept + clinic.REMOVED, text)
+        for text, want in (('Tel (+44 20 7946 0958)', 'Tel ([removed])'), ('(07700 900123)', '([removed])')):
+            self.assertEqual(clinic.remove_identifiers(text), want, text)
 
     def test_kept(self):
         for text in ('2019 - 2023', 'Jan 2018 - Dec 2020', '2018-2020 2021', 'ISO 27001:2022',
                      'GPA 3.75', 'Raised 1,200,000', 'Python 3.11', 'AWS', 'team of 12',
-                     '01.2019 - 03.2023', '2019.01 - 2023.03', '85.5 90.2 77.1'):
+                     '01.2019 - 03.2023', '2019.01 - 2023.03', '85.5 90.2 77.1',
+                     'IC design 2', 'a 12000000 budget', 'ID 42'):
             self.assertEqual(clinic.remove_identifiers(text), text, text)
 
 
