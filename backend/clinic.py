@@ -6,7 +6,7 @@ inside the window, and returns the normal 404 otherwise. Everything is set on
 Render, never in the repo:
 
     CLINIC_ACCESS_CODE   the code people type (6+ characters)
-    CLINIC_OPENS         start, ISO 8601 with offset, e.g. 2027-01-17T00:00+08:00
+    CLINIC_OPENS         start, ISO 8601 with offset, e.g. 2031-05-10T00:00+00:00
     CLINIC_CLOSES        end (exclusive), same format
     CLINIC_TIPS          optional tips, one per line; a line starting with "+"
                          is confirmed, any other line shows as a placeholder
@@ -261,16 +261,17 @@ REMOVED = "[removed]"
 _EMAIL_RE = re.compile(r"[A-Za-z0-9._%+'\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}")
 # 12-digit national ID numbers (NNNNNN-NN-NNNN, with or without separators).
 _ID_CARD_RE = re.compile(r"(?<![\d+])\d{6}[- ]?\d{2}[- ]?\d{4}(?!\d)")
-# Passport-style numbers: one or two letters, then 6 to 9 digits. Capitals
+# Passport-style numbers: one or two letters, then 6 to 9 digits and an
+# optional check letter ("S1234567D"). Capitals
 # may have a space or dash before the digits ("P 12345678"); lower case
 # only joined ("a12345678"), so ordinary words before a number are kept.
 _PASSPORT_RE = re.compile(
-    r"(?<![A-Za-z0-9])(?:[A-Z]{1,2}[- ]?|[a-z]{1,2})\d{6,9}(?![A-Za-z0-9])")
+    r"(?<![A-Za-z0-9])(?:[A-Z]{1,2}[- ]?|[a-z]{1,2})\d{6,9}[A-Za-z]?(?![A-Za-z0-9])")
 # A number after a label such as "Passport No:" or "NRIC", whatever its
 # layout. The label is kept and the number removed.
 _LABELLED_ID_RE = re.compile(
-    r"(?i)(\b(?:passport|nric|ic|nin|id)(?:\s*(?:no\.?|number|num|#))?\s*[:.#\-]?\s*)"
-    r"([A-Za-z]{0,2}[- ]?\d[\d \-]{3,14}\d)")
+    r"(?i)(\b(?:passport|nric|ic|nin|id)(?:\s*card)?(?:\s*(?:no\.?|number|num|#))?\s*[:.#\-]?\s*)"
+    r"([A-Za-z]{0,2}[- ]?\d[\d \-]{3,14}\d[A-Za-z]?)(?![A-Za-z0-9])")
 # Runs of digits with spaces, dashes, dots or brackets on one line,
 # optionally after "+".
 _PHONE_RE = re.compile(r"(?<![\w+])\+?\(?\d[\d \t().\-]{6,}\d(?!\w)")

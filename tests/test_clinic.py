@@ -147,12 +147,13 @@ class GateTests(ClinicTestCase):
             self.assertEqual(self.client.get('/clinic').status_code, 404)
         with patch.dict(os.environ, {'CLINIC_OPENS': '2998-01-01T00:00+00:00'}):
             self.assertEqual(self.client.get('/clinic').status_code, 404)
-        opens = datetime(2027, 1, 17, tzinfo=timezone.utc)
-        with patch.dict(os.environ, {'CLINIC_OPENS': '2027-01-17T00:00+08:00',
-                                     'CLINIC_CLOSES': '2027-03-01T00:00+08:00'}):
-            self.assertFalse(clinic.is_open(opens.replace(day=16, hour=15)))
-            self.assertTrue(clinic.is_open(opens.replace(day=16, hour=16)))
-            self.assertFalse(clinic.is_open(datetime(2027, 2, 28, 16, tzinfo=timezone.utc)))
+        opens = datetime(2031, 5, 10, tzinfo=timezone.utc)
+        with patch.dict(os.environ, {'CLINIC_OPENS': '2031-05-10T00:00-05:00',
+                                     'CLINIC_CLOSES': '2031-06-01T00:00-05:00'}):
+            self.assertFalse(clinic.is_open(opens.replace(hour=4)))
+            self.assertTrue(clinic.is_open(opens.replace(hour=5)))
+            self.assertTrue(clinic.is_open(datetime(2031, 6, 1, 4, tzinfo=timezone.utc)))
+            self.assertFalse(clinic.is_open(datetime(2031, 6, 1, 5, tzinfo=timezone.utc)))
 
     def test_short_code_counts_as_closed(self):
         with patch.dict(os.environ, {'CLINIC_ACCESS_CODE': 'abc'}):
@@ -361,9 +362,9 @@ class BudgetPoolTests(ClinicTestCase):
             self.assertEqual(ai_budget._get_clinic_cost_limit(), 3.00)
         with patch.dict(os.environ, {'CLINIC_DAILY_COST_LIMIT_USD': '500'}):
             self.assertEqual(ai_budget._get_clinic_cost_limit(), 10.00)
-        with patch.dict(os.environ, {'CLINIC_PEAK_COST_LIMIT_USD': '10', 'CLINIC_PEAK_UNTIL': '2027-01-22T00:00+08:00'}):
-            self.assertEqual(ai_budget._get_clinic_cost_limit(datetime(2027, 1, 19, tzinfo=timezone.utc)), 10.00)
-            self.assertEqual(ai_budget._get_clinic_cost_limit(datetime(2027, 1, 23, tzinfo=timezone.utc)), 3.00)
+        with patch.dict(os.environ, {'CLINIC_PEAK_COST_LIMIT_USD': '10', 'CLINIC_PEAK_UNTIL': '2031-05-15T00:00-05:00'}):
+            self.assertEqual(ai_budget._get_clinic_cost_limit(datetime(2031, 5, 14, tzinfo=timezone.utc)), 10.00)
+            self.assertEqual(ai_budget._get_clinic_cost_limit(datetime(2031, 5, 16, tzinfo=timezone.utc)), 3.00)
         with patch.dict(os.environ, {'CLINIC_PEAK_COST_LIMIT_USD': '10', 'CLINIC_PEAK_UNTIL': 'soon'}):
             self.assertEqual(ai_budget._get_clinic_cost_limit(), 3.00)
 
@@ -389,11 +390,11 @@ class IdentifierTests(unittest.TestCase):
     def test_removed(self):
         for text in ('me@x.com', '+99 12-345 6789', '012-3456789', '(020) 7946 0958',
                      '123456-78-9012', '123456789012', 'A12345678', 'AB1234567', 'a12345678',
-                     'P 12345678', "Jane.O'Neil@example.com", '+447700900123'):
+                     'P 12345678', "Jane.O'Neil@example.com", '+447700900123', 'S1234567D'):
             self.assertEqual(clinic.remove_identifiers(text), clinic.REMOVED, text)
         for text, kept in (('Passport No: A 12345678', 'Passport No: '), ('passport a12345678', 'passport '),
                            ('Passport A1234 5678', 'Passport '), ('NRIC: 123456-78-9012', 'NRIC: '),
-                           ('ID 1234 5678 9', 'ID ')):
+                           ('ID 1234 5678 9', 'ID '), ('ID card number: S1234567D', 'ID card number: ')):
             self.assertEqual(clinic.remove_identifiers(text), kept + clinic.REMOVED, text)
         for text, want in (('Tel (+44 20 7946 0958)', 'Tel ([removed])'), ('(07700 900123)', '([removed])')):
             self.assertEqual(clinic.remove_identifiers(text), want, text)
