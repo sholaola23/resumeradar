@@ -102,7 +102,7 @@ def _recommendation_context(results):
     return filtered, excluded
 
 
-def get_ai_suggestions(resume_text, job_description, keyword_results):
+def get_ai_suggestions(resume_text, job_description, keyword_results, clinic=False, role=None):
     """
     Use Claude API to generate intelligent, personalized resume suggestions.
 
@@ -110,6 +110,9 @@ def get_ai_suggestions(resume_text, job_description, keyword_results):
         resume_text: The extracted resume text
         job_description: The job description text
         keyword_results: Results from the keyword matching engine
+        clinic: a clinic-mode scan (backend/clinic.py): no cache, and the
+            spend comes from the clinic pool, not the public budget
+        role: clinic only, the target role the visitor chose (free text)
 
     Returns:
         dict with AI-generated suggestions
@@ -122,17 +125,22 @@ def get_ai_suggestions(resume_text, job_description, keyword_results):
     # An identical CV and job description within the hour reuses the earlier
     # answer (same 1-hour cache as the writing tools). This is what keeps the
     # one-click example scan from costing an AI call on every click.
+    # Clinic mode keeps nothing written from a CV, so it skips the cache.
     cache_inputs = _scan_cache_inputs(resume_text, job_description)
-    cached = ai_cache.cache_get(SCAN_CACHE_TOOL, *cache_inputs)
-    if cached is not None:
-        return cached
+    if not clinic:
+        cached = ai_cache.cache_get(SCAN_CACHE_TOOL, *cache_inputs)
+        if cached is not None:
+            return cached
+    budget_pool = ai_budget.CLINIC if clinic else ai_budget.PUBLIC
 
     # Free tier degrades in tiers: past FREE_ECONOMY_THRESHOLD of the daily
     # cost budget, drop from Sonnet to the economy model; past the hard cap,
     # billed_create refuses and the scan gets rule-based suggestions.
     scan_model = MODEL_FREE
-    if ai_budget.spent_fraction() >= FREE_ECONOMY_THRESHOLD:
+    if ai_budget.spent_fraction(budget_pool) >= FREE_ECONOMY_THRESHOLD:
         scan_model = MODEL_FREE_ECONOMY
+    # Empty for public scans, so their prompt (and cache) are unchanged.
+    role_line = f"\nTARGET ROLE: The user is aiming for this kind of role: {role}." if (clinic and role) else ""
 
     try:
         client = make_client(api_key)
@@ -176,7 +184,7 @@ PRIORITIZED REQUIREMENTS: {json.dumps(priorities[:8])}
 Use these source-grounded priorities instead of alphabetically choosing tools. Respect required versus preferred criteria and alternative tools. Do not recommend a missing alternative when an accepted tool is already demonstrated.
 EXCLUDED TERMS: {json.dumps(excluded_terms)}. These are satisfied alternatives or lack actionable requirement evidence. Do not describe them as required gaps anywhere, including the summary, quick wins, or keyword suggestions.
 WORDING: Call the document a "CV", not a "resume", and use UK spelling. Write tool and product names with their usual capitalisation (CDN, PostgreSQL).
-TRUTHFULNESS: Never add skills, metrics, or years of experience. Ask the user to supply real evidence; any suggested claim must be conditional on their actual experience. Do not suggest "seniority framing" to conceal an experience shortfall.
+TRUTHFULNESS: Never add skills, metrics, or years of experience. Ask the user to supply real evidence; any suggested claim must be conditional on their actual experience. Do not suggest "seniority framing" to conceal an experience shortfall.{role_line}
 
 IMPORTANT: Keep your response concise. Each string value should be 1-2 sentences max. Respond with ONLY valid JSON, no other text:
 {{
@@ -227,10 +235,14 @@ Limit: max 3 strengths, max 3 critical_improvements, max 4 keyword_suggestions, 
                 {"role": "user", "content": prompt}
             ],
             extra_body=NO_THINKING,
+            pool=budget_pool,
         )
         if message is None:
             fallback = _get_fallback_suggestions(keyword_results)
             fallback["api_error"] = "AI analysis temporarily unavailable. Showing rule-based suggestions."
+            if clinic:
+                # The budget refused before sending, so nothing was billed.
+                fallback["unbilled"] = True
             return fallback
 
         # Parse the response
@@ -286,7 +298,7 @@ Limit: max 3 strengths, max 3 critical_improvements, max 4 keyword_suggestions, 
             suggestions = json.loads(clean_text)
             suggestions["ai_powered"] = True
             # Only a complete answer is reused; a cut-off one is retried next time.
-            if not repaired and _SCAN_KEYS <= suggestions.keys():
+            if not clinic and not repaired and _SCAN_KEYS <= suggestions.keys():
                 ai_cache.cache_set(SCAN_CACHE_TOOL, suggestions, *cache_inputs)
             return suggestions
 
@@ -566,6 +578,102 @@ Professional Summary:"""
         ai_metrics.record_error(tool)
         print(f"Summary generation error: {log_safe.describe(e)}")
         return {"error": "Could not generate summary. Please try again."}
+
+
+CLINIC_REWRITE_UNAVAILABLE = "The Canva-ready version isn't available right now. Please try again in a few minutes."
+
+
+def _str_list(value, limit, max_chars=400):
+    if not isinstance(value, list):
+        return []
+    return [str(v).strip()[:max_chars] for v in value if str(v).strip()][:limit]
+
+
+def _clean_rewrite(data):
+    """Keep only the expected fields, as plain strings, within bounds."""
+    if not isinstance(data, dict):
+        return None
+    experience = []
+    for role in data.get("experience") or []:
+        if not isinstance(role, dict):
+            continue
+        bullets = _str_list(role.get("bullets"), 6)
+        heading = str(role.get("heading") or "").strip()[:200]
+        if heading or bullets:
+            experience.append({"heading": heading, "bullets": bullets})
+    out = {
+        "summary": str(data.get("summary") or "").strip()[:1200],
+        "skills": _str_list(data.get("skills"), 15, 80),
+        "experience": experience[:8],
+        "education": _str_list(data.get("education"), 6, 300),
+    }
+    if not (out["summary"] or out["skills"] or out["experience"] or out["education"]):
+        return None
+    return out
+
+
+def generate_clinic_rewrite(resume_text, job_description, role=None):
+    """
+    Clinic mode: a sectioned version of the CV (summary, skills, experience
+    bullets, education) to paste into a CV template, aimed at one job.
+
+    Uses only facts in the CV. Counts against the clinic pool, and nothing
+    is cached. Returns the sections, or {"error": ...} with "unbilled": True
+    only when nothing was sent (no key, or the budget refused).
+    """
+    api_key = os.getenv("ANTHROPIC_API_KEY")
+    if not api_key or api_key == "your-anthropic-api-key-here":
+        return {"error": CLINIC_REWRITE_UNAVAILABLE, "unbilled": True}
+
+    model = MODEL_FREE
+    if ai_budget.spent_fraction(ai_budget.CLINIC) >= FREE_ECONOMY_THRESHOLD:
+        model = MODEL_FREE_ECONOMY
+    role_line = f"The user is aiming for this kind of role: {role}.\n" if role else ""
+
+    prompt = f"""You are helping a job seeker lay out their CV for one job, so they can paste each section into a CV design template.
+
+CV:
+{_safe_truncate(resume_text, 6000)}
+
+JOB ADVERT:
+{_safe_truncate(job_description, 3000)}
+
+{role_line}RULES:
+- Use ONLY facts that are in the CV. Never add experience, employers, dates, qualifications, skills, tools, numbers or results that the CV does not state.
+- Where a bullet would be stronger with a figure the CV does not give, write the bullet without it. Do not make one up.
+- Put first the skills and experience that match the job advert, in the advert's wording where the CV supports it.
+- Leave out contact details, addresses, dates of birth and ID numbers.
+- Use UK spelling and plain, active language. Start each bullet with an action verb.
+- Summary: 3 sentences at most. Skills: up to 12 short items. Experience: each role as a heading ("Job title, Organisation, dates" as the CV gives them) with 3 to 5 bullets. Education: one line per qualification.
+
+Respond with ONLY valid JSON, no other text:
+{{"summary": "...", "skills": ["..."], "experience": [{{"heading": "...", "bullets": ["..."]}}], "education": ["..."]}}"""
+
+    try:
+        client = make_client(api_key)
+        message = ai_budget.billed_create(
+            client,
+            model=model,
+            max_tokens=2000,
+            messages=[{"role": "user", "content": prompt}],
+            extra_body=NO_THINKING,
+            pool=ai_budget.CLINIC,
+        )
+        if message is None:
+            return {"error": ai_budget.BUDGET_EXCEEDED_MESSAGE, "unbilled": True}
+        text = first_text(message)
+        start, end = text.find("{"), text.rfind("}")
+        try:
+            sections = _clean_rewrite(json.loads(text[start:end + 1])) if start != -1 and end > start else None
+        except (json.JSONDecodeError, ValueError) as parse_error:
+            print(f"Clinic rewrite could not be parsed ({type(parse_error).__name__}, {len(text)} chars)")
+            sections = None
+        if sections is None:
+            return {"error": CLINIC_REWRITE_UNAVAILABLE}
+        return {"sections": sections}
+    except Exception as e:
+        print(f"Clinic rewrite error: {log_safe.describe(e)}")
+        return {"error": CLINIC_REWRITE_UNAVAILABLE}
 
 
 def _get_fallback_suggestions(keyword_results):

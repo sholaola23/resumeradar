@@ -108,6 +108,65 @@ def _get_call_limit():
         return 5000
 
 
+# The clinic pool (backend/clinic.py) has its own daily ceiling, so a busy
+# workshop can't spend the public budget, and the public cap is unchanged.
+# It can never be set above this, whatever the env var says.
+_CLINIC_MAX_COST_LIMIT = 10.00
+# Used when CLINIC_DAILY_COST_LIMIT_USD is missing or unreadable.
+_CLINIC_FALLBACK_COST_LIMIT = 3.00
+
+
+def _read_usd(name):
+    """A non-negative, finite USD amount from env var name, or None."""
+    try:
+        value = float(os.getenv(name, ""))
+    except (ValueError, TypeError):
+        return None
+    if not math.isfinite(value) or value < 0:
+        return None
+    return value
+
+
+def _get_clinic_cost_limit(now=None):
+    """Clinic pool's daily cost limit in USD. CLINIC_PEAK_COST_LIMIT_USD
+    applies until CLINIC_PEAK_UNTIL (ISO 8601 time), then
+    CLINIC_DAILY_COST_LIMIT_USD (3.00 if unset or unreadable). Never above
+    _CLINIC_MAX_COST_LIMIT."""
+    limit = _read_usd("CLINIC_DAILY_COST_LIMIT_USD")
+    if limit is None:
+        limit = _CLINIC_FALLBACK_COST_LIMIT
+    peak = _read_usd("CLINIC_PEAK_COST_LIMIT_USD")
+    if peak is not None:
+        try:
+            until = datetime.fromisoformat(os.getenv("CLINIC_PEAK_UNTIL", "").strip())
+            if until.tzinfo is None:
+                until = until.replace(tzinfo=timezone.utc)
+            if (now or datetime.now(timezone.utc)) < until:
+                limit = peak
+        except ValueError:
+            pass
+    return min(limit, _CLINIC_MAX_COST_LIMIT)
+
+
+class Pool:
+    """A daily budget: its Redis keys and its cost and call limits."""
+
+    def __init__(self, cost_prefix, budget_prefix, inflight_prefix, cost_limit, call_limit):
+        self.cost_prefix = cost_prefix
+        self.budget_prefix = budget_prefix
+        self.inflight_prefix = inflight_prefix
+        self.cost_limit = cost_limit
+        self.call_limit = call_limit
+
+
+# The lambdas look the limit functions up at call time, so tests can patch them.
+PUBLIC = Pool(_COST_PREFIX, _BUDGET_PREFIX, _INFLIGHT_PREFIX,
+              lambda: _get_cost_limit(), lambda: _get_call_limit())
+CLINIC = Pool("resumeradar:clinic_ai_cost:", "resumeradar:clinic_ai_budget:",
+              "resumeradar:clinic_ai_inflight:",
+              lambda: _get_clinic_cost_limit(), lambda: 2000)
+
+
 def _redis_expected():
     """True where a budget store must exist: Redis is configured, or this is
     Render. With no client there, calls are refused, not let through."""
@@ -125,7 +184,7 @@ def _estimate_cost(input_tokens, output_tokens, model=None):
 # ---------------------------------------------------------------------------
 # Public API
 # ---------------------------------------------------------------------------
-def spent_fraction():
+def spent_fraction(pool=PUBLIC):
     """
     Fraction of today's COST budget consumed (0.0 → 1.0+).
 
@@ -143,11 +202,11 @@ def spent_fraction():
         if _redis_down():
             return 1.0
         today = _today_key()
-        cost_raw, inflight_raw = _redis.mget(f"{_COST_PREFIX}{today}", f"{_INFLIGHT_PREFIX}{today}")
+        cost_raw, inflight_raw = _redis.mget(f"{pool.cost_prefix}{today}", f"{pool.inflight_prefix}{today}")
         # Leave out calls still running: their worst-case reservations would
         # switch scans to the economy model while little has been spent.
         current_cost = max(0.0, float(cost_raw or 0) - float(inflight_raw or 0))
-        limit = _get_cost_limit()
+        limit = pool.cost_limit()
         if limit <= 0:
             return 1.0
         return current_cost / limit
@@ -203,10 +262,11 @@ class Reservation:
     """A call's reserved worst-case cost. day is None when nothing was
     counted (no Redis on a local run), so finishing it does nothing."""
 
-    def __init__(self, day, model, cost):
+    def __init__(self, day, model, cost, pool=PUBLIC):
         self.day = day
         self.model = model
         self.cost = cost
+        self.pool = pool
 
 
 def _worst_case_cost(model, prompt, max_tokens):
@@ -226,7 +286,7 @@ def _mark_down(error):
         _down_until = time.monotonic() + _DOWN_BACKOFF_SECONDS
 
 
-def reserve(model, prompt, max_tokens):
+def reserve(model, prompt, max_tokens, pool=PUBLIC):
     """
     Reserve a call's worst-case cost before it is sent.
 
@@ -239,17 +299,17 @@ def reserve(model, prompt, max_tokens):
         if _redis_expected():
             logging.warning("ai_budget: no Redis client where one is expected, failing closed")
             return None
-        return Reservation(None, model, cost)
+        return Reservation(None, model, cost, pool)
     if _redis_down():
         return None
     try:
         today = _today_key()
         ok = _redis.eval(
             _RESERVE_SCRIPT, 3,
-            f"{_COST_PREFIX}{today}", f"{_BUDGET_PREFIX}{today}", f"{_INFLIGHT_PREFIX}{today}",
-            repr(cost), repr(_get_cost_limit()), str(_get_call_limit()), str(_DAY_TTL),
+            f"{pool.cost_prefix}{today}", f"{pool.budget_prefix}{today}", f"{pool.inflight_prefix}{today}",
+            repr(cost), repr(pool.cost_limit()), str(pool.call_limit()), str(_DAY_TTL),
         )
-        return Reservation(today, model, cost) if int(ok) == 1 else None
+        return Reservation(today, model, cost, pool) if int(ok) == 1 else None
     except Exception as e:
         _mark_down(e)
         logging.warning(f"ai_budget reserve redis error, failing closed: {type(e).__name__}")
@@ -263,7 +323,8 @@ def _finish(reservation, final_cost):
         return
     try:
         _redis.eval(_FINISH_SCRIPT, 2,
-                    f"{_COST_PREFIX}{reservation.day}", f"{_INFLIGHT_PREFIX}{reservation.day}",
+                    f"{reservation.pool.cost_prefix}{reservation.day}",
+                    f"{reservation.pool.inflight_prefix}{reservation.day}",
                     repr(final_cost - reservation.cost), repr(reservation.cost))
     except Exception as e:
         _mark_down(e)
@@ -303,7 +364,7 @@ def _worth_retrying(error):
 _RETRY_DELAY_SECONDS = 1.0
 
 
-def billed_create(client, *, model, max_tokens, messages, **kwargs):
+def billed_create(client, *, model, max_tokens, messages, pool=PUBLIC, **kwargs):
     """
     Send one Claude request inside the daily budget.
 
@@ -312,12 +373,13 @@ def billed_create(client, *, model, max_tokens, messages, **kwargs):
     reservation is closed. The client must not retry on its own
     (ai_analyzer.make_client sets max_retries=0), or a retry would be a
     billed request no reservation covers. This function retries once
-    itself after a 429 or 529, with a fresh reservation.
+    itself after a 429 or 529, with a fresh reservation. pool is the daily
+    budget the call counts against (PUBLIC unless it is a clinic call).
     """
     prompt = "".join(m.get("content", "") for m in messages
                      if isinstance(m.get("content"), str))
     for attempt in range(2):
-        reservation = reserve(model, prompt, max_tokens)
+        reservation = reserve(model, prompt, max_tokens, pool)
         if reservation is None:
             return None
         try:
@@ -339,7 +401,7 @@ def billed_create(client, *, model, max_tokens, messages, **kwargs):
         return message
 
 
-def get_daily_usage():
+def get_daily_usage(pool=PUBLIC):
     """
     Return today's usage stats.
 
@@ -349,18 +411,18 @@ def get_daily_usage():
     try:
         if not _redis:
             return {"calls": 0, "estimated_cost_usd": 0.0,
-                    "cost_limit": _get_cost_limit(), "call_limit": _get_call_limit()}
+                    "cost_limit": pool.cost_limit(), "call_limit": pool.call_limit()}
 
         today = _today_key()
-        cost_raw = _redis.get(f"{_COST_PREFIX}{today}")
-        count_raw = _redis.get(f"{_BUDGET_PREFIX}{today}")
+        cost_raw = _redis.get(f"{pool.cost_prefix}{today}")
+        count_raw = _redis.get(f"{pool.budget_prefix}{today}")
 
         return {
             "calls": int(count_raw) if count_raw else 0,
             "estimated_cost_usd": round(float(cost_raw), 4) if cost_raw else 0.0,
-            "cost_limit": _get_cost_limit(),
-            "call_limit": _get_call_limit(),
+            "cost_limit": pool.cost_limit(),
+            "call_limit": pool.call_limit(),
         }
     except Exception:
         return {"calls": 0, "estimated_cost_usd": 0.0,
-                "cost_limit": _get_cost_limit(), "call_limit": _get_call_limit()}
+                "cost_limit": pool.cost_limit(), "call_limit": pool.call_limit()}

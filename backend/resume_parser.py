@@ -124,6 +124,14 @@ _MAGIC = {
 }
 
 
+def _rewind(source):
+    """Sources are a path or, for clinic mode, an in-memory file (BytesIO),
+    which each reader must start from the beginning."""
+    if hasattr(source, "seek"):
+        source.seek(0)
+    return source
+
+
 def sniff_matches(file_path, file_type):
     """
     Return True if the file's leading bytes match the claimed type.
@@ -135,8 +143,11 @@ def sniff_matches(file_path, file_type):
     if not magic:
         return False
     try:
-        with open(file_path, "rb") as fh:
-            head = fh.read(_PDF_HEADER_WINDOW)
+        if hasattr(file_path, "read"):
+            head = _rewind(file_path).read(_PDF_HEADER_WINDOW)
+        else:
+            with open(file_path, "rb") as fh:
+                head = fh.read(_PDF_HEADER_WINDOW)
     except Exception:
         return False
 
@@ -153,7 +164,7 @@ def extract_text_from_pdf(file_path):
         return None, "That file doesn't look like a valid PDF. Please upload a real PDF or paste your CV text."
 
     try:
-        reader = PdfReader(file_path)
+        reader = PdfReader(_rewind(file_path))
 
         page_count = len(reader.pages)
         if page_count > MAX_PDF_PAGES:
@@ -221,7 +232,7 @@ def _docx_zip_is_safe(file_path):
     Returns (True, None) if safe, else (False, user-facing message).
     """
     try:
-        with zipfile.ZipFile(file_path) as zf:
+        with zipfile.ZipFile(_rewind(file_path)) as zf:
             infos = zf.infolist()
 
             if len(infos) > MAX_DOCX_ENTRIES:
@@ -283,7 +294,7 @@ def extract_text_from_docx(file_path):
         return None, sniff_error
 
     try:
-        doc = Document(file_path)
+        doc = Document(_rewind(file_path))
         text_parts = []
 
         # Extract text from paragraphs
@@ -345,7 +356,8 @@ def parse_resume(file_path=None, pasted_text=None, file_type=None):
     Main entry point for resume parsing.
 
     Args:
-        file_path: Path to uploaded file (PDF or DOCX)
+        file_path: Path to uploaded file (PDF or DOCX), or the file's bytes
+            in memory (a BytesIO), as clinic mode passes it
         pasted_text: Directly pasted resume text
         file_type: Type of file ('pdf', 'docx', or 'text')
 
