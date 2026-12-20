@@ -98,7 +98,7 @@ jobs:
           # files could steer its review, so they go before Claude starts. Any
           # change to them is still in .review/diff.patch.
           rm -rf pr-head/.claude
-          find pr-head \( -name CLAUDE.md -o -name REVIEW.md \) -type f -delete
+          find pr-head \( -iname CLAUDE.md -o -iname REVIEW.md \) -type f -delete
 
           # Claude has no shell, git or GitHub CLI, and can't read outside the
           # workspace, so everything it needs is saved in .review/.
