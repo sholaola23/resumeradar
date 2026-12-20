@@ -13,9 +13,8 @@ name: Claude review
 # account: typed by him, or posted by a project thread through the Claude
 # GitHub app. Never on its own.
 #
-# The review follows .claude/skills/resumeradar-final-review/SKILL.md from the
-# default branch, never from the pull request, so a change can't rewrite the
-# rules it is checked against. The pull request's code is checked out beside it
+# The review follows the root REVIEW.md from the default branch, never from the
+# pull request, so a change can't rewrite the rules it is checked against. The pull request's code is checked out beside it
 # at pr-head/.
 #
 # Claude reads untrusted text (the diff, the PR body and comments), so its only
@@ -95,10 +94,11 @@ jobs:
           base="$(git rev-parse refs/review/base)"
           head="$(git rev-parse refs/review/head)"
           git worktree add --detach pr-head "$head"
-          # The pull request's own Claude settings and CLAUDE.md files could
-          # steer its review, so they go before Claude starts.
+          # The pull request's own Claude settings, CLAUDE.md and REVIEW.md
+          # files could steer its review, so they go before Claude starts. Any
+          # change to them is still in .review/diff.patch.
           rm -rf pr-head/.claude
-          find pr-head -name CLAUDE.md -type f -delete
+          find pr-head \( -name CLAUDE.md -o -name REVIEW.md \) -type f -delete
 
           # Claude has no shell, git or GitHub CLI, and can't read outside the
           # workspace, so everything it needs is saved in .review/.
@@ -133,7 +133,7 @@ jobs:
           ANTHROPIC_WORKSPACE_ID: wrkspc_01CVogoTepaBZs1G5ABVxoTc
           BASE: ${{ steps.refs.outputs.base }}
           HEAD: ${{ steps.refs.outputs.head }}
-          SKILL: .claude/skills/resumeradar-final-review/SKILL.md
+          CHECKLIST: REVIEW.md
         run: |
           # The SDK is pinned and installed outside the workspace, so Claude's
           # read tools never see it. No GitHub token is passed to this step.
