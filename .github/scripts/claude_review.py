@@ -34,7 +34,7 @@ from pathlib import Path
 import anthropic
 from anthropic import WorkloadIdentityCredentials
 
-MODEL = "claude-opus-5-5"
+MODEL = "claude-opus-5-6"
 MAX_TURNS = 60
 WORKSPACE = Path.cwd().resolve()
 ALLOWED_ROOTS = [(WORKSPACE / "pr-head").resolve(), (WORKSPACE / ".review").resolve()]
@@ -230,6 +230,7 @@ def main() -> int:
     ]
     usage = {"input": 0, "cache_read": 0, "cache_write": 0, "output": 0}
     final = None
+    schema_retried = False
     for turn in range(1, MAX_TURNS + 1):
         with client.beta.messages.stream(
             model=MODEL,
@@ -249,6 +250,15 @@ def main() -> int:
         usage["cache_read"] += u.cache_read_input_tokens or 0
         usage["cache_write"] += u.cache_creation_input_tokens or 0
         usage["output"] += u.output_tokens or 0
+        if message.stop_reason == "schema_enforcement_failed":
+            # A tool call never matched its strict schema. The API says to
+            # discard the whole response and send the same request again.
+            if schema_retried:
+                print("a tool call failed its schema twice; stopped without a review", file=sys.stderr)
+                break
+            schema_retried = True
+            print("a tool call failed its schema; sending the request again", file=sys.stderr)
+            continue
         messages.append({"role": "assistant", "content": message.content})
         if message.stop_reason == "tool_use":
             results = []
@@ -264,7 +274,7 @@ def main() -> int:
         break
     print(f"turns={turn} usage={json.dumps(usage)}", file=sys.stderr)
     if final is None:
-        print(f"stopped after {MAX_TURNS} turns without a final answer", file=sys.stderr)
+        print(f"stopped after {turn} turns without a final answer", file=sys.stderr)
         return 0
     print(f"stop_reason={final.stop_reason} model={final.model}", file=sys.stderr)
     if final.stop_reason == "refusal":
