@@ -8,16 +8,15 @@ Uses atomic INCR + EXPIRE via Redis pipeline to avoid race/TTL bugs.
 All date keys use UTC.
 
 Redis key: resumeradar:ratelimit:{tool}:{ip}:{YYYY-MM-DD-UTC}
-TTL: 86400
+Expires at the end of its UTC day, so never later than 24 hours after first use.
 """
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 # ---------------------------------------------------------------------------
 # Constants
 # ---------------------------------------------------------------------------
 _RL_PREFIX = "resumeradar:ratelimit:"
-_RL_TTL = 86400  # 24 hours
 
 # Tool-specific daily limits, per visitor. Callers pass app._client_ip(), the
 # real visitor (CF-Connecting-IP only when the request came from Cloudflare),
@@ -31,11 +30,12 @@ _RL_TTL = 86400  # 24 hours
 # usage (including Sprint-plan users) — its job is to bound runaway spend,
 # not to ration normal use.
 # "scan" counts only scans that call Claude (cache hits are free), and past it
-# a scan still returns in full, without the AI advice. A scan costs about 2
-# cents and at most about 4, so 50 is about $1 and at most about $2 of the
-# $5 day: below the $3 point where everyone drops to the economy model. It is
-# also more than twice what the whole site used on a normal day in Dec 2026,
-# which leaves room for a campus or mobile network behind one address.
+# a scan still returns in full, without the AI advice. A scan of ordinary
+# English text costs about 2 cents and at most about 4, so 50 is about $1 and
+# at most about $2 of the $5 day: below the $3 point where everyone drops to
+# the economy model. It is also more than twice what the whole site used on a
+# normal day in Dec 2026, which leaves room for a campus or mobile network
+# behind one address.
 DAILY_LIMITS = {
     "scan": 50,
     "cover_letter": 5,
@@ -58,6 +58,13 @@ def init(redis_client):
     """Initialize rate limit module with the app's Redis client. Call once at startup."""
     global _redis
     _redis = redis_client
+
+
+def _seconds_left_today(now):
+    """Whole seconds until midnight UTC, at least 1. Counting to a fixed time
+    means a later use never extends the counter's life."""
+    midnight = (now + timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
+    return max(1, int((midnight - now).total_seconds()))
 
 
 def check_and_increment(tool_name, ip_address):
@@ -83,8 +90,8 @@ def check_and_increment(tool_name, ip_address):
         if limit is None:
             return True  # Unknown tool, no limit
 
-        today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
-        key = f"{_RL_PREFIX}{tool_name}:{ip_address}:{today}"
+        now = datetime.now(timezone.utc)
+        key = f"{_RL_PREFIX}{tool_name}:{ip_address}:{now:%Y-%m-%d}"
 
         # Check current count first
         current = _redis.get(key)
@@ -94,7 +101,7 @@ def check_and_increment(tool_name, ip_address):
         # Atomic increment + set TTL
         pipe = _redis.pipeline(transaction=True)
         pipe.incr(key)
-        pipe.expire(key, _RL_TTL)
+        pipe.expire(key, _seconds_left_today(now))
         results = pipe.execute()
 
         # After increment, check if we just crossed the limit

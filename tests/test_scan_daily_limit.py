@@ -19,6 +19,7 @@ with patch.dict(os.environ, {}, clear=True), patch('dotenv.load_dotenv'):
     import app as app_module  # noqa: E402
 
 from backend import ai_analyzer, ai_budget, ai_cache, ai_metrics, ai_ratelimit  # noqa: E402
+from backend.keyword_engine import analyze_requirements, calculate_match, extract_keywords_from_text  # noqa: E402
 from test_ai_budget import CV, JOB, FakeClaude, _start_redis  # noqa: E402
 
 # A short CV and job keep 50 real scans quick. The spend test uses the long ones.
@@ -96,16 +97,48 @@ class ScanDailyLimitTest(unittest.TestCase):
         self.assertTrue(self._scan(0, visitor=OTHER)['ai_suggestions']['ai_powered'])
 
     def test_one_visitor_cannot_move_everyone_to_the_economy_model(self):
-        # Every reply at its longest, from a CV and job past the prompt's trim.
-        for i in range(LIMIT + 5):
-            ai_analyzer.get_ai_suggestions(f'({i}) {CV}', JOB, {'missing_keywords': {}}, visitor=VISITOR)
-        self.assertEqual(self.claude.sent, LIMIT)
-        self.assertLess(ai_budget.spent_fraction(), ai_analyzer.FREE_ECONOMY_THRESHOLD)
+        # Every reply at its longest, and real keyword results from adverts
+        # near the length limit, written as one long sentence.
+        terms = ['Kubernetes', 'Terraform', 'Kafka', 'Spark', 'Jenkins', 'Ansible', 'MongoDB', 'Redis', 'Docker', 'Java']
+        for joiner in (', ', ' or '):
+            with self.subTest(joiner=joiner):
+                self.redis.flushall()
+                self.claude.sent = 0
+                advert = 'You must have ' + joiner.join(terms) + ' and ' + 'work well with teams and ' * 720
+                self.assertGreater(len(advert), 17000)
+                results = calculate_match(extract_keywords_from_text(CV), extract_keywords_from_text(advert, strict=True))
+                results['priority_recommendations'] = analyze_requirements(CV, advert, results)
+                self.assertGreaterEqual(len(results['priority_recommendations']), 8)
+                for i in range(LIMIT + 5):
+                    ai_analyzer.get_ai_suggestions(f'({i}) {CV}', advert, results, visitor=VISITOR)
+                self.assertEqual(self.claude.sent, LIMIT)
+                self.assertLess(ai_budget.spent_fraction(), ai_analyzer.FREE_ECONOMY_THRESHOLD)
 
-    def test_the_counter_expires_within_a_day(self):
-        self._scan()
-        key, = self.redis.keys('resumeradar:ratelimit:scan:*')
-        self.assertTrue(0 < self.redis.ttl(key) <= 86400)
+    def test_prompt_items_are_short_and_still_name_the_term(self):
+        ordinary = {'keyword': 'kafka', 'display': 'Kafka', 'reason': 'Job description: “Kafka is required.”',
+                    'suggestion': 'If you have used Kafka, say so.', 'one_of': []}
+        long = {**ordinary, 'reason': 'x ' * 4000 + 'Kafka' + ' y' * 4000,
+                'suggestion': 'Kafka ' + 'z ' * 4000, 'one_of': [str(i) for i in range(200)]}
+        kept, clipped = ai_analyzer._prompt_priorities([ordinary, long])
+        self.assertEqual(kept, ordinary)
+        self.assertLessEqual(len(json.dumps(clipped)), 1000)
+        self.assertIn('Kafka', clipped['reason'])
+        self.assertIn('Kafka', clipped['suggestion'])
+        self.assertEqual(len(long['one_of']), 200, 'the report keeps the full item')
+
+    def test_a_later_scan_does_not_extend_the_counter(self):
+        import datetime as dt
+        real = dt.datetime
+        for hour, most in ((1, 23 * 3600), (23, 3600)):
+            class Clock(real):
+                @classmethod
+                def now(cls, tz=None):
+                    return real(2026, 12, 6, hour, 0, 0, tzinfo=dt.timezone.utc)
+            with patch.object(ai_ratelimit, 'datetime', Clock):
+                for tool in ('scan', 'cover_letter'):
+                    key = ai_ratelimit.check_and_increment(tool, VISITOR)
+                    self.assertTrue(most - 5 <= self.redis.ttl(key) <= most, (tool, self.redis.ttl(key)))
+        self.assertEqual(self.redis.get(key), '2')
 
     def test_a_repeat_from_the_cache_is_free_even_past_the_limit(self):
         full = {k: 'x' for k in ai_analyzer._SCAN_KEYS}

@@ -37,7 +37,8 @@ NO_THINKING = {"thinking": {"type": "disabled"}}
 # changes, so answers written for the old prompt are not reused. The prompt
 # includes analyze_requirements output (priorities, excluded terms) from
 # keyword_engine, so a change there needs a new suffix too.
-SCAN_CACHE_TOOL = "scan_suggestions:v3"  # v2: trustworthy score (PR 90); v3: "not required" terms left out
+# v2: trustworthy score (PR 90); v3: "not required" terms left out; v4: prompt items kept short
+SCAN_CACHE_TOOL = "scan_suggestions:v4"
 # Set on a writing tool's result when it came from the 1-hour cache, so the
 # route can hand back the visitor's daily go (no Claude call was made). The
 # route removes it before replying.
@@ -101,6 +102,32 @@ def _recommendation_context(results):
     excluded = sorted({word for category, words in missing.items() if category != 'action_verbs'
                        for word in words if (category, word) not in allowed})
     return filtered, excluded
+
+
+# Every part of the scan prompt has a length limit, so its cost has one too.
+_PROMPT_ITEM_CHARS = 300
+_PROMPT_OPTIONS = 10
+_PROMPT_EXCLUDED_TERMS = 60
+
+
+def _clip_around(text, term):
+    """At most _PROMPT_ITEM_CHARS of text, keeping the part that names term."""
+    if len(text) <= _PROMPT_ITEM_CHARS:
+        return text
+    found = max(text.lower().find((term or "").lower()), 0)
+    start = min(max(found - _PROMPT_ITEM_CHARS // 2, 0), len(text) - _PROMPT_ITEM_CHARS)
+    clipped = text[start:start + _PROMPT_ITEM_CHARS]
+    return ("…" if start else "") + clipped + ("…" if start + _PROMPT_ITEM_CHARS < len(text) else "")
+
+
+def _prompt_priorities(priorities):
+    """The top priorities for the prompt, each kept short. The report shows
+    them in full. Items of ordinary length are unchanged."""
+    return [{**item,
+             "reason": _clip_around(item["reason"], item["keyword"]),
+             "suggestion": _clip_around(item["suggestion"], item["display"]),
+             "one_of": item["one_of"][:_PROMPT_OPTIONS]}
+            for item in priorities[:8]]
 
 
 def _scan_limit_note():
@@ -201,9 +228,9 @@ KEYWORD ANALYSIS RESULTS:
 - Missing Certifications: {', '.join(missing_certs[:5]) if missing_certs else 'None'}
 
 SCORE RULE: {score_rule} This is not an employer score or a prediction of suitability, ranking, or interviews. Never infer missing experience from missing wording alone.
-PRIORITIZED REQUIREMENTS: {json.dumps(priorities[:8])}
+PRIORITIZED REQUIREMENTS: {json.dumps(_prompt_priorities(priorities))}
 Use these source-grounded priorities instead of alphabetically choosing tools. Respect required versus preferred criteria and alternative tools. Do not recommend a missing alternative when an accepted tool is already demonstrated.
-EXCLUDED TERMS: {json.dumps(excluded_terms)}. These are satisfied alternatives or lack actionable requirement evidence. Do not describe them as required gaps anywhere, including the summary, quick wins, or keyword suggestions.
+EXCLUDED TERMS: {json.dumps(excluded_terms[:_PROMPT_EXCLUDED_TERMS])}. These are satisfied alternatives or lack actionable requirement evidence. Do not describe them as required gaps anywhere, including the summary, quick wins, or keyword suggestions.
 WORDING: Call the document a "CV", not a "resume", and use UK spelling. Write tool and product names with their usual capitalisation (CDN, PostgreSQL).
 TRUTHFULNESS: Never add skills, metrics, or years of experience. Ask the user to supply real evidence; any suggested claim must be conditional on their actual experience. Do not suggest "seniority framing" to conceal an experience shortfall.{role_line}
 
