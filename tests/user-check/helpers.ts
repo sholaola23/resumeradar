@@ -57,7 +57,7 @@ export const test = base.extend<{ guard: Guard }>({
 
 export { expect };
 
-/** axe (WCAG 2.1 A and AA) on the page as it is now, plus no sideways scroll. */
+/** axe (WCAG 2.1 A and AA) on the page as it is now, control heights, and no sideways scroll. */
 export async function checkPage(page: Page, label: string) {
   // Let fade-ins finish first, or axe measures half-faded text as low contrast.
   // Spinners loop forever, so only wait for animations that end.
@@ -66,6 +66,19 @@ export async function checkPage(page: Page, label: string) {
       .getAnimations()
       .every((a) => a.playState !== 'running' || a.effect?.getTiming().iterations === Infinity),
   );
+  // docs/DESIGN.md: controls are 44px high, keyword tags 32px. Links inside a
+  // sentence and a tick box inside its own label (the label is the target) don't count.
+  const short = await page.evaluate(() =>
+    [...document.querySelectorAll<HTMLElement>('button, a, summary, input, textarea')]
+      .filter((el) => {
+        const box = el.getBoundingClientRect();
+        if (box.width < 2 || box.height < 2 || el.closest('label')) return false;
+        if (el.matches('a') && getComputedStyle(el).display === 'inline') return false;
+        return box.height < (el.matches('.keyword-tag') ? 32 : 44) - 0.5;
+      })
+      .map((el) => `${el.id || el.className || el.tagName} ${Math.round(el.getBoundingClientRect().height)}px`),
+  );
+  expect(short, `${label}: controls shorter than docs/DESIGN.md allows`).toEqual([]);
   const results = await new AxeBuilder({ page })
     .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'])
     .analyze();

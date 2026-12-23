@@ -38,6 +38,26 @@ test.describe('Scan with a CV and a job description', () => {
     await checkPage(page, 'results');
   });
 
+  test('ten past scans with a long job title fit the scan history card', async ({ page }) => {
+    await scanPasted(page);
+    // Nine more copies of the saved scan, at the widest label, then one real rescan.
+    await page.evaluate(() => {
+      const key = 'resumeradar_scan_history';
+      const [first] = JSON.parse(localStorage.getItem(key) || '[]');
+      const copies = Array.from({ length: 9 }, (_, i) => ({ ...first, id: `copy-${i}`, score: 100, jdSnippet: 'Senior '.repeat(8) }));
+      localStorage.setItem(key, JSON.stringify([first, ...copies]));
+    });
+    await scanPasted(page);
+    const card = page.locator('#scanHistoryCard');
+    await expect(card.locator('.history-bar')).toHaveCount(10);
+    const spill = await card.evaluate((el) => {
+      const edge = el.getBoundingClientRect().right;
+      return [...el.querySelectorAll('.history-bar, .history-bar-score, .history-entry')].filter((x) => x.getBoundingClientRect().right > edge).length;
+    });
+    expect(spill, 'parts of the history outside its card').toBe(0);
+    await checkPage(page, 'scan history');
+  });
+
   test('example report runs a scan', async ({ page }) => {
     await page.goto('/');
     await page.locator('#demoScanBtn').click();
