@@ -243,6 +243,44 @@ test.describe('Report: download and email', () => {
     expect(readFileSync(path).subarray(0, 4).toString()).toBe('%PDF');
   });
 
+  test('a wrong address shows its error in front of the email dialog', async ({ page }) => {
+    await scanPasted(page);
+    await page.locator('#emailReportBtn').click();
+    await page.locator('#emailInput').fill('not-an-address');
+    await page.locator('#sendEmailBtn').click();
+    await expect(page.locator('#toast')).toBeVisible();
+    const inFront = await page.locator('#toast').evaluate((toast) => {
+      const box = toast.getBoundingClientRect();
+      return toast.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
+    });
+    expect(inFront, 'the error is in front of the dialog').toBe(true);
+  });
+
+  test('email dialog fits above the keyboard, also with page zoom', async ({ page }) => {
+    // iPhone Safari with Page Zoom at 200% and the keyboard open: a 195px page,
+    // a short visible area as wide as the page, and a scale of 2.
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await page.addInitScript(() => {
+      const fake = Object.assign(new EventTarget(), { width: 195, height: 215, offsetTop: 0, scale: 2 });
+      Object.defineProperty(window, 'visualViewport', { value: fake });
+    });
+    await scanPasted(page);
+    await page.setViewportSize({ width: 195, height: 380 });
+    await page.locator('#emailReportBtn').click();
+    await page.locator('#emailInput').focus();
+    await page.evaluate(() => window.visualViewport!.dispatchEvent(new Event('resize')));
+    for (const id of ['#cancelModal', '#sendEmailBtn', '#emailInput']) {
+      const box = await page.locator(id).boundingBox();
+      expect(box!.y, `${id} top`).toBeGreaterThanOrEqual(0);
+      expect(box!.y + box!.height, `${id} bottom, above the keyboard`).toBeLessThanOrEqual(215);
+    }
+    const covered = await page.locator('#emailInput').evaluate((el) => {
+      const box = el.getBoundingClientRect();
+      return document.elementFromPoint(box.x + 20, box.bottom - 4) !== el;
+    });
+    expect(covered, 'the buttons cover the email field').toBe(false);
+  });
+
   test('email the report: confirm email, press confirm, report arrives', async ({ page, context }) => {
     const address = `jordan.${test.info().project.name}@example.com`;
     await scanPasted(page);

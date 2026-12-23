@@ -39,7 +39,7 @@ button:disabled { opacity: 0.6; cursor: wait; }
 button.link { padding: 0; border: 0; border-radius: 0; background: none; text-align: left; text-decoration: underline; text-underline-offset: 3px; color: var(--primary); }
 #scanBtn { width: 100%; min-height: 52px; margin: var(--space-16) 0 var(--space-8); font-size: var(--text-large); }
 :focus-visible { outline: 3px solid var(--primary); outline-offset: 3px; }
-fieldset.roles { border: 0; padding: 0; margin: 0; }
+fieldset.roles { min-width: 0; border: 0; padding: 0; margin: 0; }
 fieldset.roles legend { font-weight: 600; padding: 0; margin-bottom: var(--space-8); }
 .chip { display: flex; align-items: center; gap: var(--space-12); font-weight: 400; margin: 0 0 var(--space-8); padding: var(--space-8) var(--space-12); border: 1px solid var(--field); border-radius: var(--radius-sm); min-height: var(--control); }
 .chip input { width: 20px; height: 20px; margin: 0; accent-color: var(--primary); }

@@ -46,7 +46,7 @@ Border widths, underline and focus-ring offsets, icon sizes and fixed heights ar
 
 ## Type
 
-Sizes are in rem, so they follow the reader's own text size. At 200% text on a 375px phone nothing may scroll sideways: rows wrap and long words break. The user check tests this on every page it opens.
+Sizes are in rem, so they follow the reader's own text size. Nothing may scroll sideways with text at 200%, or on a phone with the browser's own page zoom at 200%, which leaves 195px: rows wrap and long words break. The user check tests both on every page it opens.
 
 | Token | Size | Use |
 |---|---|---|

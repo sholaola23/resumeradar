@@ -1000,7 +1000,9 @@ Nice to Have
     const visualViewport = window.visualViewport;
     function fitModalToViewport() {
         if (!visualViewport || emailModal.style.display !== 'flex') return;
-        if (Math.abs(visualViewport.scale - 1) > 0.01) {
+        // Compare widths, not visualViewport.scale: Safari's Page Zoom also changes the
+        // scale, but then the visible area is still as wide as the page.
+        if (Math.abs(visualViewport.width - document.documentElement.clientWidth) > 1) {
             // Pinch-zoomed: leave the overlay at full size rather than squash the dialog.
             emailModal.style.removeProperty('--modal-top');
             emailModal.style.removeProperty('--modal-height');
@@ -1010,6 +1012,9 @@ Nice to Have
         emailModal.style.setProperty('--modal-height', `${visualViewport.height}px`);
         // The keyboard has just shrunk the dialog: keep the field being typed in on screen.
         if (emailModal.contains(document.activeElement) && document.activeElement.tagName === 'INPUT') {
+            // The buttons pinned below it are taller when they stack.
+            const pinned = emailModal.querySelector('#emailFormStep .modal-actions');
+            emailModal.querySelector('.modal').style.scrollPaddingBottom = `${pinned.offsetHeight}px`;
             document.activeElement.scrollIntoView({ block: 'nearest' });
         }
     }
@@ -1158,6 +1163,7 @@ Nice to Have
         if (!email || !email.includes('@')) {
             emailInput.style.borderColor = 'var(--danger)';
             emailInput.focus();
+            showToast('Please provide a valid email address.', true);
             return;
         }
 
