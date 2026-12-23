@@ -18,22 +18,18 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from backend import ai_analyzer, ai_budget, ai_cache, ai_metrics  # noqa: E402
 
-# The texts match except for the last line, as two CVs made from one template
-# would, so a key built from only the start of a text is caught too.
-SHARED_CV = "Data analyst. Built dashboards in SQL and Python for operations teams. " * 20
-SHARED_JOB = "We need an analyst who knows SQL, Python and stakeholder reporting. " * 20
+SHARED_CV = "Data analyst. Built dashboards in SQL and Python for operations teams. "
+SHARED_JOB = "We need an analyst who knows SQL, Python and stakeholder reporting. "
 
 
-def cv(name):
-    return f"{SHARED_CV}\nCandidate: {name}"
-
-
-def job(employer):
-    return f"{SHARED_JOB}\nEmployer: {employer}"
+def text(shared, line, length, line_first):
+    """`length` characters that match every other visitor's except for one line."""
+    body = (shared * length)[:length - len(line) - 1]
+    return f"{line}\n{body}" if line_first else f"{body}\n{line}"
 
 
 class MemoryCache:
-    """The two Redis calls ai_cache makes."""
+    """The Redis calls ai_cache makes, plus set in case it moves to that."""
 
     def __init__(self):
         self.store = {}
@@ -42,6 +38,9 @@ class MemoryCache:
         return self.store.get(key)
 
     def setex(self, key, ttl, value):
+        self.store[key] = value
+
+    def set(self, key, value, **_):
         self.store[key] = value
 
 
@@ -66,14 +65,16 @@ class EchoClaude:
             usage=types.SimpleNamespace(input_tokens=100, output_tokens=100))
 
 
-# Every function that stores an answer in the shared cache, and the field that
-# holds it. The bullet and summary tools are off with the builder, but their
-# code still writes to the same cache.
+# Every function that stores an answer in the shared cache: how to get its
+# answer, then the CV and job lengths to test it with. The lengths are the most
+# its prompt reads, so a key built from only part of what Claude saw is caught.
+# (The bullet prompt has no limit.) The bullet and summary tools are off with
+# the builder, but their code still writes to the same cache.
 TOOLS = {
-    'scan suggestions': lambda c, j: ai_analyzer.get_ai_suggestions(c, j, {})['summary'],
-    'cover letter': lambda c, j: ai_analyzer.generate_cover_letter(c, j)['cover_letter'],
-    'bullet': lambda c, j: ai_analyzer.enhance_bullet_point(c, j)['enhanced'],
-    'summary': lambda c, j: ai_analyzer.generate_resume_summary(c, j)['summary'],
+    'scan suggestions': (lambda c, j: ai_analyzer.get_ai_suggestions(c, j, {})['summary'], 6000, 3000),
+    'cover letter': (lambda c, j: ai_analyzer.generate_cover_letter(c, j)['cover_letter'], 6000, 3000),
+    'bullet': (lambda c, j: ai_analyzer.enhance_bullet_point(c, j)['enhanced'], 6000, 3000),
+    'summary': (lambda c, j: ai_analyzer.generate_resume_summary(c, j)['summary'], 4000, 2000),
 }
 
 
@@ -90,24 +91,31 @@ class VisitorSeparationTests(unittest.TestCase):
             patcher.start()
             self.addCleanup(patcher.stop)
 
-    def check(self, tool, visits):
-        """Each visit gets its own answer, the first time and from the cache."""
-        self.claude.calls = 0
-        for from_cache in (False, True):
-            for name, employer in visits:
-                with self.subTest(tool=tool, visitor=name, job=employer, from_cache=from_cache):
-                    self.assertEqual(TOOLS[tool](cv(name), job(employer)), f'{name} at {employer}')
-        # One call per visit: the second pass really did come from the cache.
-        with self.subTest(tool=tool, check='second pass came from the cache'):
-            self.assertEqual(self.claude.calls, len(visits))
+    def check(self, visits):
+        """Each visit gets its own answer, the first time and from the cache.
+
+        The visitors' texts differ in one line, tried last and then first, so a
+        key built from only the start or only the end of a text fails.
+        """
+        for tool, (ask, cv_length, job_length) in TOOLS.items():
+            for line_first in (False, True):
+                self.claude.calls = 0
+                for from_cache in (False, True):
+                    for name, employer in visits:
+                        with self.subTest(tool=tool, visitor=name, job=employer,
+                                          line_first=line_first, from_cache=from_cache):
+                            answer = ask(text(SHARED_CV, f'Candidate: {name}', cv_length, line_first),
+                                         text(SHARED_JOB, f'Employer: {employer}', job_length, line_first))
+                            self.assertEqual(answer, f'{name} at {employer}')
+                # One call per visit: the second pass really did come from the cache.
+                with self.subTest(tool=tool, line_first=line_first, check='second pass came from the cache'):
+                    self.assertEqual(self.claude.calls, len(visits))
 
     def test_two_visitors_with_the_same_job_get_their_own_answers(self):
-        for tool in TOOLS:
-            self.check(tool, [('Amara', 'Northwind'), ('Bilal', 'Northwind')])
+        self.check([('Amara', 'Northwind'), ('Bilal', 'Northwind')])
 
     def test_one_visitor_with_two_jobs_gets_an_answer_for_each(self):
-        for tool in TOOLS:
-            self.check(tool, [('Amara', 'Northwind'), ('Amara', 'Contoso')])
+        self.check([('Amara', 'Northwind'), ('Amara', 'Contoso')])
 
 
 class CacheKeyTests(unittest.TestCase):
@@ -118,6 +126,8 @@ class CacheKeyTests(unittest.TestCase):
                 key('letter', 'cv two', 'job one'),
                 key('letter', 'cv one', 'job two'),
                 key('letter', 'job one', 'cv one'),
+                key('letter', 'أمل', 'job one'),
+                key('letter', 'ليلى', 'job one'),
                 key('letter', 'cv onej', 'ob one')]  # same letters, split elsewhere
         self.assertEqual(len(set(keys)), len(keys))
         self.assertEqual(keys[0], key('letter', 'cv one', 'job one'))
