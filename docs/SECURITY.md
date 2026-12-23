@@ -18,7 +18,7 @@ ResumeRadar has no accounts, no logins, no payments and no database of CVs. Redi
 
 - `scan_resume` in `app.py` deletes the upload straight after parsing, and again in its error handler. The clinic page parses uploads in memory.
 - `_CACHE_TTL` in `backend/ai_cache.py` is 3600 seconds. Clinic mode skips the cache.
-- All visitors share that cache, and it holds letters and advice written from CVs. Its key is a hash of both the CV and the job description, which is all that stops one visitor getting another's letter. No test covers this, so check any change to the cache inputs by hand.
+- All visitors share that cache, and it holds letters and advice written from CVs. Its key is a hash of both the CV and the job description, which is all that stops one visitor getting another's letter. No test covers the cover letter key, so check any change to it by hand.
 - `/api/admin/*` returns feedback comments and per-visit records only to a caller with `AUDIT_ADMIN_TOKEN`, and refuses everyone if that is not set.
 - `backend/log_safe.py` reduces an error to its type and HTTP status, because an exception message can quote the CV.
 - `backend/feedback.py` strips links, emails and phone numbers from a comment, stores nothing that ties it to a person or scan, and expires it after 90 days.
