@@ -9,12 +9,14 @@
     <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><circle cx=%2250%22 cy=%2250%22 r=%2240%22 fill=%22none%22 stroke=%22%230E5C4A%22 stroke-width=%228%22/><circle cx=%2250%22 cy=%2250%22 r=%227%22 fill=%22%230E5C4A%22/></svg>">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Newsreader:ital,opsz,wght@0,6..72,400;1,6..72,400&display=swap" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600&family=Newsreader:ital,opsz,wght@0,6..72,400;1,6..72,400&display=swap" rel="stylesheet">
     <style>
-        /* Paper and ink, matching style.css (this page stands alone so it renders even if the stylesheet fails). */
+        /* Same tokens as style.css (docs/DESIGN.md). Inline on purpose: this page must render even if the stylesheet fails. */
         * { margin: 0; padding: 0; box-sizing: border-box; }
         body {
             font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+            font-size: 1rem;
+            line-height: 1.5;
             background: #FFFFFF;
             color: #10161D;
             min-height: 100vh;
@@ -23,55 +25,54 @@
             align-items: center;
             justify-content: center;
             text-align: center;
-            padding: 24px;
+            padding: 24px 16px;
         }
         .error-container { max-width: 480px; }
         .error-code {
             font-family: 'Newsreader', Georgia, serif;
-            font-size: 96px;
-            font-weight: 400;
+            font-size: 3.25rem;
+            line-height: 1.1;
             color: #0E5C4A;
-            line-height: 1;
-            margin-bottom: 12px;
+            margin-bottom: 8px;
         }
         .error-title {
             font-family: 'Newsreader', Georgia, serif;
-            font-size: 32px;
+            font-size: 2rem;
             font-weight: 400;
-            margin-bottom: 12px;
-            color: #10161D;
+            line-height: 1.1;
+            letter-spacing: -0.01em;
+            margin-bottom: 16px;
         }
-        .error-message {
-            font-size: 16px;
-            color: #55606B;
-            line-height: 1.6;
-            margin-bottom: 32px;
-        }
+        .error-message { color: #55606B; margin-bottom: 32px; }
         .error-btn {
             display: inline-flex;
             align-items: center;
+            justify-content: center;
             min-height: 52px;
+            padding: 12px 32px;
+            border: 0;
+            border-radius: 999px;
             background: #0E5C4A;
             color: #FFFFFF;
-            text-decoration: none;
-            padding: 0 28px;
-            border-radius: 999px;
-            font-size: 16px;
+            font: inherit;
             font-weight: 600;
+            text-decoration: none;
+            cursor: pointer;
         }
         .error-btn:hover { background: #0A4638; }
-        a:focus-visible { outline: 3px solid #0E5C4A; outline-offset: 3px; }
+        :focus-visible { outline: 3px solid #0E5C4A; outline-offset: 3px; }
         .logo {
             display: inline-flex;
             align-items: center;
             justify-content: center;
-            gap: 10px;
-            margin-bottom: 40px;
+            gap: 8px;
+            min-height: 44px;
+            margin-bottom: 32px;
             color: #10161D;
             text-decoration: none;
         }
         .logo-icon { display: flex; color: #0E5C4A; }
-        .logo-text { font-size: 19px; font-weight: 600; }
+        .logo-text { font-size: 1.125rem; font-weight: 600; }
     </style>
 </head>
 <body>
