@@ -30,7 +30,14 @@ _RL_TTL = 86400  # 24 hours
 # can't be sidestepped by rotating between them. It is set well above real
 # usage (including Sprint-plan users) — its job is to bound runaway spend,
 # not to ration normal use.
+# "scan" counts only scans that call Claude (cache hits are free), and past it
+# a scan still returns in full, without the AI advice. A scan costs about 2
+# cents and at most about 4, so 50 is about $1 and at most about $2 of the
+# $5 day: below the $3 point where everyone drops to the economy model. It is
+# also more than twice what the whole site used on a normal day in Dec 2026,
+# which leaves room for a campus or mobile network behind one address.
 DAILY_LIMITS = {
+    "scan": 50,
     "cover_letter": 5,
     "enhance_bullet": 10,
     "generate_summary": 5,

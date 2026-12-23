@@ -713,7 +713,8 @@ def scan_resume():
         ai_suggestions = get_ai_suggestions(
             extracted_resume_text,
             job_description,
-            match_results
+            match_results,
+            visitor=_client_ip(),
         )
 
         # 8. Increment scan counter + funnel analytics
@@ -3867,7 +3868,7 @@ def admin_ai_metrics():
 
     ai_metrics has been recording requests, claude_calls, cache_hits,
     rate_rejects, budget_rejects and errors all along with nothing reading
-    them. This exposes them, so rate_rejects on the cover_letter /
+    them. This exposes them, so rate_rejects on the scan / cover_letter /
     enhance_bullet / generate_summary per-visitor daily caps can be watched.
 
     Usage:

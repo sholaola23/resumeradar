@@ -165,6 +165,31 @@ for (const [state, label] of [
   });
 }
 
+test.describe('Daily scan limit', () => {
+  test('past 50 AI scans the report is whole and says why there is no AI advice', async ({ page }) => {
+    for (let i = 0; i < 50; i++) {
+      const r = await page.request.post('/api/scan', {
+        multipart: { resume_text: fixtures.cv_text + ' v' + i, job_description: fixtures.job_description },
+      });
+      expect((await r.json()).ai_suggestions.ai_powered, `scan ${i + 1}`).toBe(true);
+    }
+    await scanPasted(page);
+    await expect(page.locator('#aiRestNote')).toBeVisible();
+    await expect(page.locator('#aiRestNote')).toContainText('50 scans a day from one internet connection');
+    await expect(page.locator('#aiRestNote')).toContainText('Everything else in this report works without AI');
+    await expect(page.locator('#scoreNumber')).toHaveText(/\d+%/);
+    await expect(page.locator('#missingKeywords')).not.toBeEmpty();
+    await expect(page.locator('#aiCard')).toBeHidden();
+    await page.locator('#aiRestNote').scrollIntoViewIfNeeded();
+    await checkPage(page, 'results past the daily scan limit');
+    // Cover letters have their own limit, so the writer still works.
+    await expect(page.locator('#coverLetterAiNote')).toBeHidden();
+    const call = page.waitForResponse(isApi('/api/generate/cover-letter'));
+    await page.locator('#generateCoverLetterBtn').click();
+    expect((await call).status()).toBe(200);
+  });
+});
+
 test.describe('Cover letter', () => {
   test('writes a cover letter from the scan', async ({ page }) => {
     await scanPasted(page);

@@ -13,6 +13,7 @@ from backend import log_safe
 from backend.keyword_engine import display_keyword
 from backend import ai_budget
 from backend import ai_metrics
+from backend import ai_ratelimit
 from backend.score_format import whole_percent
 
 # Both gates run Sonnet 5 — cheaper AND stronger than Sonnet 4.6
@@ -102,7 +103,15 @@ def _recommendation_context(results):
     return filtered, excluded
 
 
-def get_ai_suggestions(resume_text, job_description, keyword_results, clinic=False, role=None):
+def _scan_limit_note():
+    """Shown on the results page when a visitor is past the daily scan limit."""
+    return (f"AI suggestions cover {ai_ratelimit.DAILY_LIMITS['scan']} scans a day from one internet connection, "
+            "which everyone on the same network shares. Today's have been used, so this report has no AI rewrite "
+            "advice. Everything else in this report works without AI and is complete. "
+            "Scan again tomorrow if you want AI advice too.")
+
+
+def get_ai_suggestions(resume_text, job_description, keyword_results, clinic=False, role=None, visitor=None):
     """
     Use Claude API to generate intelligent, personalized resume suggestions.
 
@@ -113,6 +122,9 @@ def get_ai_suggestions(resume_text, job_description, keyword_results, clinic=Fal
         clinic: a clinic-mode scan (backend/clinic.py): no cache, and the
             spend comes from the clinic pool, not the public budget
         role: clinic only, the target role the visitor chose (free text)
+        visitor: public scans only, app._client_ip(). Each Claude call uses
+            one of the visitor's daily goes; past the limit the scan gets
+            rule-based suggestions. Clinic mode has its own device limits.
 
     Returns:
         dict with AI-generated suggestions
@@ -132,6 +144,15 @@ def get_ai_suggestions(resume_text, job_description, keyword_results, clinic=Fal
         if cached is not None:
             return cached
     budget_pool = ai_budget.CLINIC if clinic else ai_budget.PUBLIC
+
+    use = None
+    if visitor and not clinic:
+        use = ai_ratelimit.check_and_increment("scan", visitor)
+        if not use:
+            ai_metrics.record_rate_reject(ai_metrics.TOOL_SCAN)
+            fallback = _get_fallback_suggestions(keyword_results)
+            fallback["limit_note"] = _scan_limit_note()
+            return fallback
 
     # Free tier degrades in tiers: past FREE_ECONOMY_THRESHOLD of the daily
     # cost budget, drop from Sonnet to the economy model; past the hard cap,
@@ -238,6 +259,7 @@ Limit: max 3 strengths, max 3 critical_improvements, max 4 keyword_suggestions, 
             pool=budget_pool,
         )
         if message is None:
+            ai_ratelimit.release(use)
             fallback = _get_fallback_suggestions(keyword_results)
             fallback["api_error"] = "AI analysis temporarily unavailable. Showing rule-based suggestions."
             if clinic:
@@ -335,6 +357,9 @@ Limit: max 3 strengths, max 3 critical_improvements, max 4 keyword_suggestions, 
 
     except Exception as e:
         print(f"Claude API error: {log_safe.describe(e)}")
+        # A timeout or dropped connection may still be billed, so it keeps the go.
+        if ai_budget.turned_away_unbilled(e):
+            ai_ratelimit.release(use)
 
         # Return fallback suggestions if API fails
         fallback = _get_fallback_suggestions(keyword_results)
