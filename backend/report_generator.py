@@ -12,6 +12,19 @@ import io
 from backend.site_copy import STRAPLINE, PRIVACY_LINE
 from backend.keyword_engine import display_keyword
 
+# Paper and ink, the same colours as the site (docs/DESIGN.md).
+INK = (16, 22, 29)
+TEXT = (70, 80, 90)
+MUTED = (85, 96, 107)
+GREEN = (14, 92, 74)
+AMBER = (180, 83, 9)
+RED = (185, 28, 28)
+LINE = (221, 226, 224)
+PANEL = (236, 239, 238)
+
+# Text sizes in points. Gaps (ln) are 2, 4 or 8 mm.
+SMALL, BODY, HEADING, BRAND, SCORE = 9, 11, 16, 20, 40
+
 # Category percentages are only shown when the job names at least this many terms.
 MIN_TERMS_FOR_CATEGORY_SCORE = 3
 
@@ -54,79 +67,82 @@ class ResumeRadarPDF(FPDF):
 
     def header(self):
         """Add branded header to each page."""
-        self.set_font('Helvetica', 'B', 18)
-        self.set_text_color(37, 99, 235)  # Primary blue
+        self.set_font('Times', '', BRAND)
+        self.set_text_color(*GREEN)
         self.cell(0, 10, 'ResumeRadar', new_x='LMARGIN', new_y='NEXT')
-        self.set_font('Helvetica', '', 10)
-        self.set_text_color(107, 114, 128)  # Gray
+        self.set_font('Helvetica', '', BODY)
+        self.set_text_color(*MUTED)
         self.cell(0, 5, STRAPLINE, new_x='LMARGIN', new_y='NEXT')
         self.ln(4)
         # Divider line
-        self.set_draw_color(229, 231, 235)
-        self.set_line_width(0.5)
+        self.set_draw_color(*LINE)
+        self.set_line_width(0.3)
         self.line(10, self.get_y(), 200, self.get_y())
-        self.ln(6)
+        self.ln(4)
 
     def footer(self):
         """Add footer with branding and page number."""
         self.set_y(-20)
-        self.set_draw_color(229, 231, 235)
+        self.set_draw_color(*LINE)
         self.set_line_width(0.3)
         self.line(10, self.get_y(), 200, self.get_y())
-        self.ln(3)
-        self.set_font('Helvetica', '', 8)
-        self.set_text_color(156, 163, 175)
+        self.ln(2)
+        self.set_font('Helvetica', '', SMALL)
+        self.set_text_color(*MUTED)
         self.cell(0, 5, _safe(f'ResumeRadar Report  |  Built by Olushola Oladipupo  |  Page {self.page_no()}/{{nb}}'), align='C')
 
     def section_title(self, title, emoji=''):
-        """Add a styled section title."""
-        self.ln(4)
-        self.set_font('Helvetica', 'B', 13)
-        self.set_text_color(31, 41, 55)  # Dark gray
+        """Add a styled section title, never left alone at the foot of a page."""
+        if self.will_page_break(32):
+            self.add_page()
+        else:
+            self.ln(4)
+        self.set_font('Times', '', HEADING)
+        self.set_text_color(*INK)
         self.cell(0, 8, _safe(title), new_x='LMARGIN', new_y='NEXT')
-        self.set_draw_color(37, 99, 235)
-        self.set_line_width(0.8)
-        self.line(10, self.get_y() + 1, 80, self.get_y() + 1)
-        self.ln(6)
+        self.set_draw_color(*LINE)
+        self.set_line_width(0.3)
+        self.line(10, self.get_y(), 200, self.get_y())
+        self.ln(4)
 
     def body_text(self, text, bold=False):
         """Add body text with word wrapping."""
         style = 'B' if bold else ''
-        self.set_font('Helvetica', style, 10)
-        self.set_text_color(75, 85, 99)
-        self.multi_cell(0, 5.5, _safe(text))
+        self.set_font('Helvetica', style, BODY)
+        self.set_text_color(*TEXT)
+        self.multi_cell(0, 5.5, _safe(text), align='L')
         self.ln(2)
 
     def stat_row(self, label, value, color=None):
         """Add a label-value stat row."""
-        self.set_font('Helvetica', '', 10)
-        self.set_text_color(107, 114, 128)
+        self.set_font('Helvetica', '', BODY)
+        self.set_text_color(*MUTED)
         self.cell(60, 6, _safe(label))
         if color:
             self.set_text_color(*color)
         else:
-            self.set_text_color(31, 41, 55)
-        self.set_font('Helvetica', 'B', 10)
+            self.set_text_color(*INK)
+        self.set_font('Helvetica', 'B', BODY)
         self.cell(0, 6, _safe(str(value)), new_x='LMARGIN', new_y='NEXT')
 
     def keyword_tag_line(self, category, keywords, tag_type='missing'):
         """Add a line of keywords for a category."""
         if not keywords:
             return
-        self.set_font('Helvetica', 'B', 10)
-        self.set_text_color(75, 85, 99)
+        self.set_font('Helvetica', 'B', BODY)
+        self.set_text_color(*TEXT)
         self.cell(0, 6, _safe(category), new_x='LMARGIN', new_y='NEXT')
 
-        self.set_font('Helvetica', '', 9)
+        self.set_font('Helvetica', '', BODY)
         if tag_type == 'missing':
-            self.set_text_color(220, 38, 38)  # Red
+            self.set_text_color(*RED)
         else:
-            self.set_text_color(5, 150, 105)  # Green
+            self.set_text_color(*GREEN)
 
         # Join keywords with commas and wrap
         keywords_text = ', '.join(display_keyword(str(k)) for k in keywords)
-        self.multi_cell(0, 5, _safe(keywords_text))
-        self.ln(3)
+        self.multi_cell(0, 5, _safe(keywords_text), align='L')
+        self.ln(2)
 
 
 def generate_pdf_report(scan_data):
@@ -157,10 +173,10 @@ def generate_pdf_report(scan_data):
     }
 
     # -- Report Date --
-    pdf.set_font('Helvetica', '', 9)
-    pdf.set_text_color(156, 163, 175)
+    pdf.set_font('Helvetica', '', SMALL)
+    pdf.set_text_color(*MUTED)
     pdf.cell(0, 5, _safe(f'Report generated: {now}'), new_x='LMARGIN', new_y='NEXT')
-    pdf.ln(6)
+    pdf.ln(4)
 
     # ==================================
     # KEYWORD MATCH ESTIMATE
@@ -169,32 +185,32 @@ def generate_pdf_report(scan_data):
 
     # Score color
     if score is None:
-        score_color = (100, 116, 139)
+        score_color = MUTED
         score_label = 'Not scored'
     elif score >= 75:
-        score_color = (5, 150, 105)   # Green
+        score_color = GREEN
         score_label = 'Strong Match'
     elif score >= 50:
-        score_color = (217, 119, 6)   # Amber
+        score_color = AMBER
         score_label = 'Moderate Match'
     else:
-        score_color = (220, 38, 38)   # Red
+        score_color = RED
         score_label = 'Needs Improvement'
 
     # Big score display
-    pdf.set_font('Helvetica', 'B', 18 if score is None else 42)
+    pdf.set_font('Times', '', BRAND if score is None else SCORE)
     pdf.set_text_color(*score_color)
     pdf.cell(50, 20, 'Not scored' if score is None else f'{whole_percent(score)}%')
-    pdf.set_font('Helvetica', 'B', 14)
-    pdf.set_text_color(31, 41, 55)
+    pdf.set_font('Times', '', HEADING)
+    pdf.set_text_color(*INK)
     pdf.cell(0, 20, _safe(f'Match estimate -- {score_label}'), new_x='LMARGIN', new_y='NEXT')
     pdf.ln(4)
 
     pdf.body_text(scan_data.get('score_explanation') or 'Custom keyword coverage estimate, not an employer score or hiring prediction.')
 
     # Stats row
-    pdf.stat_row('Keywords Matched:', str(scan_data.get('total_matched', 0)), (5, 150, 105))
-    pdf.stat_row('Keywords Missing:', str(scan_data.get('total_missing', 0)), (220, 38, 38))
+    pdf.stat_row('Keywords Matched:', str(scan_data.get('total_matched', 0)), GREEN)
+    pdf.stat_row('Keywords Missing:', str(scan_data.get('total_missing', 0)), RED)
     pdf.stat_row('Total Job Keywords:', str(scan_data.get('total_job_keywords', 0)))
     pdf.ln(4)
 
@@ -221,15 +237,15 @@ def generate_pdf_report(scan_data):
 
         # Color based on score
         if cat_score >= 75:
-            bar_color = (5, 150, 105)
+            bar_color = GREEN
         elif cat_score >= 50:
-            bar_color = (217, 119, 6)
+            bar_color = AMBER
         else:
-            bar_color = (220, 38, 38)
+            bar_color = RED
 
         # Category name and score text
-        pdf.set_font('Helvetica', 'B', 10)
-        pdf.set_text_color(55, 65, 81)
+        pdf.set_font('Helvetica', 'B', BODY)
+        pdf.set_text_color(*INK)
         pdf.cell(90, 6, _safe(label))
         pdf.set_text_color(*bar_color)
         pdf.cell(0, 6, _safe(f'{cat_score}%  ({matched}/{total})'), new_x='LMARGIN', new_y='NEXT')
@@ -238,9 +254,9 @@ def generate_pdf_report(scan_data):
         bar_x = 10
         bar_y = pdf.get_y() + 1
         bar_width = 190
-        bar_height = 5
+        bar_height = 2
 
-        pdf.set_fill_color(243, 244, 246)  # Gray background
+        pdf.set_fill_color(*PANEL)
         pdf.rect(bar_x, bar_y, bar_width, bar_height, 'F')
 
         # Progress bar fill
@@ -249,7 +265,7 @@ def generate_pdf_report(scan_data):
             pdf.set_fill_color(*bar_color)
             pdf.rect(bar_x, bar_y, fill_width, bar_height, 'F')
 
-        pdf.ln(10)
+        pdf.ln(8)
 
     # ══════════════════════════════════════════
     # MISSING KEYWORDS
@@ -259,9 +275,9 @@ def generate_pdf_report(scan_data):
 
     if missing_entries:
         pdf.section_title('Missing Keywords', '')
-        pdf.set_font('Helvetica', '', 9)
-        pdf.set_text_color(107, 114, 128)
-        pdf.multi_cell(0, 5, 'These keywords appear in the job description but not in your CV. Some may be optional or alternatives to tools you already use.')
+        pdf.set_font('Helvetica', '', SMALL)
+        pdf.set_text_color(*MUTED)
+        pdf.multi_cell(0, 5, 'These keywords appear in the job description but not in your CV. Some may be optional or alternatives to tools you already use.', align='L')
         pdf.ln(4)
 
         for cat, words in missing_entries.items():
@@ -290,12 +306,12 @@ def generate_pdf_report(scan_data):
     if strengths:
         pdf.section_title('Your Strengths', '')
         for s in strengths:
-            pdf.set_font('Helvetica', '', 10)
-            pdf.set_text_color(5, 150, 105)
+            pdf.set_font('Helvetica', '', BODY)
+            pdf.set_text_color(*GREEN)
             pdf.cell(8, 5.5, '+')
-            pdf.set_text_color(75, 85, 99)
-            pdf.multi_cell(0, 5.5, _safe(s))
-            pdf.ln(1)
+            pdf.set_text_color(*TEXT)
+            pdf.multi_cell(0, 5.5, _safe(s), align='L')
+            pdf.ln(2)
 
     # Key Improvements
     improvements = ai.get('critical_improvements', [])
@@ -309,26 +325,26 @@ def generate_pdf_report(scan_data):
 
             # Priority badge
             if priority == 'HIGH':
-                badge_color = (220, 38, 38)
+                badge_color = RED
             elif priority == 'MEDIUM':
-                badge_color = (217, 119, 6)
+                badge_color = AMBER
             else:
-                badge_color = (107, 114, 128)
+                badge_color = MUTED
 
-            pdf.set_font('Helvetica', 'B', 10)
+            pdf.set_font('Helvetica', 'B', BODY)
             pdf.set_text_color(*badge_color)
             pdf.set_x(10)
             pdf.cell(0, 5.5, _safe(f'[{priority}] {section}'), new_x='LMARGIN', new_y='NEXT')
 
-            pdf.set_font('Helvetica', '', 10)
-            pdf.set_text_color(75, 85, 99)
+            pdf.set_font('Helvetica', '', BODY)
+            pdf.set_text_color(*TEXT)
             pdf.set_x(10)
-            pdf.multi_cell(190, 5.5, _safe(issue))
+            pdf.multi_cell(190, 5.5, _safe(issue), align='L')
 
-            pdf.set_font('Helvetica', 'I', 10)
-            pdf.set_text_color(37, 99, 235)
+            pdf.set_font('Helvetica', 'I', BODY)
+            pdf.set_text_color(*GREEN)
             pdf.set_x(10)
-            pdf.multi_cell(190, 5.5, _safe(f'-> {suggestion}'))
+            pdf.multi_cell(190, 5.5, _safe(f'-> {suggestion}'), align='L')
             pdf.ln(4)
 
     # Keyword Suggestions
@@ -340,22 +356,22 @@ def generate_pdf_report(scan_data):
             where = item.get('where_to_add', '')
             how = item.get('how_to_add', '')
 
-            pdf.set_font('Helvetica', 'B', 10)
-            pdf.set_text_color(31, 41, 55)
+            pdf.set_font('Helvetica', 'B', BODY)
+            pdf.set_text_color(*INK)
             pdf.cell(0, 5.5, _safe(f'"{keyword}"  ->  {where}'), new_x='LMARGIN', new_y='NEXT')
-            pdf.set_font('Helvetica', '', 9)
-            pdf.set_text_color(107, 114, 128)
-            pdf.multi_cell(0, 5, _safe(how))
-            pdf.ln(3)
+            pdf.set_font('Helvetica', '', SMALL)
+            pdf.set_text_color(*MUTED)
+            pdf.multi_cell(0, 5, _safe(how), align='L')
+            pdf.ln(2)
 
     # Quick Wins
     quick_wins = ai.get('quick_wins', [])
     if quick_wins:
         pdf.section_title('Quick Wins', '')
         for w in quick_wins:
-            pdf.set_font('Helvetica', '', 10)
-            pdf.set_text_color(75, 85, 99)
-            pdf.multi_cell(0, 5.5, _safe(f'*  {w}'))
+            pdf.set_font('Helvetica', '', BODY)
+            pdf.set_text_color(*TEXT)
+            pdf.multi_cell(0, 5.5, _safe(f'*  {w}'), align='L')
             pdf.ln(2)
 
     # ══════════════════════════════════════════
@@ -370,20 +386,20 @@ def generate_pdf_report(scan_data):
 
         # Contact info
         if contact_info:
-            pdf.set_font('Helvetica', '', 10)
+            pdf.set_font('Helvetica', '', BODY)
             checks = []
             for field in ['email', 'phone', 'linkedin']:
                 found = contact_info.get(field, False)
                 icon = 'YES' if found else 'NO'
-                color = (5, 150, 105) if found else (156, 163, 175)
+                color = GREEN if found else MUTED
                 checks.append((field.title(), icon, color))
 
             for field_name, status, color in checks:
                 pdf.set_text_color(*color)
-                pdf.set_font('Helvetica', 'B', 10)
+                pdf.set_font('Helvetica', 'B', BODY)
                 pdf.cell(12, 6, status)
-                pdf.set_text_color(75, 85, 99)
-                pdf.set_font('Helvetica', '', 10)
+                pdf.set_text_color(*TEXT)
+                pdf.set_font('Helvetica', '', BODY)
                 pdf.cell(40, 6, field_name)
 
             pdf.ln(8)
@@ -396,63 +412,63 @@ def generate_pdf_report(scan_data):
 
             if issue_type == 'critical':
                 icon = '[!!]'
-                color = (220, 38, 38)
+                color = RED
             elif issue_type == 'warning':
                 icon = '[!]'
-                color = (217, 119, 6)
+                color = AMBER
             else:
                 icon = '[i]'
-                color = (37, 99, 235)
+                color = GREEN
 
-            pdf.set_font('Helvetica', 'B', 10)
+            pdf.set_font('Helvetica', 'B', BODY)
             pdf.set_text_color(*color)
             pdf.cell(12, 5.5, icon)
-            pdf.set_text_color(31, 41, 55)
+            pdf.set_text_color(*INK)
             pdf.cell(0, 5.5, _safe(message), new_x='LMARGIN', new_y='NEXT')
-            pdf.set_font('Helvetica', '', 9)
-            pdf.set_text_color(107, 114, 128)
+            pdf.set_font('Helvetica', '', SMALL)
+            pdf.set_text_color(*MUTED)
             pdf.set_x(22)
-            pdf.multi_cell(0, 5, _safe(detail))
-            pdf.ln(3)
+            pdf.multi_cell(0, 5, _safe(detail), align='L')
+            pdf.ln(2)
 
         # Tips
         if ats_tips:
             pdf.ln(4)
-            pdf.set_font('Helvetica', 'B', 11)
-            pdf.set_text_color(55, 65, 81)
+            pdf.set_font('Helvetica', 'B', BODY)
+            pdf.set_text_color(*INK)
             pdf.cell(0, 6, 'Pro Tips', new_x='LMARGIN', new_y='NEXT')
             pdf.ln(2)
             for tip in ats_tips:
-                pdf.set_font('Helvetica', '', 9)
-                pdf.set_text_color(107, 114, 128)
-                pdf.multi_cell(0, 5, _safe(f'*  {tip}'))
+                pdf.set_font('Helvetica', '', SMALL)
+                pdf.set_text_color(*MUTED)
+                pdf.multi_cell(0, 5, _safe(f'*  {tip}'), align='L')
                 pdf.ln(2)
 
     # ==================================
     # FOOTER BRANDING
     # ==================================
-    pdf.ln(10)
-    pdf.set_draw_color(229, 231, 235)
-    pdf.set_line_width(0.5)
+    pdf.ln(8)
+    pdf.set_draw_color(*LINE)
+    pdf.set_line_width(0.3)
     pdf.line(10, pdf.get_y(), 200, pdf.get_y())
-    pdf.ln(6)
-    pdf.set_font('Helvetica', 'B', 11)
-    pdf.set_text_color(37, 99, 235)
+    pdf.ln(4)
+    pdf.set_font('Helvetica', 'B', BODY)
+    pdf.set_text_color(*GREEN)
     pdf.cell(0, 6, 'ResumeRadar', new_x='LMARGIN', new_y='NEXT')
-    pdf.set_font('Helvetica', '', 10)
-    pdf.set_text_color(75, 85, 99)
+    pdf.set_font('Helvetica', '', BODY)
+    pdf.set_text_color(*TEXT)
     pdf.cell(0, 5, 'ResumeRadar', new_x='LMARGIN', new_y='NEXT')
-    pdf.set_text_color(37, 99, 235)
+    pdf.set_text_color(*GREEN)
     pdf.cell(0, 5, 'https://www.linkedin.com/in/olushola-oladipupo/', new_x='LMARGIN', new_y='NEXT')
-    pdf.set_text_color(75, 85, 99)
+    pdf.set_text_color(*TEXT)
     pdf.cell(0, 5, 'Check your own CV free at', new_x='LMARGIN', new_y='NEXT')
-    pdf.set_text_color(37, 99, 235)
+    pdf.set_text_color(*GREEN)
     pdf.cell(0, 5, 'https://resumeradar.sholastechnotes.com', new_x='LMARGIN', new_y='NEXT',
              link='https://resumeradar.sholastechnotes.com/?utm_source=report_pdf&utm_medium=pdf')
     pdf.ln(2)
-    pdf.set_font('Helvetica', '', 9)
-    pdf.set_text_color(156, 163, 175)
-    pdf.multi_cell(0, 5, PRIVACY_LINE, new_x='LMARGIN', new_y='NEXT')
+    pdf.set_font('Helvetica', '', SMALL)
+    pdf.set_text_color(*MUTED)
+    pdf.multi_cell(0, 5, PRIVACY_LINE, align='L', new_x='LMARGIN', new_y='NEXT')
 
     # Output as bytes
     return pdf.output()
