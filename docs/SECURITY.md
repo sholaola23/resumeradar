@@ -2,7 +2,7 @@
 
 What this app protects, the four threats that matter, the code that guards against each one, and what is not a threat here. Use it to judge whether a change or a finding is a real risk. If this file and the code disagree, the code is what runs, and the mismatch is a bug.
 
-ResumeRadar has no accounts, no logins, no payments and no database of CVs. Redis holds counters (some keyed by IP address, for up to 24 hours), hashes, the 1-hour AI cache and feedback comments.
+ResumeRadar has no accounts, no logins, no payments and no database of CVs. Redis holds counters (some keyed by IP address, for up to 24 hours), hashes, the 1-hour AI cache, feedback comments, and event counts and times per visit under a random ID, for up to 90 days.
 
 ## What we protect
 
@@ -37,7 +37,7 @@ Known gap: if the server process is killed while it is parsing, the upload can s
 ## Threat 3: abuse of the free tools
 
 - **One visitor taking more than a fair share.** Scans are limited to 60 an hour and cover letters to 5 a day per visitor. `_client_ip` trusts `CF-Connecting-IP` only from Cloudflare's addresses and groups IPv6 by /64. These limits keep things fair and can let calls through if Redis fails. The daily budget is what caps the cost. Scans have no daily limit, so one visitor could use up the day's budget.
-- **Files or text built to tie up the server.** `app.py` caps uploads at 5 MB, job descriptions at 20,000 characters and CVs at 50,000. `backend/resume_parser.py` checks the file's real type and limits PDF pages, content and parsing time, and how far a DOCX can expand.
+- **Files or text built to tie up the server.** `app.py` caps every request at 5 MB. Scans and the clinic page also cap job descriptions at 20,000 characters and CVs at 50,000. The cover letter route has no text cap of its own, and only trims what it sends to Claude. `backend/resume_parser.py` checks the file's real type and limits PDF pages, content and parsing time, and how far a DOCX can expand.
 - **Using our email domain to send spam.** `backend/report_signing.py` signs each scan, and reports are built only from a signed scan less than 24 hours old. The address owner must press Confirm before a report goes out. Sends are capped per scan and confirmation emails are also capped per address. No Redis means no email.
 - **Newsletter sign-ups for someone else's address.** The limit is 30 an hour per visitor. The app does not check who owns the address.
 - **Instructions hidden in a CV or job description.** A shared job link can carry someone else's text. The model has no tools and sees only that request's text, so the worst result is bad advice in that visitor's own report. `escapeHtml` in `static/js/app.js` and `html_escape` in `email_report` stop its reply running as code.
