@@ -57,7 +57,7 @@ export const test = base.extend<{ guard: Guard }>({
 
 export { expect };
 
-/** axe (WCAG 2.1 A and AA) on the page as it is now, control heights, and no sideways scroll. */
+/** axe (WCAG 2.1 A and AA) on the page as it is now, control heights, and no sideways scroll, also with text at 200%. */
 export async function checkPage(page: Page, label: string) {
   // Let fade-ins finish first, or axe measures half-faded text as low contrast.
   // Spinners loop forever, so only wait for animations that end.
@@ -90,6 +90,19 @@ export async function checkPage(page: Page, label: string) {
     () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
   );
   expect(overflow, `sideways scroll on ${label} (px)`).toBeLessThanOrEqual(0);
+  // docs/DESIGN.md: text can grow to 200% without sideways scroll.
+  const enlarged = await page.evaluate(() => {
+    const root = document.documentElement;
+    root.style.fontSize = '200%';
+    const px = root.scrollWidth - root.clientWidth;
+    const widest = [...document.querySelectorAll<HTMLElement>('body *')]
+      .filter((el) => px > 0 && el.getBoundingClientRect().right > root.clientWidth + 1)
+      .slice(0, 5)
+      .map((el) => el.id || el.className || el.tagName);
+    root.style.fontSize = '';
+    return { px, widest };
+  });
+  expect(enlarged, `sideways scroll on ${label} with text at 200%`).toEqual({ px: 0, widest: [] });
   // USER_CHECK_SCREENSHOTS=<folder> keeps a screenshot of every checked page.
   const dir = process.env.USER_CHECK_SCREENSHOTS;
   if (dir) {

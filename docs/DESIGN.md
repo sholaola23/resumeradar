@@ -14,8 +14,8 @@ Official pages of the six systems, read 23 December 2026. Apple's Human Interfac
 | [Material 3](https://m3.material.io/foundations/layout/breakpoints/overview) | 4 and 8 | Panes: one below 840, two from 840 | Base 14; 40 to 60 characters a line | 600, 840, 1200, 1600 |
 | [Fluent 2](https://fluent2.microsoft.design/layout) | 4px base, with 6, 10, 20, 28, 36 between | 12 columns | 14/20 base; sentence case; left-aligned | 320, 480, 640, 1024, 1366, 1920 |
 | [Carbon](https://carbondesignsystem.com/building-blocks/foundations/spacing/overview) | 2, 4, 8, 12, 16, 24, 32, 40, 48, 64, 80 and up | 4, 8 then 16 columns | Productive and expressive sets | 320, 672, 1056, 1312, 1584 |
-| [Atlassian](https://atlassian.design/foundations/spacing) | 8px base, 0 to 80 with 6 and 20 | 2, 6 then 12 columns | One heading and body ramp | By column count |
-| [Ant Design](https://ant.design/docs/spec/layout) | 8px unit | 24 columns | 14/22 base, 3 to 5 sizes, weights 400 and 500 | 576, 768, 992, 1200, 1600 |
+| [Atlassian](https://atlassian.design/foundations/spacing) | 8px base, 0 to 80 with 6 and 20 | 2, 6 then 12 columns | One heading and body ramp | 320, 480, 768, 1024, 1440, 1768 |
+| [Ant Design](https://ant.design/docs/spec/layout) | 8px unit | 24 columns | 14/22 base, 3 to 5 sizes, weights 400 and 500 | 576, 768, 992, 1200, 1600, 1920 |
 
 They clash on the in-between steps (6, 10, 20, 28, 36, 40), the column count and the breakpoints. We took the steps nearly all share, and one source for each of the rest: Apple for control size and accessibility, Material for breakpoints, Fluent and Atlassian for 12 columns, Ant for few sizes and weights.
 
@@ -41,12 +41,12 @@ Border widths, underline and focus-ring offsets, icon sizes and fixed heights ar
 - **600 and 840 are the only breakpoints.** Write phone styles first.
 - The container is 1120px wide, margins included. Everything lines up on its left edge.
 - One column on phones. From 600 the form's two panels and small cards sit side by side. From 840 the scan form sits beside the hero, and card grids go to three.
-- Reading text stops at 40rem (`--measure`), also inside wide cards.
+- Reading text stops at 40rem (`--measure`), also inside wide cards. That is about 75 characters a line. It is longer than Material's 40 to 60 on purpose, because the advice comes in short paragraphs and lists, and it stays under the 80 that WCAG suggests.
 - Left-align text. Only the 404 page, the confirm page and the file drop box are centred.
 
 ## Type
 
-Sizes are in rem, so they follow the reader's own text size.
+Sizes are in rem, so they follow the reader's own text size. At 200% text on a 375px phone nothing may scroll sideways: rows wrap and long words break. The user check tests this on every page it opens.
 
 | Token | Size | Use |
 |---|---|---|
