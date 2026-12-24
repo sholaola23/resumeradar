@@ -6,7 +6,6 @@ Extracts keywords from job descriptions and matches them against resumes.
 
 import functools
 import re
-from collections import Counter, defaultdict
 
 # ============================================================
 # KEYWORD CATEGORIES
@@ -538,11 +537,6 @@ TERM_ALIASES = {
 }
 _ALIAS_PATTERNS = {term: re.compile(r"(?<!\w)(?:" + "|".join(aliases) + r")(?!\w)", re.IGNORECASE)
                    for term, aliases in TERM_ALIASES.items()}
-
-
-def canonical_terms(text):
-    """Canonical vocabulary terms that `text` names through an alias in TERM_ALIASES."""
-    return {term for term, pattern in _ALIAS_PATTERNS.items() if pattern.search(text)}
 
 
 # Certifications whose names are also job titles or ordinary phrases

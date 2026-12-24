@@ -275,10 +275,6 @@ Limit: max 3 strengths, max 3 critical_improvements, max 4 keyword_suggestions, 
             # If JSON is truncated (no closing brace), try to repair it
             if clean_text.startswith("{") and not clean_text.endswith("}"):
                 repaired = True
-                # Count braces to find how many we need to close
-                open_braces = clean_text.count("{") - clean_text.count("}")
-                open_brackets = clean_text.count("[") - clean_text.count("]")
-
                 # Trim to last complete value (before any cut-off string)
                 last_quote = clean_text.rfind('"')
                 if last_quote > 0:
