@@ -243,10 +243,22 @@ test.describe('Report: download and email', () => {
     expect(readFileSync(path).subarray(0, 4).toString()).toBe('%PDF');
   });
 
-  test('a wrong address shows its error in front of the email dialog', async ({ page }) => {
+  test('a wrong address shows its error by the field, or in front of the email dialog', async ({ page, guard }) => {
+    guard.allowConsole.push(/status of 400/);
     await scanPasted(page);
     await page.locator('#emailReportBtn').click();
-    await page.locator('#emailInput').fill('not-an-address');
+    const input = page.locator('#emailInput');
+    await input.fill('not-an-address');
+    await page.locator('#sendEmailBtn').click();
+    await expect(page.getByRole('alert').filter({ hasText: 'Please provide a valid email address.' })).toBeVisible();
+    await expect(input).toHaveAttribute('aria-invalid', 'true');
+    await expect(input).toHaveAccessibleDescription('Please provide a valid email address.');
+    await expect(input).toBeFocused();
+    await checkPage(page, 'email dialog error');
+    // Typing clears it. An address only the server refuses gets the toast.
+    await input.fill('jordan@example');
+    await expect(page.locator('#emailError')).toBeEmpty();
+    await expect(input).not.toHaveAttribute('aria-invalid');
     await page.locator('#sendEmailBtn').click();
     await expect(page.locator('#toast')).toBeVisible();
     const inFront = await page.locator('#toast').evaluate((toast) => {
@@ -279,6 +291,14 @@ test.describe('Report: download and email', () => {
       return document.elementFromPoint(box.x + 20, box.bottom - 4) !== el;
     });
     expect(covered, 'the buttons cover the email field').toBe(false);
+
+    // The keyboard stays open after a wrong address, so its error must fit too.
+    await page.locator('#sendEmailBtn').click();
+    await expect(page.locator('#emailError')).toHaveText(/valid email/);
+    const error = (await page.locator('#emailError').boundingBox())!;
+    const buttons = (await page.locator('#emailFormStep .modal-actions').boundingBox())!;
+    expect(error.y, 'error top').toBeGreaterThanOrEqual(0);
+    expect(error.y + error.height, 'error bottom, above the pinned buttons').toBeLessThanOrEqual(buttons.y + 1);
   });
 
   test('email the report: confirm email, press confirm, report arrives', async ({ page, context }) => {

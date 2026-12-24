@@ -942,6 +942,7 @@ Nice to Have
         }
         showEmailStep('form');
         emailInput.value = '';
+        clearEmailError();
         emailInput.focus();
     }
 
@@ -1011,17 +1012,37 @@ Nice to Have
         emailModal.style.setProperty('--modal-top', `${visualViewport.offsetTop}px`);
         emailModal.style.setProperty('--modal-height', `${visualViewport.height}px`);
         // The keyboard has just shrunk the dialog: keep the field being typed in on screen.
-        if (emailModal.contains(document.activeElement) && document.activeElement.tagName === 'INPUT') {
-            // The buttons pinned below it are taller when they stack.
-            const pinned = emailModal.querySelector('#emailFormStep .modal-actions');
-            emailModal.querySelector('.modal').style.scrollPaddingBottom = `${pinned.offsetHeight}px`;
-            document.activeElement.scrollIntoView({ block: 'nearest' });
-        }
+        if (document.activeElement === emailInput) keepTypingInView();
+    }
+    function keepTypingInView() {
+        // The buttons pinned below the field are taller when they stack.
+        const pinned = emailModal.querySelector('#emailFormStep .modal-actions');
+        emailModal.querySelector('.modal').style.scrollPaddingBottom = `${pinned.offsetHeight}px`;
+        (emailError.textContent ? emailError : emailInput).scrollIntoView({ block: 'nearest' });
     }
     if (visualViewport) {
         visualViewport.addEventListener('resize', fitModalToViewport);
         visualViewport.addEventListener('scroll', fitModalToViewport);
     }
+
+    // Beside the field, not in the toast: focus stays in the field, so a phone's
+    // keyboard stays open and would hide the toast.
+    const emailError = document.getElementById('emailError');
+    function showEmailError(msg) {
+        emailInput.setAttribute('aria-invalid', 'true');
+        emailInput.focus();
+        emailError.textContent = '';
+        // A moment later, so screen readers read the same message again on a second try.
+        setTimeout(() => {
+            emailError.textContent = msg;
+            keepTypingInView();
+        }, 50);
+    }
+    function clearEmailError() {
+        emailInput.removeAttribute('aria-invalid');
+        emailError.textContent = '';
+    }
+    emailInput.addEventListener('input', clearEmailError);
 
     // Return in the email field sends, as it would in a form.
     emailInput.addEventListener('keydown', (e) => {
@@ -1161,9 +1182,7 @@ Nice to Have
         const email = emailInput.value.trim();
 
         if (!email || !email.includes('@')) {
-            emailInput.style.borderColor = 'var(--danger)';
-            emailInput.focus();
-            showToast('Please provide a valid email address.', true);
+            showEmailError('Please provide a valid email address.');
             return;
         }
 
@@ -1175,7 +1194,7 @@ Nice to Have
         sendText.style.display = 'none';
         sendLoading.style.display = 'inline';
         sendEmailBtn.disabled = true;
-        emailInput.style.borderColor = '';
+        clearEmailError();
 
         try {
             await sendReportEmail(email, lastScanData);

@@ -500,7 +500,7 @@ button.keyword-tag:hover { text-decoration-style: solid; }
 
 .career-help, .career-status { color: var(--gray-600); font-size: var(--text-small); }
 .career-status { margin-top: var(--space-8); color: var(--primary-dark); }
-.career-status:empty, .share-status:empty, .feedback-status:empty { display: none; }
+.career-status:empty, .share-status:empty, .feedback-status:empty, .field-error:empty { display: none; }
 
 .top-missing-list { margin-top: var(--space-16); list-style: none; counter-reset: fix; }
 #moreFixesList { margin-top: 0; counter-reset: fix 3; }
@@ -700,6 +700,8 @@ ol.top-missing-list > .top-missing-item::before { content: counter(fix); positio
 .modal-desc, .modal-field, .modal-privacy { margin-bottom: var(--space-16); }
 .modal-desc { color: var(--gray-600); }
 .modal-field label { display: block; margin-bottom: var(--space-8); font-weight: 600; }
+.field-error { margin-top: var(--space-8); color: var(--danger); font-size: var(--text-small); font-weight: 600; }
+.modal-field input[aria-invalid="true"] { border-color: var(--danger); }
 .modal-privacy { color: var(--gray-500); font-size: var(--text-small); }
 .modal-actions { display: flex; flex-wrap: wrap; gap: var(--space-12); }
 .modal-actions > button { flex: 1 1 auto; padding: var(--space-8) var(--space-16); }

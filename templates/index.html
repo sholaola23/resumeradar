@@ -703,7 +703,8 @@ Include the job title, requirements, responsibilities, qualifications and everyt
                     <p class="modal-desc">We'll format your full ATS analysis into a clean email you can reference later or forward to a career coach. First we'll email you a link to confirm the address.</p>
                     <div class="modal-field">
                         <label for="emailInput">Email address</label>
-                        <input type="email" id="emailInput" placeholder="your@email.com" autocomplete="email" enterkeyhint="send" required>
+                        <input type="email" id="emailInput" placeholder="your@email.com" autocomplete="email" enterkeyhint="send" required aria-describedby="emailError">
+                        <p class="field-error" id="emailError" role="alert"></p>
                     </div>
                     <p class="modal-privacy">We use your address only to confirm it and send this report, through our email provider Resend. ResumeRadar keeps only a scrambled form of it for up to 24 hours, never the address itself, and does not add you to a mailing list. <a href="/privacy">Privacy</a></p>
                     <div class="modal-actions">
