@@ -49,8 +49,8 @@
 
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;1,6..72,400&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="/static/css/style.css?v=21">
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600&family=Newsreader:ital,opsz,wght@0,6..72,400;1,6..72,400&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="/static/css/style.css?v=22">
 
     <!-- JSON-LD Structured Data (SEO + GEO for AI model discoverability) -->
     <script type="application/ld+json">
@@ -261,7 +261,7 @@
                             <p class="error-message upload-error" id="uploadError" role="alert" hidden></p>
                             <input type="file" id="resumeFile" name="resume_file" accept=".pdf,.docx" hidden>
                             <div class="file-selected" id="fileSelected" style="display: none;">
-                                <span class="file-icon">📄</span>
+                                <span class="file-icon" aria-hidden="true"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" focusable="false"><path d="M14 3H6v18h12V7z"/><path d="M14 3v4h4"/><path d="M9 13h6M9 17h6"/></svg></span>
                                 <span class="file-name" id="fileName"></span>
                                 <button type="button" class="file-remove" id="removeFile" aria-label="Remove file">✕</button>
                             </div>
@@ -327,7 +327,7 @@ Include the job title, requirements, responsibilities, qualifications and everyt
 
                 <!-- Toast notification -->
                 <div class="toast" id="toast" style="display: none;">
-                    <span class="toast-icon">✅</span>
+                    <span class="toast-icon" aria-hidden="true">✓</span>
                     <span class="toast-message" id="toastMessage"></span>
                 </div>
 
@@ -703,7 +703,8 @@ Include the job title, requirements, responsibilities, qualifications and everyt
                     <p class="modal-desc">We'll format your full ATS analysis into a clean email you can reference later or forward to a career coach. First we'll email you a link to confirm the address.</p>
                     <div class="modal-field">
                         <label for="emailInput">Email address</label>
-                        <input type="email" id="emailInput" placeholder="your@email.com" autocomplete="email" enterkeyhint="send" required>
+                        <input type="email" id="emailInput" placeholder="your@email.com" autocomplete="email" enterkeyhint="send" required aria-describedby="emailError">
+                        <p class="field-error" id="emailError" role="alert"></p>
                     </div>
                     <p class="modal-privacy">We use your address only to confirm it and send this report, through our email provider Resend. ResumeRadar keeps only a scrambled form of it for up to 24 hours, never the address itself, and does not add you to a mailing list. <a href="/privacy">Privacy</a></p>
                     <div class="modal-actions">
@@ -850,7 +851,7 @@ Include the job title, requirements, responsibilities, qualifications and everyt
     </div>
 
     <script src="/static/js/scan-utils.js?v=5"></script>
-    <script src="/static/js/app.js?v=23"></script>
+    <script src="/static/js/app.js?v=24"></script>
     <script src="/static/js/share.js?v=1"></script>
     <script src="/static/js/feedback.js?v=1"></script>
 </body>

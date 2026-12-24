@@ -38,6 +38,26 @@ test.describe('Scan with a CV and a job description', () => {
     await checkPage(page, 'results');
   });
 
+  test('ten past scans with a long job title fit the scan history card', async ({ page }) => {
+    await scanPasted(page);
+    // Nine more copies of the saved scan, at the widest label, then one real rescan.
+    await page.evaluate(() => {
+      const key = 'resumeradar_scan_history';
+      const [first] = JSON.parse(localStorage.getItem(key) || '[]');
+      const copies = Array.from({ length: 9 }, (_, i) => ({ ...first, id: `copy-${i}`, score: 100, jdSnippet: 'Senior '.repeat(8) }));
+      localStorage.setItem(key, JSON.stringify([first, ...copies]));
+    });
+    await scanPasted(page);
+    const card = page.locator('#scanHistoryCard');
+    await expect(card.locator('.history-bar')).toHaveCount(10);
+    const spill = await card.evaluate((el) => {
+      const edge = el.getBoundingClientRect().right;
+      return [...el.querySelectorAll('.history-bar, .history-bar-score, .history-entry')].filter((x) => x.getBoundingClientRect().right > edge).length;
+    });
+    expect(spill, 'parts of the history outside its card').toBe(0);
+    await checkPage(page, 'scan history');
+  });
+
   test('example report runs a scan', async ({ page }) => {
     await page.goto('/');
     await page.locator('#demoScanBtn').click();
@@ -221,6 +241,64 @@ test.describe('Report: download and email', () => {
     const path = await file.path();
     const { readFileSync } = await import('node:fs');
     expect(readFileSync(path).subarray(0, 4).toString()).toBe('%PDF');
+  });
+
+  test('a wrong address shows its error by the field, or in front of the email dialog', async ({ page, guard }) => {
+    guard.allowConsole.push(/status of 400/);
+    await scanPasted(page);
+    await page.locator('#emailReportBtn').click();
+    const input = page.locator('#emailInput');
+    await input.fill('not-an-address');
+    await page.locator('#sendEmailBtn').click();
+    await expect(page.getByRole('alert').filter({ hasText: 'Please provide a valid email address.' })).toBeVisible();
+    await expect(input).toHaveAttribute('aria-invalid', 'true');
+    await expect(input).toHaveAccessibleDescription('Please provide a valid email address.');
+    await expect(input).toBeFocused();
+    await checkPage(page, 'email dialog error');
+    // Typing clears it. An address only the server refuses gets the toast.
+    await input.fill('jordan@example');
+    await expect(page.locator('#emailError')).toBeEmpty();
+    await expect(input).not.toHaveAttribute('aria-invalid');
+    await page.locator('#sendEmailBtn').click();
+    await expect(page.locator('#toast')).toBeVisible();
+    const inFront = await page.locator('#toast').evaluate((toast) => {
+      const box = toast.getBoundingClientRect();
+      return toast.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
+    });
+    expect(inFront, 'the error is in front of the dialog').toBe(true);
+  });
+
+  test('email dialog fits above the keyboard, also with page zoom', async ({ page }) => {
+    // iPhone Safari with Page Zoom at 200% and the keyboard open: a 195px page,
+    // a short visible area as wide as the page, and a scale of 2.
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await page.addInitScript(() => {
+      const fake = Object.assign(new EventTarget(), { width: 195, height: 215, offsetTop: 0, scale: 2 });
+      Object.defineProperty(window, 'visualViewport', { value: fake });
+    });
+    await scanPasted(page);
+    await page.setViewportSize({ width: 195, height: 380 });
+    await page.locator('#emailReportBtn').click();
+    await page.locator('#emailInput').focus();
+    await page.evaluate(() => window.visualViewport!.dispatchEvent(new Event('resize')));
+    for (const id of ['#cancelModal', '#sendEmailBtn', '#emailInput']) {
+      const box = await page.locator(id).boundingBox();
+      expect(box!.y, `${id} top`).toBeGreaterThanOrEqual(0);
+      expect(box!.y + box!.height, `${id} bottom, above the keyboard`).toBeLessThanOrEqual(215);
+    }
+    const covered = await page.locator('#emailInput').evaluate((el) => {
+      const box = el.getBoundingClientRect();
+      return document.elementFromPoint(box.x + 20, box.bottom - 4) !== el;
+    });
+    expect(covered, 'the buttons cover the email field').toBe(false);
+
+    // The keyboard stays open after a wrong address, so its error must fit too.
+    await page.locator('#sendEmailBtn').click();
+    await expect(page.locator('#emailError')).toHaveText(/valid email/);
+    const error = (await page.locator('#emailError').boundingBox())!;
+    const buttons = (await page.locator('#emailFormStep .modal-actions').boundingBox())!;
+    expect(error.y, 'error top').toBeGreaterThanOrEqual(0);
+    expect(error.y + error.height, 'error bottom, above the pinned buttons').toBeLessThanOrEqual(buttons.y + 1);
   });
 
   test('email the report: confirm email, press confirm, report arrives', async ({ page, context }) => {

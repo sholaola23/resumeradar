@@ -37,6 +37,7 @@ Nightly check (`.github/workflows/nightly.yml`, 02:43 UTC, or by hand from the A
 - `templates/` (`privacy.html` is the privacy page), `static/js/` (`app.js`, `scan-utils.js`, `share.js`, `feedback.js`), `static/css/style.css`, `static/llms.txt`.
 - `tests/`: `qa_suite.py`, the `test_*.py` unittest files, `scan_utils.test.cjs` and `user-check/` (the Playwright user check, run with bun).
 - `.github/workflows/`: `ci.yml` (secret scan and tests), `live-smoke.yml` (the live smoke check after each merge, see "Hosting and deploys"), `nightly.yml` (the nightly check, above; its fix session's brief is `.github/nightly-fix.md`) and `resumeradar-claude-review.yml` (below).
+- `docs/DESIGN.md`: the design rules (spacing, type, grid, corners, colours, controls). `tests/test_design_tokens.py` fails on a value that is not in it.
 - `REVIEW.md`: what every review here must check (scoring wording, AI spend, builder off) and what is not a finding. `.claude/skills/resumeradar-final-review/SKILL.md`: the full review checklist. `.claude/skills/resumeradar-verify/SKILL.md`: the smoke test to run before handing over a commit. `.claude/settings.json` runs `qa_suite.py --quick` after edits to `app.py`, `index.html`, `app.js` or `style.css` on a local machine.
 
 ## Guards

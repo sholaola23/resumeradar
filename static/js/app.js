@@ -199,12 +199,12 @@ document.addEventListener('DOMContentLoaded', () => {
             const email = document.getElementById('inlineGateEmail').value.trim();
 
             if (!firstName) {
-                document.getElementById('inlineGateFirstName').style.borderColor = '#dc2626';
+                document.getElementById('inlineGateFirstName').style.borderColor = 'var(--danger)';
                 document.getElementById('inlineGateFirstName').focus();
                 return;
             }
             if (!email || !email.includes('@')) {
-                document.getElementById('inlineGateEmail').style.borderColor = '#dc2626';
+                document.getElementById('inlineGateEmail').style.borderColor = 'var(--danger)';
                 document.getElementById('inlineGateEmail').focus();
                 return;
             }
@@ -942,6 +942,7 @@ Nice to Have
         }
         showEmailStep('form');
         emailInput.value = '';
+        clearEmailError();
         emailInput.focus();
     }
 
@@ -1000,7 +1001,9 @@ Nice to Have
     const visualViewport = window.visualViewport;
     function fitModalToViewport() {
         if (!visualViewport || emailModal.style.display !== 'flex') return;
-        if (Math.abs(visualViewport.scale - 1) > 0.01) {
+        // Compare widths, not visualViewport.scale: Safari's Page Zoom also changes the
+        // scale, but then the visible area is still as wide as the page.
+        if (Math.abs(visualViewport.width - document.documentElement.clientWidth) > 1) {
             // Pinch-zoomed: leave the overlay at full size rather than squash the dialog.
             emailModal.style.removeProperty('--modal-top');
             emailModal.style.removeProperty('--modal-height');
@@ -1009,14 +1012,37 @@ Nice to Have
         emailModal.style.setProperty('--modal-top', `${visualViewport.offsetTop}px`);
         emailModal.style.setProperty('--modal-height', `${visualViewport.height}px`);
         // The keyboard has just shrunk the dialog: keep the field being typed in on screen.
-        if (emailModal.contains(document.activeElement) && document.activeElement.tagName === 'INPUT') {
-            document.activeElement.scrollIntoView({ block: 'nearest' });
-        }
+        if (document.activeElement === emailInput) keepTypingInView();
+    }
+    function keepTypingInView() {
+        // The buttons pinned below the field are taller when they stack.
+        const pinned = emailModal.querySelector('#emailFormStep .modal-actions');
+        emailModal.querySelector('.modal').style.scrollPaddingBottom = `${pinned.offsetHeight}px`;
+        (emailError.textContent ? emailError : emailInput).scrollIntoView({ block: 'nearest' });
     }
     if (visualViewport) {
         visualViewport.addEventListener('resize', fitModalToViewport);
         visualViewport.addEventListener('scroll', fitModalToViewport);
     }
+
+    // Beside the field, not in the toast: focus stays in the field, so a phone's
+    // keyboard stays open and would hide the toast.
+    const emailError = document.getElementById('emailError');
+    function showEmailError(msg) {
+        emailInput.setAttribute('aria-invalid', 'true');
+        emailInput.focus();
+        emailError.textContent = '';
+        // A moment later, so screen readers read the same message again on a second try.
+        setTimeout(() => {
+            emailError.textContent = msg;
+            keepTypingInView();
+        }, 50);
+    }
+    function clearEmailError() {
+        emailInput.removeAttribute('aria-invalid');
+        emailError.textContent = '';
+    }
+    emailInput.addEventListener('input', clearEmailError);
 
     // Return in the email field sends, as it would in a form.
     emailInput.addEventListener('keydown', (e) => {
@@ -1156,8 +1182,7 @@ Nice to Have
         const email = emailInput.value.trim();
 
         if (!email || !email.includes('@')) {
-            emailInput.style.borderColor = '#dc2626';
-            emailInput.focus();
+            showEmailError('Please provide a valid email address.');
             return;
         }
 
@@ -1169,7 +1194,7 @@ Nice to Have
         sendText.style.display = 'none';
         sendLoading.style.display = 'inline';
         sendEmailBtn.disabled = true;
-        emailInput.style.borderColor = '';
+        clearEmailError();
 
         try {
             await sendReportEmail(email, lastScanData);
@@ -1231,7 +1256,7 @@ Nice to Have
         const toastIcon = toast.querySelector('.toast-icon');
 
         toastMessage.textContent = message;
-        toastIcon.textContent = isError ? '⚠️' : '✅';
+        toastIcon.textContent = isError ? '!' : '✓';
         toast.className = isError ? 'toast toast-error' : 'toast';
         toast.style.display = 'flex';
         announce(document.getElementById('toastLive'), message);
@@ -1508,10 +1533,10 @@ Nice to Have
 
         // Color based on score
         let color;
-        if (!Number.isFinite(score)) color = '#64748b';
-        else if (score >= 75) color = '#0E5C4A';
-        else if (score >= 50) color = '#B45309';
-        else color = '#B91C1C';
+        if (!Number.isFinite(score)) color = 'var(--gray-400)';
+        else if (score >= 75) color = 'var(--success)';
+        else if (score >= 50) color = 'var(--warning)';
+        else color = 'var(--danger)';
         scoreFill.style.stroke = color;
 
         // Summary text
@@ -1567,27 +1592,27 @@ Nice to Have
         let tier, tierColor, tierText, tierBg, tierMsg;
         if (score >= 75) {
             tier = 'High keyword coverage';
-            tierColor = '#0E5C4A';
-            tierText = '#0A4638';
-            tierBg = '#E6F1EC';
+            tierColor = 'var(--success)';
+            tierText = 'var(--primary-dark)';
+            tierBg = 'var(--success-light)';
             tierMsg = 'This describes recognised terms, not your suitability for the role. Check required experience and qualifications separately.';
         } else if (score >= 50) {
             tier = 'Moderate keyword coverage';
-            tierColor = '#B45309';
-            tierText = '#92400e';
-            tierBg = '#fef3c7';
+            tierColor = 'var(--warning)';
+            tierText = 'var(--warning-dark)';
+            tierBg = 'var(--warning-light)';
             tierMsg = 'This describes recognised terms, not your suitability for the role. Check required experience and qualifications separately.';
         } else if (score >= 30) {
             tier = 'Some keyword coverage';
-            tierColor = '#C2410C';
-            tierText = '#9a3412';
-            tierBg = '#fff7ed';
+            tierColor = 'var(--danger)';
+            tierText = 'var(--danger)';
+            tierBg = 'var(--danger-light)';
             tierMsg = 'This describes recognised terms, not your suitability for the role. Check required experience and qualifications separately.';
         } else {
             tier = 'Low keyword coverage';
-            tierColor = '#B91C1C';
-            tierText = '#991B1B';
-            tierBg = '#fee2e2';
+            tierColor = 'var(--danger)';
+            tierText = 'var(--danger)';
+            tierBg = 'var(--danger-light)';
             tierMsg = 'This describes recognised terms, not your suitability for the role. Check required experience and qualifications separately.';
         }
 
@@ -1597,7 +1622,7 @@ Nice to Have
         // Animate
         setTimeout(() => {
             fill.style.width = fillPercent + '%';
-            fill.style.background = `linear-gradient(90deg, ${tierColor}88, ${tierColor})`;
+            fill.style.background = tierColor;
             marker.style.left = fillPercent + '%';
             marker.style.borderColor = tierColor;
         }, 300);
@@ -1706,9 +1731,9 @@ Nice to Have
         let detailsHTML = '';
         if (checklist && checklist.length > 0) {
             const items = checklist.map(item => {
-                const icon = item.passed ? '✅' : '❌';
+                const icon = item.passed ? mark('good', '✓', 'Passed') : mark('bad', '✕', 'Not passed');
                 const detail = item.detail ? `: ${escapeHtml(item.detail)}` : '';
-                return `<div class="subscore-item"><span class="subscore-icon">${icon}</span><span class="subscore-label">${escapeHtml(item.label)}${detail}</span><span class="subscore-pts">${escapeHtml(String(item.points))} pts</span></div>`;
+                return `<div class="subscore-item">${icon}<span class="subscore-label">${escapeHtml(item.label)}${detail}</span><span class="subscore-pts">${escapeHtml(String(item.points))} pts</span></div>`;
             }).join('');
             detailsHTML = `<div class="subscore-details" style="display:none;">${items}</div>`;
         }
@@ -1727,10 +1752,10 @@ Nice to Have
         }
 
         bar.innerHTML = `
-            <div class="category-header subscore-header" style="cursor:pointer;">
+            <button type="button" class="category-header subscore-header" aria-expanded="false">
                 <span class="category-name">${label}</span>
-                <span class="category-score">${Math.round(score)}%<span class="subscore-toggle"> ▸</span></span>
-            </div>
+                <span class="category-score">${Math.round(score)}%<span class="subscore-toggle" aria-hidden="true"> ▸</span></span>
+            </button>
             <div class="bar-bg">
                 <div class="bar-fill ${barClass}" style="width: 0%"></div>
             </div>
@@ -1755,6 +1780,7 @@ Nice to Have
                 details.style.display = visible ? 'none' : 'block';
                 if (flagged) flagged.style.display = visible ? 'none' : 'block';
                 toggle.textContent = visible ? ' ▸' : ' ▾';
+                header.setAttribute('aria-expanded', String(!visible));
             }
         });
     }
@@ -1764,11 +1790,11 @@ Nice to Have
         container.innerHTML = '';
 
         const labels = {
-            technical_skills: 'Technical Skills',
-            soft_skills: 'Soft Skills',
+            technical_skills: 'Technical skills',
+            soft_skills: 'Soft skills',
             certifications: 'Certifications',
             education: 'Education',
-            action_verbs: 'Action Verbs',
+            action_verbs: 'Action verbs',
         };
 
         let hasAny = false;
@@ -1927,7 +1953,7 @@ Nice to Have
                 div.className = `ai-item ${priority}-priority`;
                 div.innerHTML = `
                     <p><span class="label">${escapeHtml(item.section)}:</span> ${escapeHtml(item.issue)}</p>
-                    <p style="margin-top: 6px; color: var(--primary);">→ ${escapeHtml(item.suggestion)}</p>
+                    <p class="advice">→ ${escapeHtml(item.suggestion)}</p>
                 `;
                 section.appendChild(div);
             });
@@ -1944,7 +1970,7 @@ Nice to Have
                 div.className = 'ai-item';
                 div.innerHTML = `
                     <p><span class="label">"${escapeHtml(item.keyword)}"</span> → Add to: ${escapeHtml(item.where_to_add)}</p>
-                    <p style="margin-top: 6px; color: var(--gray-500);">${escapeHtml(item.how_to_add)}</p>
+                    <p>${escapeHtml(item.how_to_add)}</p>
                 `;
                 section.appendChild(div);
             });
@@ -1961,7 +1987,7 @@ Nice to Have
                 div.className = 'ai-item';
                 div.innerHTML = `
                     <p><span class="label">${escapeHtml(item.section)}:</span> ${escapeHtml(item.current_issue)}</p>
-                    <p style="margin-top: 6px; color: var(--primary);">→ ${escapeHtml(item.suggested_approach)}</p>
+                    <p class="advice">→ ${escapeHtml(item.suggested_approach)}</p>
                 `;
                 section.appendChild(div);
             });
@@ -2108,6 +2134,11 @@ Nice to Have
         });
     })();
 
+    // A tick, cross or "!" with the same meaning in words for screen readers.
+    function mark(kind, symbol, meaning) {
+        return `<span class="mark mark-${kind}" aria-hidden="true">${symbol}</span><span class="sr-only">${meaning}: </span>`;
+    }
+
     function renderATSFormatting(ats) {
         const container = document.getElementById('atsFormatting');
         container.innerHTML = '';
@@ -2118,13 +2149,13 @@ Nice to Have
         contactDiv.className = 'contact-check';
         contactDiv.innerHTML = `
             <span class="contact-item ${contactInfo.email ? 'found' : 'missing'}">
-                ${contactInfo.email ? '✅' : '❌'} Email
+                ${contactInfo.email ? mark('good', '✓', 'Found') : mark('bad', '✕', 'Not found')} Email
             </span>
             <span class="contact-item ${contactInfo.phone ? 'found' : 'missing'}">
-                ${contactInfo.phone ? '✅' : '❌'} Phone
+                ${contactInfo.phone ? mark('good', '✓', 'Found') : mark('bad', '✕', 'Not found')} Phone
             </span>
             <span class="contact-item ${contactInfo.linkedin ? 'found' : 'missing'}">
-                ${contactInfo.linkedin ? '✅' : '❌'} LinkedIn
+                ${contactInfo.linkedin ? mark('good', '✓', 'Found') : mark('bad', '✕', 'Not found')} LinkedIn
             </span>
         `;
         container.appendChild(contactDiv);
@@ -2132,11 +2163,11 @@ Nice to Have
         // Issues
         if (ats.issues && ats.issues.length > 0) {
             ats.issues.forEach(issue => {
-                const icons = { critical: '🚫', warning: '⚠️', info: 'ℹ️' };
+                const icons = { critical: mark('bad', '✕', 'Problem'), warning: mark('warn', '!', 'Warning') };
                 const div = document.createElement('div');
                 div.className = `ats-issue ${issue.type}`;
                 div.innerHTML = `
-                    <span class="ats-issue-icon">${icons[issue.type] || 'ℹ️'}</span>
+                    ${icons[issue.type] || mark('good', 'i', 'Note')}
                     <div class="ats-issue-content">
                         <div class="ats-issue-title">${escapeHtml(issue.message)}</div>
                         <div class="ats-issue-detail">${escapeHtml(issue.detail)}</div>
@@ -2148,7 +2179,7 @@ Nice to Have
             const success = document.createElement('div');
             success.className = 'ats-issue success';
             success.innerHTML = `
-                <span class="ats-issue-icon">✅</span>
+                ${mark('good', '✓', 'Passed')}
                 <div class="ats-issue-content">
                     <div class="ats-issue-title">No major ATS formatting issues detected</div>
                     <div class="ats-issue-detail">Your CV structure looks good for ATS systems.</div>

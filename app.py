@@ -1024,11 +1024,11 @@ def _send_confirm_email(email, signed_scan, resend_key):
     link = f"{SITE_URL}/confirm-email?t={report_signing.confirm_token(signed_scan, email)}"
     html_body = f"""
         <div style="font-family: 'Helvetica Neue', Arial, sans-serif; max-width: 560px; margin: 0 auto; color: #10161D;">
-            <h1 style="font-size: 20px; margin: 0 0 16px;">Confirm to receive your ResumeRadar report</h1>
-            <p style="font-size: 15px; line-height: 1.6; margin: 0 0 16px;">Someone asked for a ResumeRadar CV report to be sent to this address. If that was you, confirm below and your report will be sent from the ResumeRadar page you have open.</p>
-            <p style="margin: 24px 0;"><a href="{link}" style="display: inline-block; background: #0E5C4A; color: #FFFFFF; text-decoration: none; padding: 12px 24px; border-radius: 999px; font-weight: 600;">Confirm and get my report</a></p>
-            <p style="font-size: 13px; line-height: 1.6; color: #55606B; margin: 0 0 8px;">The link works for one hour. If you didn't ask for this, ignore this email and nothing else will be sent.</p>
-            <p style="font-size: 12px; color: #55606B; margin: 24px 0 0;">ResumeRadar, a free CV checker at <a href="{SITE_URL}/" style="color: #0E5C4A;">resumeradar.sholastechnotes.com</a></p>
+            <h1 style="font-family: Georgia, serif; font-size: 24px; font-weight: 400; line-height: 1.3; margin: 0 0 16px;">Confirm to receive your ResumeRadar report</h1>
+            <p style="font-size: 16px; line-height: 1.5; margin: 0 0 16px;">Someone asked for a ResumeRadar CV report to be sent to this address. If that was you, confirm below and your report will be sent from the ResumeRadar page you have open.</p>
+            <p style="margin: 24px 0;"><a href="{link}" style="display: inline-block; background: #0E5C4A; color: #FFFFFF; text-decoration: none; padding: 12px 32px; border-radius: 999px; font-size: 16px; font-weight: 600;">Confirm and get my report</a></p>
+            <p style="font-size: 14px; line-height: 1.5; color: #55606B; margin: 0 0 8px;">The link works for one hour. If you didn't ask for this, ignore this email and nothing else will be sent.</p>
+            <p style="font-size: 14px; line-height: 1.5; color: #55606B; margin: 24px 0 0;">ResumeRadar, a free CV checker at <a href="{SITE_URL}/" style="color: #0E5C4A;">resumeradar.sholastechnotes.com</a></p>
         </div>
         """
     text_body = (
@@ -1182,48 +1182,34 @@ def email_report():
                            if ai.get('ai_powered') else 'keyword breakdowns and ATS formatting checks')
 
         # Build the HTML email body
+        # Colours, sizes and spacing follow docs/DESIGN.md. A table, not flexbox:
+        # several mail apps ignore flexbox and would stack the three counts.
+        score_colour = '#46505A' if scan_data.get('match_score') is None else '#0E5C4A' if score >= 75 else '#B45309' if score >= 50 else '#B91C1C'
         html_body = f"""
-        <div style="font-family: 'Helvetica Neue', Arial, sans-serif; max-width: 600px; margin: 0 auto; color: #1f2937;">
-            <div style="background: linear-gradient(135deg, #1e3a5f 0%, #2563eb 100%); padding: 32px 24px; border-radius: 12px 12px 0 0;">
-                <h1 style="color: white; margin: 0; font-size: 24px;">ResumeRadar</h1>
-                <p style="color: rgba(255,255,255,0.8); margin: 4px 0 0; font-size: 14px;">{STRAPLINE}</p>
+        <div style="font-family: 'Helvetica Neue', Arial, sans-serif; max-width: 560px; margin: 0 auto; color: #10161D; font-size: 16px; line-height: 1.5;">
+            <div style="padding: 24px 0 16px; border-bottom: 1px solid #DDE2E0;">
+                <p style="margin: 0; font-size: 18px; font-weight: 600;">ResumeRadar</p>
+                <p style="margin: 0; font-size: 16px; font-family: Georgia, serif; font-style: italic; color: #55606B;">{STRAPLINE}</p>
             </div>
 
-            <div style="background: white; padding: 32px 24px; border: 1px solid #e5e7eb; border-top: none;">
-                <h2 style="margin: 0 0 8px; font-size: 20px; color: #1f2937;">Your job-description match estimate</h2>
+            <h1 style="margin: 24px 0 8px; font-family: Georgia, serif; font-size: 24px; font-weight: 400; line-height: 1.3;">Your job-description match estimate</h1>
+            <p style="margin: 0 0 8px; font-family: Georgia, serif; font-size: 52px; line-height: 1.1; color: {score_colour};">{score_label}</p>
+            <p style="margin: 0 0 24px;">{summary}</p>
 
-                <div style="text-align: center; margin: 24px 0;">
-                    <span style="font-size: 56px; font-weight: 800; color: {'#059669' if score >= 75 else '#d97706' if score >= 50 else '#dc2626'};">{score_label}</span>
-                </div>
+            <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin: 0 0 24px; background: #F4F6F5; border-radius: 8px;">
+                <tr>
+                    <td width="33%" style="padding: 16px;"><span style="font-family: Georgia, serif; font-size: 32px; line-height: 1.1;">{total_matched}</span><br><span style="font-size: 14px; color: #46505A;">Matched</span></td>
+                    <td width="33%" style="padding: 16px;"><span style="font-family: Georgia, serif; font-size: 32px; line-height: 1.1;">{total_missing}</span><br><span style="font-size: 14px; color: #46505A;">Missing</span></td>
+                    <td width="33%" style="padding: 16px;"><span style="font-family: Georgia, serif; font-size: 32px; line-height: 1.1;">{total_job_keywords}</span><br><span style="font-size: 14px; color: #46505A;">Total</span></td>
+                </tr>
+            </table>
 
-                <p style="font-size: 15px; line-height: 1.6; color: #4b5563;">{summary}</p>
+            <p style="margin: 0 0 24px;">Your full detailed report is attached as a PDF, including {report_contents}.</p>
 
-                <div style="display: flex; justify-content: space-around; margin: 24px 0; text-align: center;">
-                    <div>
-                        <div style="font-size: 24px; font-weight: 800; color: #059669;">{total_matched}</div>
-                        <div style="font-size: 11px; color: #9ca3af; text-transform: uppercase; letter-spacing: 0.5px;">Matched</div>
-                    </div>
-                    <div>
-                        <div style="font-size: 24px; font-weight: 800; color: #dc2626;">{total_missing}</div>
-                        <div style="font-size: 11px; color: #9ca3af; text-transform: uppercase; letter-spacing: 0.5px;">Missing</div>
-                    </div>
-                    <div>
-                        <div style="font-size: 24px; font-weight: 800; color: #1f2937;">{total_job_keywords}</div>
-                        <div style="font-size: 11px; color: #9ca3af; text-transform: uppercase; letter-spacing: 0.5px;">Total</div>
-                    </div>
-                </div>
-
-                <div style="background: #f3f4f6; padding: 16px; border-radius: 8px; margin-top: 24px;">
-                    <p style="margin: 0; font-size: 13px; color: #6b7280;">
-                        Your full detailed report is attached as a PDF, including {report_contents}.
-                    </p>
-                </div>
-            </div>
-
-            <div style="background: #1f2937; padding: 24px; border-radius: 0 0 12px 12px; text-align: center;">
-                <p style="color: #9ca3af; margin: 0 0 4px; font-size: 13px;">Built by <a href="https://www.linkedin.com/in/olushola-oladipupo/" style="color: #93c5fd; text-decoration: none;">Olushola Oladipupo</a></p>
-                <p style="color: #9ca3af; margin: 0 0 4px; font-size: 13px;">Check your own CV free at <a href="https://resumeradar.sholastechnotes.com/?utm_source=report_email&amp;utm_medium=email" style="color: #93c5fd; text-decoration: none;">resumeradar.sholastechnotes.com</a></p>
-                                <p style="color: #6b7280; margin: 0; font-size: 11px;">{PRIVACY_LINE}</p>
+            <div style="padding: 16px 0 24px; border-top: 1px solid #DDE2E0; font-size: 14px; color: #55606B;">
+                <p style="margin: 0 0 8px;">Built by <a href="https://www.linkedin.com/in/olushola-oladipupo/" style="color: #0E5C4A;">Olushola Oladipupo</a></p>
+                <p style="margin: 0 0 8px;">Check your own CV free at <a href="https://resumeradar.sholastechnotes.com/?utm_source=report_email&amp;utm_medium=email" style="color: #0E5C4A;">resumeradar.sholastechnotes.com</a></p>
+                <p style="margin: 0;">{PRIVACY_LINE}</p>
             </div>
         </div>
         """
