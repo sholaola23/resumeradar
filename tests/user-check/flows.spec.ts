@@ -1,5 +1,6 @@
 // Each test.describe block matches a row in docs/feature-map.md.
 import { test, expect, fixtures, checkPage, scanPasted, expectScanResults, isApi } from './helpers';
+import type { Page } from '@playwright/test';
 
 test.describe('Scan with a CV and a job description', () => {
   test('home page loads and passes axe', async ({ page }) => {
@@ -296,6 +297,31 @@ test.describe('Newsletter sign-up', () => {
       .poll(async () => (await (await page.request.get('/__user-check/beehiiv')).json()).map((c: any) => c.email))
       .toContain(address);
   });
+
+  // Issue #121: both buttons redraw the results, which used to save the scan again.
+  for (const [label, dismiss] of [
+    ['"No thanks"', (page: Page) => page.locator('#inlineGateSkip').click()],
+    ['signing up', async (page: Page) => {
+      await page.locator('#inlineGateFirstName').fill('Jordan');
+      await page.locator('#inlineGateEmail').fill(`cleared.${test.info().project.name}@example.com`);
+      await page.locator('#inlineGateCard .inline-gate-btn').click();
+    }],
+  ] as const) {
+    test(`a cleared scan history stays cleared after ${label}`, async ({ page }) => {
+      const saved = () => page.evaluate(() => JSON.parse(localStorage.getItem('resumeradar_scan_history') ?? '[]').length);
+      await scanPasted(page);
+      await page.locator('#rescanUpdatedBtn').click();
+      await page.locator('#scanBtn').click();
+      await expect(page.locator('#historyList .history-entry')).toHaveCount(2);
+      expect(await saved()).toBe(2);
+      await page.locator('#clearHistoryBtn').click();
+      expect(await saved()).toBe(0);
+      await dismiss(page);
+      await expect(page.locator('#inlineGateCard')).toBeHidden();
+      expect(await saved(), 'scans saved after clearing').toBe(0);
+      await expect(page.locator('#scanHistoryCard')).toBeHidden();
+    });
+  }
 });
 
 test.describe('Was this useful?', () => {

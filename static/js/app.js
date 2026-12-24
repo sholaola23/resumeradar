@@ -1266,6 +1266,9 @@ Nice to Have
         // 3. Quick Wins
         renderQuickWins(data);
 
+        // Save here, once per scan: renderDeepResults also runs on later clicks,
+        // and saving there would undo "Clear history" (#121).
+        saveScanToHistory(data);
         renderDeepResults(data);
         if (!isSubscribed() && !gateSkipped()) showInlineGate();
         // Lets feedback.js reset the "Was this useful?" card for each new report.
@@ -1342,7 +1345,6 @@ Nice to Have
 
 
         // Scan History
-        saveScanToHistory(data);
         renderScanHistory();
 
         trackOncePerScan('deep_results_unlocked');
