@@ -297,6 +297,29 @@ test.describe('Newsletter sign-up', () => {
       .poll(async () => (await (await page.request.get('/__user-check/beehiiv')).json()).map((c: any) => c.email))
       .toContain(address);
   });
+});
+
+test.describe('Clear scan history', () => {
+  for (const [name, job, score] of [
+    ['one saved scan can be cleared', fixtures.job_description, /^\d+%/],
+    ['a scan with no score can be cleared', 'Come and join us. We are a friendly bunch and we would love to hear from you, whoever you are. Tell us a little about yourself.', /^Not scored/],
+  ] as const) {
+    test(name, async ({ page }) => {
+      await page.goto('/');
+      await page.locator('.tab-btn[data-tab="paste"]').click();
+      await page.locator('#resumeText').fill(fixtures.cv_text);
+      await page.locator('#jobDescription').fill(job);
+      await page.locator('#scanBtn').click();
+      await expect(page.locator('#historyList .history-entry')).toHaveCount(1);
+      await expect(page.locator('#historyList .history-entry-score')).toHaveText(score);
+      await expect(page.locator('#historyChart .history-bars')).toHaveCount(0); // a chart needs two scans
+      await page.locator('#scanHistoryCard').scrollIntoViewIfNeeded();
+      await checkPage(page, name);
+      await page.locator('#clearHistoryBtn').click();
+      await expect(page.locator('#scanHistoryCard')).toBeHidden();
+      expect(await page.evaluate(() => localStorage.getItem('resumeradar_scan_history'))).toBeNull();
+    });
+  }
 
   // Issue #121: both buttons redraw the results, which used to save the scan again.
   for (const [label, dismiss] of [
@@ -313,6 +336,7 @@ test.describe('Newsletter sign-up', () => {
       await page.locator('#rescanUpdatedBtn').click();
       await page.locator('#scanBtn').click();
       await expect(page.locator('#historyList .history-entry')).toHaveCount(2);
+      await expect(page.locator('#historyChart .history-bar')).toHaveCount(2);
       expect(await saved()).toBe(2);
       await page.locator('#clearHistoryBtn').click();
       expect(await saved()).toBe(0);
