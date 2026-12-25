@@ -45,6 +45,18 @@ test.describe('Scan with a CV and a job description', () => {
     await checkPage(page, 'results');
   });
 
+  test('a quick win Claude sends as an object still shows its text', async ({ page }) => {
+    await page.route('**/api/scan', async (route) => {
+      const response = await route.fetch();
+      const json = await response.json();
+      json.ai_suggestions.quick_wins = [{ suggestion: 'Add a real figure to one bullet' }, {}];
+      await route.fulfill({ response, json });
+    });
+    await scanPasted(page);
+    const section = page.locator('#aiSuggestions .ai-section', { hasText: 'Quick wins' });
+    await expect(section.locator('.ai-item')).toHaveText(['Add a real figure to one bullet']);
+  });
+
   test('ten past scans with a long job title fit the scan history card', async ({ page }) => {
     await scanPasted(page);
     // Nine more copies of the saved scan, at the widest label, then one real rescan.

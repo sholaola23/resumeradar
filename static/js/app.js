@@ -1950,11 +1950,14 @@ Nice to Have
         }
 
         // Quick wins
-        const wins = Array.isArray(suggestions.quick_wins) ? suggestions.quick_wins.slice(0, 5) : [];
+        // Claude sometimes wraps a win in an object instead of a plain string.
+        const wins = (Array.isArray(suggestions.quick_wins) ? suggestions.quick_wins : [])
+            .map(win => typeof win === 'string' ? win : (win && (win.suggestion || win.text)) || '')
+            .filter(Boolean).slice(0, 5);
         if (wins.length > 0) {
             const section = document.createElement('div');
             section.className = 'ai-section';
-            section.innerHTML = `<h3>Quick wins</h3>${wins.map(win => `<div class="ai-item"><p>${escapeHtml(sanitizeAIText(String(win)))}</p></div>`).join('')}`;
+            section.innerHTML = `<h3>Quick wins</h3>${wins.map(win => `<div class="ai-item"><p>${escapeHtml(sanitizeAIText(win))}</p></div>`).join('')}`;
             container.appendChild(section);
         }
 
