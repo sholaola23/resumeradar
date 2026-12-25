@@ -259,7 +259,7 @@ textarea { padding: var(--space-12); resize: vertical; }
 .card-subtitle, .share-job p, .share-prompt p, .inline-gate-subtitle { margin-bottom: var(--space-16); color: var(--gray-600); }
 
 /* A panel inside a card: pale fill, no border. */
-.stat-box, .missing-keywords-tip, .subscore-details, .flagged-bullets, .ai-item, .ats-issue, .cover-point, .quick-win-item,
+.stat-box, .missing-keywords-tip, .subscore-details, .flagged-bullets, .ai-item, .ats-issue, .cover-point,
 .history-entry, .history-trend, .share-text, .jd-view-text, .cl-loading, .cl-error, .error-message, .ai-rest-note,
 .rescan-hint, .rescan-comparison, .file-selected {
     padding: var(--space-16);
@@ -295,7 +295,7 @@ button.keyword-tag { text-decoration: underline dotted; text-underline-offset: 3
 button.keyword-tag:hover { text-decoration-style: solid; }
 .keyword-tags, .role-keywords, .inline-gate-chips, .results-jump, .role-related-links { display: flex; flex-wrap: wrap; gap: var(--space-8); }
 
-.quick-win-number, .cover-point-num, ol.top-missing-list > .top-missing-item::before, .testimonial-avatar {
+.cover-point-num, ol.top-missing-list > .top-missing-item::before, .testimonial-avatar {
     display: flex;
     flex-shrink: 0;
     align-items: center;
@@ -461,7 +461,10 @@ button.keyword-tag:hover { text-decoration-style: solid; }
 /* ---- Results ---- */
 .results-section { padding: var(--space-24) 0 var(--space-64); }
 .results-section .result-card { scroll-margin-top: var(--space-16); }
-.rescan-comparison, .share-prompt, .results-jump, .ai-rest-note { margin-bottom: var(--space-24); }
+.rescan-comparison, .share-prompt, .results-jump, .ai-rest-note, .example-note { margin-bottom: var(--space-24); }
+/* The example report: say so at the top, and hide what is about the visitor's own CV. */
+.example-note p { margin-bottom: var(--space-12); font-weight: 600; }
+.is-example .improve-loop, .is-example .share-job, .is-example #scanHistoryCard { display: none !important; }
 .rescan-comparison p { margin: var(--space-8) 0; }
 .share-prompt { border-color: var(--primary); }
 .share-prompt h2 { margin-bottom: var(--space-8); }
@@ -506,14 +509,14 @@ button.keyword-tag:hover { text-decoration-style: solid; }
 #moreFixesList { margin-top: 0; counter-reset: fix 3; }
 .top-missing-item { position: relative; display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-8); padding: var(--space-16) 0 var(--space-16) var(--space-48); border-top: 1px solid var(--gray-200); counter-increment: fix; }
 ol.top-missing-list > .top-missing-item::before { content: counter(fix); position: absolute; top: var(--space-16); left: 0; }
-.top-missing-keyword { font-size: var(--text-large); }
+.top-missing-keyword { min-width: 0; font-size: var(--text-large); overflow-wrap: anywhere; }
 .recommendation-detail { flex-basis: 100%; min-width: 0; color: var(--gray-600); }
 .recommendation-detail p + p { margin-top: var(--space-8); }
 .more-fixes { border-top: 1px solid var(--gray-200); }
 
-.quick-wins-list, .cover-letter-points, .history-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-12); }
-.quick-win-item, .cover-point { display: flex; align-items: flex-start; gap: var(--space-16); }
-.quick-win-text, .cover-point-text { flex: 1; min-width: 0; max-width: var(--measure); padding-top: var(--space-4); color: var(--gray-700); overflow-wrap: anywhere; }
+.cover-letter-points, .history-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-12); }
+.cover-point { display: flex; align-items: flex-start; gap: var(--space-16); }
+.cover-point-text { flex: 1; min-width: 0; max-width: var(--measure); padding-top: var(--space-4); color: var(--gray-700); overflow-wrap: anywhere; }
 
 .inline-gate-chips { margin-bottom: var(--space-16); }
 .inline-gate-card, .share-card { background: var(--gray-50); }

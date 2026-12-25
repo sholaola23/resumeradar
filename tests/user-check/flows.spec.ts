@@ -29,6 +29,13 @@ test.describe('Scan with a CV and a job description', () => {
     await expect(page.locator('#scoreHeading')).toContainText(/keyword coverage|match/i);
     await expect(page.locator('#aiSuggestions')).toContainText('Clear SQL and Python work'); // from the fake Claude reply
     await expect(page.locator('#matchedKeywords')).not.toBeEmpty();
+    // One list of what to do first; the quick wins are with the AI suggestions.
+    await expect(page.getByRole('heading', { name: 'Start with these improvements' })).toHaveCount(0);
+    await expect(page.locator('#aiSuggestions h3', { hasText: 'Quick wins' })).toHaveCount(1);
+    // Category lines give a count, not a percentage that doesn't match it.
+    const counts = await page.locator('#categoryBars .category-bar:not(.subscore-bar) .category-score').allTextContents();
+    expect(counts.length).toBeGreaterThan(0);
+    for (const text of counts) expect(text).toMatch(/^(\d+ of \d+ found|\d+ found(, aim for \d+)?)$/);
     // With AI working, no "AI is missing" wording shows.
     await expect(page.locator('#aiRestNote')).toBeHidden();
     await expect(page.locator('#coverLetterAiNote')).toBeHidden();
@@ -62,6 +69,39 @@ test.describe('Scan with a CV and a job description', () => {
     await page.goto('/');
     await page.locator('#demoScanBtn').click();
     await expectScanResults(page);
+    await expect(page.locator('#exampleNote')).toContainText('example report for a made-up CV');
+    await expect(page.locator('#scoreHeading')).toContainText('Example keyword coverage');
+    // Nothing that is only about the visitor's own CV.
+    for (const id of ['#rescanUpdatedBtn', '[data-share-job]', '#scanHistoryCard']) {
+      await expect(page.locator(id)).toBeHidden();
+    }
+    // The cover letter is for the example's job, though the form is empty.
+    const call = page.waitForRequest('**/api/generate/cover-letter');
+    await page.locator('#generateCoverLetterBtn').click();
+    expect((await call).postData()).toContain('Senior Software Engineer');
+    await checkPage(page, 'example report');
+  });
+
+  test('example report keeps the text already in the form and stays out of scan history', async ({ page }) => {
+    await page.goto('/');
+    await page.locator('.tab-btn[data-tab="paste"]').click();
+    await page.locator('#resumeText').fill(fixtures.cv_text);
+    await page.locator('#jobDescription').fill(fixtures.job_description);
+    await page.locator('#demoScanBtn').click();
+    await expectScanResults(page);
+    expect(await page.evaluate(() => localStorage.getItem('resumeradar_scan_history'))).toBeNull();
+    await page.locator('#exampleScanBtn').click();
+    await expect(page.locator('#results')).toBeHidden();
+    await expect(page.locator('#resumeText')).toHaveValue(fixtures.cv_text);
+    await expect(page.locator('#jobDescription')).toHaveValue(fixtures.job_description);
+    // The visitor's own scan then shows a normal report, and is saved.
+    await page.locator('#scanBtn').click();
+    await expectScanResults(page);
+    await expect(page.locator('#exampleNote')).toBeHidden();
+    await expect(page.locator('#scoreHeading')).toContainText('Your keyword coverage');
+    await expect(page.locator('#rescanUpdatedBtn')).toBeVisible();
+    const saved = await page.evaluate(() => JSON.parse(localStorage.getItem('resumeradar_scan_history') || '[]'));
+    expect(saved).toHaveLength(1);
   });
 
   test('scan with nothing filled in shows an error', async ({ page, guard }) => {
@@ -308,8 +348,11 @@ test.describe('Report: download and email', () => {
     await expect(page.locator('#emailModal')).toBeVisible();
     await checkPage(page, 'email dialog');
     await page.locator('#emailInput').fill(address);
+    await expect(page.locator('#sendEmailBtn')).toContainText('Send link');
     await page.locator('#sendEmailBtn').click();
     await expect(page.locator('#emailWaitText')).toContainText(address);
+    // The page must stay open, so the only close control is the ✕ on the box.
+    await expect(page.locator('#emailModal').getByRole('button', { name: 'Close' })).toHaveCount(1);
 
     const outbox = async () => (await (await page.request.get('/__user-check/outbox')).json()) as any[];
     const confirm = (await outbox()).find((m) => m.to.includes(address) && /Confirm/.test(m.subject));
@@ -369,7 +412,7 @@ test.describe('Newsletter sign-up', () => {
     const call = page.waitForResponse(isApi('/api/subscribe'));
     await card.locator('.inline-gate-btn').click();
     expect((await call).status()).toBe(200);
-    await expect(page.locator('#toastMessage')).toContainText('Subscribed');
+    await expect(page.locator('#toastMessage')).toHaveText('Subscribed to Shola’s Tech Notes.');
     await expect
       .poll(async () => (await (await page.request.get('/__user-check/beehiiv')).json()).map((c: any) => c.email))
       .toContain(address);

@@ -4,6 +4,13 @@
         scoreText(score) {
             return Number.isFinite(score) ? `${Math.round(score)}%` : 'Not scored';
         },
+        // A plain count, because the category scores are weighted and would not match it.
+        // Action verbs are counted in the CV alone: their total is a target, not job terms.
+        // backend/report_generator.py category_count says the same in the PDF.
+        categoryCount(key, {matched, total}) {
+            if (key !== 'action_verbs') return `${matched} of ${total} found`;
+            return matched < total ? `${matched} found, aim for ${total}` : `${matched} found`;
+        },
         scoreDelta(current, previous) {
             if (!current || !previous || !current.jobKey || !current.scoreVersion ||
                 current.jobKey !== previous.jobKey || current.scoreVersion !== previous.scoreVersion ||

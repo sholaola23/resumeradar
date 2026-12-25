@@ -113,10 +113,25 @@ class CategoryAndReportTests(unittest.TestCase):
         from pypdf import PdfReader
         import io
         text = ''.join(p.extract_text() for p in PdfReader(io.BytesIO(bytes(generate_pdf_report(self.scan_data())))).pages)
-        self.assertNotIn('(1/1)', text)
+        self.assertNotIn('1 of 1 found', text)
         self.assertIn('Technical Skills', text)
         self.assertIn('resumeradar.sholastechnotes.com', text)
         self.assertIn('TypeScript', text)
+
+    def test_pdf_category_line_is_a_count_with_no_second_number(self):
+        # Verbs score 60 for 4 of a target 8, so "60%  (4/8)" looked like a sum gone wrong.
+        from pypdf import PdfReader
+        import io
+        data = self.scan_data()
+        data['category_scores'] = {
+            'technical_skills': {'score': 61.6, 'matched': 4, 'total': 7},
+            'action_verbs': {'score': 60, 'matched': 4, 'total': 8},
+        }
+        text = ''.join(p.extract_text() for p in PdfReader(io.BytesIO(bytes(generate_pdf_report(data)))).pages)
+        self.assertIn('4 of 7 found', text)
+        self.assertIn('4 found, aim for 8', text)
+        self.assertNotIn('62%', text)
+        self.assertNotIn('60%', text)
 
     def test_page_and_text_report_share_the_three_term_rule(self):
         script = (ROOT / 'static/js/app.js').read_text()
