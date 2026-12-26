@@ -386,10 +386,14 @@ def _site_copy():
     return {"strapline": STRAPLINE, "privacy_line": PRIVACY_LINE}
 
 
-@app.route('/')
+@app.route('/', methods=['GET', 'POST'])
 @limiter.exempt
 def index():
-    """Serve the main application page with dynamic OG image based on score tier."""
+    """Serve the main application page with dynamic OG image based on score tier.
+
+    A POST only comes from a scan form whose script did not run. Its fields have
+    no names, so it carries no text; the page then says why nothing happened.
+    """
     score_tier = request.args.get('score_tier', '')
     og_images = {
         'low': 'og-score-low.png',
@@ -397,7 +401,8 @@ def index():
         'high': 'og-score-high.png',
     }
     og_image = og_images.get(score_tier, 'og-image.png')
-    return render_template('index.html', og_image=og_image, role=None, role_slug=None)
+    return render_template('index.html', og_image=og_image, role=None, role_slug=None,
+                           not_sent=request.method == 'POST')
 
 
 # ── Programmatic SEO: role-specific landing pages ──────────────────
@@ -3565,7 +3570,10 @@ def _origin_allowed(origin_or_referer):
 # time. Not linked, not in the sitemap or robots.txt, noindex. Keeps less than
 # the public site: no AI cache, no email, no history; limits are per device.
 
-CLINIC_REENTER_MESSAGE = "Please enter the clinic code again."
+CLINIC_NOT_SENT_MESSAGE = ("Part of this page didn't load, so nothing you typed was sent. "
+                           "Check that JavaScript is on, then try again.")
+CLINIC_REENTER_MESSAGE = ("Please enter the clinic code again. "
+                          "If this keeps happening, allow cookies for this site.")
 CLINIC_BUSY_MESSAGE = "The clinic is busy. You're in the queue; trying again in a moment."
 
 
@@ -3591,7 +3599,7 @@ def _clinic_json(payload, status=200):
     return _clinic_private(make_response(jsonify(payload), status))
 
 
-@app.route('/clinic')
+@app.route('/clinic', methods=['GET', 'POST'])
 @limiter.exempt
 def clinic_page():
     if not clinic.is_open():
@@ -3605,6 +3613,8 @@ def clinic_page():
         daily_rewrites=clinic.DAILY_LIMITS["rewrite"],
         max_jd=MAX_JOB_DESCRIPTION_CHARS,
         max_cv=MAX_RESUME_CHARS,
+        # A POST only comes from a form whose script did not run (see index()).
+        not_sent=CLINIC_NOT_SENT_MESSAGE if request.method == 'POST' else None,
     )
     return _clinic_private(make_response(page))
 

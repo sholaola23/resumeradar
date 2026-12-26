@@ -23,6 +23,7 @@ ResumeRadar has no accounts, no logins, no payments and no database of CVs. Redi
 - `backend/log_safe.py` reduces an error to its type and HTTP status, because an exception message can quote the CV.
 - `backend/feedback.py` strips links, emails and phone numbers from a comment, stores nothing that ties it to a person or scan, and expires it after 90 days.
 - Scan history stays in the browser's localStorage.
+- CV and job boxes in `templates/index.html` and `templates/clinic.html` have no `name`, and their forms use POST. If a script fails, the browser can't put the text in a web address, which request logs may keep. `tests/test_form_privacy.py` checks this.
 - `tests/test_site_copy.py` and `tests/test_ai_log_privacy.py` check the cache time, the log lines and the wording. The promises are in `templates/privacy.html` and `PRIVACY_LINE` in `backend/site_copy.py`.
 
 Known gap: if the server process is killed while it is parsing, the upload can stay on disk (issue #25).
