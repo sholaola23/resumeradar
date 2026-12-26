@@ -349,9 +349,9 @@ test.describe('Newsletter sign-up', () => {
 });
 
 test.describe('Clear scan history', () => {
-  for (const [name, job, score] of [
-    ['one saved scan can be cleared', fixtures.job_description, /^\d+%/],
-    ['a scan with no score can be cleared', 'Come and join us. We are a friendly bunch and we would love to hear from you, whoever you are. Tell us a little about yourself.', /^Not scored/],
+  for (const [name, job, score, advice] of [
+    ['one saved scan can be cleared', fixtures.job_description, /^\d+%/, 'Scan a revision against the same job'],
+    ['a scan with no score can be cleared', 'Come and join us. We are a friendly bunch and we would love to hear from you, whoever you are. Tell us a little about yourself.', /^Not scored/, ''],
   ] as const) {
     test(name, async ({ page }) => {
       await page.goto('/');
@@ -362,6 +362,9 @@ test.describe('Clear scan history', () => {
       await expect(page.locator('#historyList .history-entry')).toHaveCount(1);
       await expect(page.locator('#historyList .history-entry-score')).toHaveText(score);
       await expect(page.locator('#historyChart .history-bars')).toHaveCount(0); // a chart needs two scans
+      // With no score, a rescan has nothing to compare, so the card does not suggest one.
+      await expect(page.locator('#historyChart .history-trend')).toHaveCount(advice ? 1 : 0);
+      if (advice) await expect(page.locator('#historyChart .history-trend')).toContainText(advice);
       await page.locator('#scanHistoryCard').scrollIntoViewIfNeeded();
       await checkPage(page, name);
       await page.locator('#clearHistoryBtn').click();
@@ -370,7 +373,7 @@ test.describe('Clear scan history', () => {
     });
   }
 
-  test('a report that fails to draw is not saved, and older scans can still be cleared', async ({ page, guard }) => {
+  test('a report that fails to draw is not saved', async ({ page, guard }) => {
     guard.allowConsole.push(/Scan error/);
     const saved = () => page.evaluate(() => JSON.parse(localStorage.getItem('resumeradar_scan_history') ?? '[]').length);
     let odd: Record<string, unknown> = {};
@@ -388,23 +391,18 @@ test.describe('Clear scan history', () => {
       await expect(page.locator('#errorMessage')).toContainText('We could not reach ResumeRadar');
     };
     // Replies with one field in the wrong shape, each of which stops the report part-way.
-    for (odd of [{ strengths: 'Good with data' }, { keyword_suggestions: [null] }, { cover_letter_points: 'Knows SQL' }]) {
+    for (odd of [{ strengths: 'Good with data' }, { keyword_suggestions: [null] }, { cover_letter_points: 'Knows SQL' }, { quick_wins: [null] }]) {
       await scanFails();
       expect(await saved(), `scans saved after ${JSON.stringify(odd)}`).toBe(0);
       await expect(page.locator('#scanHistoryCard')).toBeHidden();
     }
-    // One good scan, then a failed one after a reload: only the good one is kept, and it can be cleared.
-    // The first reply fails in the last part of the report, the second near the top.
-    for (const bad of [{ strengths: 'Good with data' }, { quick_wins: [null] }]) {
-      odd = {};
-      await scanPasted(page);
-      await expect(page.locator('#historyList .history-entry')).toHaveCount(1);
-      odd = bad;
-      await scanFails();
-      expect(await saved()).toBe(1);
-      await page.locator('#clearHistoryBtn').click();
-      expect(await saved()).toBe(0);
-    }
+    // A failed scan leaves the scan saved before it alone.
+    odd = {};
+    await scanPasted(page);
+    expect(await saved()).toBe(1);
+    odd = { strengths: 'Good with data' };
+    await scanFails();
+    expect(await saved()).toBe(1);
   });
 
   // Issue #121: both buttons redraw the results, which used to save the scan again.

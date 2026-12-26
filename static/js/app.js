@@ -1256,10 +1256,6 @@ Nice to Have
             if (sessionStorage.getItem('resumeradar_ref')) trackOncePerScan('referred_scan_completed');
         } catch (e) { /* optional aggregate count */ }
 
-        // Older saved scans first, so they can be cleared even if a step below fails.
-        document.getElementById('deepResults').style.display = 'block';
-        renderScanHistory();
-
         // ===== FREE TIER =====
         // 1. Score
         renderScore(data);
@@ -2257,7 +2253,7 @@ Nice to Have
                     `;
                 }).join('')}
             </div>`}
-            ${_trendIndicator(chartData)}
+            ${Number.isFinite(latest.score) ? _trendIndicator(chartData) : ''}
         `;
 
         // --- History list (last 5) ---
