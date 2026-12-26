@@ -19,7 +19,7 @@ Environment:
   ANTHROPIC_SERVICE_ACCOUNT_ID, ANTHROPIC_WORKSPACE_ID  Console identifiers
   ACTIONS_ID_TOKEN_REQUEST_URL, ACTIONS_ID_TOKEN_REQUEST_TOKEN  set by GitHub
   PR, BASE, HEAD  pull request number and commits
-  SKILL  path to the review checklist (from the default branch)
+  CHECKLIST  path to the review checklist, REVIEW.md (from the default branch)
   REVIEW_OUT  where to write the review text
 """
 
@@ -34,7 +34,7 @@ from pathlib import Path
 import anthropic
 from anthropic import WorkloadIdentityCredentials
 
-MODEL = "claude-opus-5-5"
+MODEL = "claude-opus-5-6"
 MAX_TURNS = 60
 WORKSPACE = Path.cwd().resolve()
 ALLOWED_ROOTS = [(WORKSPACE / "pr-head").resolve(), (WORKSPACE / ".review").resolve()]
@@ -199,13 +199,8 @@ def run_tool(name: str, args: dict) -> tuple[str, bool]:
     return out, False
 
 
-def load_skill(path: str) -> str:
-    text = Path(path).read_text(encoding="utf-8")
-    if text.startswith("---"):
-        end = text.find("\n---", 3)
-        if end != -1:
-            text = text[end + 4 :]
-    return text.strip()
+def load_checklist(path: str) -> str:
+    return Path(path).read_text(encoding="utf-8").strip()
 
 
 def main() -> int:
@@ -221,7 +216,7 @@ def main() -> int:
         ),
         timeout=900,
     )
-    system = load_skill(os.environ["SKILL"]) + "\n\n" + RUNTIME_NOTE
+    system = load_checklist(os.environ["CHECKLIST"]) + "\n\n" + RUNTIME_NOTE
     messages = [
         {
             "role": "user",
@@ -230,6 +225,7 @@ def main() -> int:
     ]
     usage = {"input": 0, "cache_read": 0, "cache_write": 0, "output": 0}
     final = None
+    schema_retried = False
     for turn in range(1, MAX_TURNS + 1):
         with client.beta.messages.stream(
             model=MODEL,
@@ -249,6 +245,15 @@ def main() -> int:
         usage["cache_read"] += u.cache_read_input_tokens or 0
         usage["cache_write"] += u.cache_creation_input_tokens or 0
         usage["output"] += u.output_tokens or 0
+        if message.stop_reason == "schema_enforcement_failed":
+            # A tool call never matched its strict schema. The API says to
+            # discard the whole response and send the same request again.
+            if schema_retried:
+                print("a tool call failed its schema twice; stopped without a review", file=sys.stderr)
+                break
+            schema_retried = True
+            print("a tool call failed its schema; sending the request again", file=sys.stderr)
+            continue
         messages.append({"role": "assistant", "content": message.content})
         if message.stop_reason == "tool_use":
             results = []
@@ -264,7 +269,7 @@ def main() -> int:
         break
     print(f"turns={turn} usage={json.dumps(usage)}", file=sys.stderr)
     if final is None:
-        print(f"stopped after {MAX_TURNS} turns without a final answer", file=sys.stderr)
+        print(f"stopped after {turn} turns without a final answer", file=sys.stderr)
         return 0
     print(f"stop_reason={final.stop_reason} model={final.model}", file=sys.stderr)
     if final.stop_reason == "refusal":
