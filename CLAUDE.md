@@ -4,6 +4,8 @@ A free CV checker, live at https://resumeradar.sholastechnotes.com. A job seeker
 
 Process (review levels, reviews, merging, feature map) follows shola-project-run-rules. This file adds only what is specific to this repo. If anything here conflicts with that skill, the skill wins: flag the line and fix it in a small PR.
 
+New threads: read `docs/SECURITY.md`, the threat model, before you start work. It says which threats matter here, the code that guards against each one, and what is not a threat.
+
 ## Stack
 
 - Python 3.11 (`runtime.txt`), Flask, gunicorn (`Procfile`, `render.yaml`). Vanilla HTML, CSS and JS. Use pip and a venv for the app. bun is used only for the Playwright user check in `tests/user-check/`.
