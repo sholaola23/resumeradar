@@ -118,27 +118,3 @@ def release(use):
             _redis.decr(use)
     except Exception:
         pass
-
-
-def get_remaining(tool_name, ip_address):
-    """
-    Return how many requests remain for this IP/tool today.
-
-    Returns:
-        int remaining, or the full limit if Redis unavailable.
-    """
-    try:
-        limit = DAILY_LIMITS.get(tool_name, 0)
-        if not _redis:
-            return limit
-
-        today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
-        key = f"{_RL_PREFIX}{tool_name}:{ip_address}:{today}"
-
-        current = _redis.get(key)
-        if current is None:
-            return limit
-
-        return max(0, limit - int(current))
-    except Exception:
-        return DAILY_LIMITS.get(tool_name, 0)
