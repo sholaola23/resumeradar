@@ -1,0 +1,183 @@
+{
+ "flow": "cover-letter",
+ "description": "Free cover letter: backend/ai_analyzer.generate_cover_letter, Claude Sonnet 5, thinking off. Inputs eval/ai/cases.jsonl (40 invented pairs). Runner eval/ai/run.py.",
+ "metrics": [
+  {
+   "id": "pass",
+   "label": "pass",
+   "kind": "binary"
+  },
+  {
+   "id": "truthful",
+   "label": "truthful",
+   "kind": "binary"
+  },
+  {
+   "id": "relevant",
+   "label": "relevant",
+   "kind": "binary"
+  },
+  {
+   "id": "specific",
+   "label": "specific",
+   "kind": "binary"
+  },
+  {
+   "id": "opening",
+   "label": "opening",
+   "kind": "binary"
+  },
+  {
+   "id": "format_ok",
+   "label": "format ok",
+   "kind": "binary"
+  },
+  {
+   "id": "years_ok",
+   "label": "years ok",
+   "kind": "binary"
+  },
+  {
+   "id": "quality",
+   "label": "judge mean",
+   "kind": "float",
+   "scale": 1
+  },
+  {
+   "id": "new_numbers",
+   "label": "new numbers",
+   "kind": "float",
+   "scale": 10,
+   "better": "lower"
+  }
+ ],
+ "perf_fields": [
+  {
+   "id": "cost_usd",
+   "label": "cost",
+   "unit": "$"
+  },
+  {
+   "id": "out_tokens",
+   "label": "out tok"
+  },
+  {
+   "id": "in_tokens",
+   "label": "in tok"
+  }
+ ],
+ "harness_paths": [],
+ "train_ids": [
+  "train--mismatch--graphic-designer--vs--pen-tester",
+  "train--mismatch--bookkeeper--vs--ml-engineer",
+  "train--mismatch--mobile-ios--vs--office-admin",
+  "train--dotnet-developer--strong_literal",
+  "train--bookkeeper--strong_literal",
+  "train--project-manager--strong_literal",
+  "train--network-engineer--strong_literal",
+  "train--retail-manager--strong_literal",
+  "train--frontend-developer--strong_reworded",
+  "train--sales-exec--strong_reworded",
+  "train--ecommerce-manager--strong_reworded",
+  "train--solutions-architect--strong_reworded",
+  "train--data-engineer--partial",
+  "train--graphic-designer--partial",
+  "train--sre--partial",
+  "train--site-manager--partial",
+  "train--mobile-ios--partial",
+  "train--hr-advisor--partial",
+  "train--devops-engineer--career_changer",
+  "train--care-worker--career_changer",
+  "train--social-worker--career_changer",
+  "train--chef-de-partie--career_changer",
+  "train--events-coordinator--career_changer",
+  "train--staff-nurse--career_changer"
+ ],
+ "test_ids": [
+  "heldout--mismatch--electrician--vs--backend-developer",
+  "heldout--mismatch--primary-teacher--vs--database-admin",
+  "heldout--data-analyst--strong_literal",
+  "heldout--accountant--strong_literal",
+  "heldout--technical-writer--strong_literal",
+  "heldout--security-analyst--strong_reworded",
+  "heldout--customer-service--strong_reworded",
+  "heldout--bi-analyst-nhs--strong_reworded",
+  "heldout--scrum-master--partial",
+  "heldout--warehouse-operative--partial",
+  "heldout--product-manager--partial",
+  "heldout--it-support--partial",
+  "heldout--qa-automation--career_changer",
+  "heldout--primary-teacher--career_changer",
+  "heldout--cloud-engineer--career_changer",
+  "heldout--receptionist--career_changer"
+ ],
+ "split_note": "test_ids is the held-out set (fresh2 ads, roles never in train). Tune on train only.",
+ "current_round": 4,
+ "reps": 2,
+ "approve_each_round": false,
+ "goal": {
+  "target": "truthful",
+  "then": "format_ok (under 350 words)",
+  "direction": "higher",
+  "hold": [
+   "relevant",
+   "specific",
+   "opening",
+   "years_ok",
+   "pass"
+  ]
+ },
+ "keep_rule": "paired 95% t interval over the 24 train cases (eval/ai/compare.py) must sit above 0 on the round's target, with no guardrail DOWN",
+ "budget_usd": 20,
+ "rounds": [
+  {
+   "round": 1,
+   "variant": "v1",
+   "change": "ground the prompt in the CV",
+   "kept": true,
+   "train_pass": 0.5
+  },
+  {
+   "round": 2,
+   "variant": "v2",
+   "change": "state experience only as the CV states it",
+   "kept": true,
+   "train_pass": 0.688
+  },
+  {
+   "round": 3,
+   "variant": "v3",
+   "change": "length target 230-300 words, 350 hard limit",
+   "kept": true,
+   "train_pass": 0.656,
+   "note": "format UP at 4 reps; pass flat"
+  },
+  {
+   "round": 4,
+   "variant": "v4",
+   "change": "no lengths of time the CV doesn't state in words",
+   "kept": false,
+   "note": "years_ok +0.076 +/-0.083 at 6 reps, inside noise; reverted"
+  }
+ ],
+ "reps_note": "v2 and v3 have 4 reps on train (2 added to settle the length round)",
+ "best": {
+  "round": 3,
+  "variant": "v3",
+  "test_score": 0.75,
+  "train_score": 0.674
+ },
+ "final": {
+  "heldout_pass": {
+   "baseline": 0.188,
+   "v3": 0.75,
+   "diff": "+0.562 +/-0.191"
+  },
+  "train_pass": {
+   "baseline": 0.146,
+   "v3": 0.674,
+   "diff": "+0.528 +/-0.169"
+  },
+  "hillclimb_spend_usd": 9.556
+ }
+}
