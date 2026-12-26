@@ -29,6 +29,13 @@ SMALL, BODY, HEADING, BRAND, SCORE = 9, 11, 16, 20, 40
 MIN_TERMS_FOR_CATEGORY_SCORE = 3
 
 
+def category_count(key, matched, total):
+    """The same words as categoryCount in static/js/scan-utils.js."""
+    if key != 'action_verbs':
+        return f'{matched} of {total} found'
+    return f'{matched} found, aim for {total}' if matched < total else f'{matched} found'
+
+
 def _safe(text):
     """Replace Unicode characters that core PDF fonts can't handle."""
     if not text:
@@ -226,13 +233,14 @@ def generate_pdf_report(scan_data):
 
     category_scores = scan_data.get('category_scores', {})
     for key, info in category_scores.items():
-        # A percentage built on one or two job terms misleads, so it is not shown.
+        # A bar built on one or two job terms misleads, so it is not shown.
         if info.get('total', 0) < MIN_TERMS_FOR_CATEGORY_SCORE:
             continue
 
-        cat_score = whole_percent(info.get('score', 0))
         matched = info.get('matched', 0)
         total = info.get('total', 0)
+        # The share found, to match the count beside it; info['score'] is weighted.
+        cat_score = matched / total * 100
         label = cat_labels.get(key, key)
 
         # Color based on score
@@ -248,7 +256,7 @@ def generate_pdf_report(scan_data):
         pdf.set_text_color(*INK)
         pdf.cell(90, 6, _safe(label))
         pdf.set_text_color(*bar_color)
-        pdf.cell(0, 6, _safe(f'{cat_score}%  ({matched}/{total})'), new_x='LMARGIN', new_y='NEXT')
+        pdf.cell(0, 6, _safe(category_count(key, matched, total)), new_x='LMARGIN', new_y='NEXT')
 
         # Progress bar background
         bar_x = 10

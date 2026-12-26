@@ -16,7 +16,7 @@ ROLE_CONTENT = {
     "software-engineer": {
         "intro": [
             "Software engineering roles attract some of the highest application volumes in tech: several hundred per opening is normal, and screening software often compares every resume with the job description before a recruiter scrolls. What decides whether your resume is found is rarely raw talent: it is whether your resume states the stack, practices, and impact the posting asks for, in words the parser can match.",
-            "Recruiters searching a candidate database also query by exact terms (\"React\", \"Kubernetes\", \"CI/CD\"), so a resume that says \"modern JavaScript frameworks\" instead of naming them is invisible to those searches. Scan your resume against a real posting below to see exactly which terms you are missing.",
+            "Recruiters searching a candidate database also query by exact terms (\"React\", \"Kubernetes\", \"CI/CD\"), so a resume that says \"modern JavaScript frameworks\" instead of naming them is invisible to those searches. Scan your resume against a real posting to see exactly which terms you are missing.",
         ],
         "categories": {
             "Languages & frameworks": ["Python", "Java", "JavaScript", "TypeScript", "React", "Node.js"],
@@ -41,7 +41,7 @@ ROLE_CONTENT = {
     "data-analyst": {
         "intro": [
             "Data analyst postings draw huge applicant pools because the role spans industries, and screening software often does the first pass by matching resumes against the posting's terms. Analysts are often filtered on tool names: a resume that says \"dashboarding and reporting\" without naming Tableau or Power BI is harder to find than one that names them, even with identical experience.",
-            "The strongest analyst resumes read like their own dashboards: every bullet pairs a tool with a measured outcome. Scan yours against a live posting below to see which of the terms recruiters search for are missing.",
+            "The strongest analyst resumes read like their own dashboards: every bullet pairs a tool with a measured outcome. Scan yours against a live posting to see which of the terms recruiters search for are missing.",
         ],
         "categories": {
             "Core tools": ["SQL", "Python", "Tableau", "Power BI", "Excel", "Looker"],
@@ -66,7 +66,7 @@ ROLE_CONTENT = {
     "project-manager": {
         "intro": [
             "Project management postings lean hard on methodology and certification terms (Agile, Scrum, PRINCE2, PMP) because recruiters use them as database search filters. A PM resume that describes \"leading delivery across teams\" without those exact words is harder to find than a thinner resume that names them.",
-            "The second thing screeners and recruiters look for is scale: budgets, team sizes, timelines. \"Managed projects\" gives a reader nothing to weigh; \"Delivered a £1.2M migration across 4 teams, 2 weeks early\" is a search hit and a story. Check your resume against a real posting below.",
+            "The second thing screeners and recruiters look for is scale: budgets, team sizes, timelines. \"Managed projects\" gives a reader nothing to weigh; \"Delivered a £1.2M migration across 4 teams, 2 weeks early\" is a search hit and a story. Check your resume against a real posting.",
         ],
         "categories": {
             "Methodologies & certifications": ["Agile", "Scrum", "PMP", "PRINCE2", "Kanban", "SAFe"],
@@ -91,7 +91,7 @@ ROLE_CONTENT = {
     "product-manager": {
         "intro": [
             "Product manager openings routinely draw 500+ applicants, and screening software and recruiters look for a specific vocabulary: product strategy, roadmap, user research, OKRs, A/B testing. PM work is genuinely cross-functional, which tempts people into generic bullets (\"worked with engineering and design\") that match nothing a recruiter searches.",
-            "Strong PM resumes are metric-dense because the job is metric-driven: activation, retention, conversion, revenue. Every bullet that pairs a shipped thing with a moved number makes your resume clearer and gives you something to discuss in an interview. See how your resume scores against a real PM posting below.",
+            "Strong PM resumes are metric-dense because the job is metric-driven: activation, retention, conversion, revenue. Every bullet that pairs a shipped thing with a moved number makes your resume clearer and gives you something to discuss in an interview. See how your resume scores against a real PM posting.",
         ],
         "categories": {
             "Product craft": ["product strategy", "roadmap", "user research", "PRD writing", "market research"],
@@ -116,7 +116,7 @@ ROLE_CONTENT = {
     "cloud-engineer": {
         "intro": [
             "Cloud engineering resumes are matched on named services and tooling more than almost any other role: postings list AWS, Terraform, Kubernetes explicitly, and screening software matches your resume term-for-term against that list. \"Cloud infrastructure experience\" without the platform names is hard to find, however good the work was.",
-            "Certifications carry unusual search weight here too: recruiters filter databases on \"AWS Solutions Architect\" and \"Terraform Associate\" as exact strings. Scan your resume against a real cloud posting below to see which services, tools, and certs you are missing.",
+            "Certifications carry unusual search weight here too: recruiters filter databases on \"AWS Solutions Architect\" and \"Terraform Associate\" as exact strings. Scan your resume against a real cloud posting to see which services, tools, and certs you are missing.",
         ],
         "categories": {
             "Platforms": ["AWS", "Azure", "GCP", "EC2", "S3", "Lambda", "IAM"],
@@ -141,7 +141,7 @@ ROLE_CONTENT = {
     "devops-engineer": {
         "intro": [
             "DevOps postings are keyword-dense by nature (CI/CD, Kubernetes, Terraform, Ansible, Prometheus), and screening software matches resumes on coverage of that exact toolchain. Because the DevOps toolbox is so fragmented, recruiters search tools individually: naming Jenkins when the shop runs GitHub Actions costs you nothing, but naming neither costs you the search.",
-            "The best DevOps bullets read as before/after: deployment frequency up, lead time down, incidents shortened. Scan your resume against a real posting below and see which pipeline, container, and monitoring terms you are missing.",
+            "The best DevOps bullets read as before/after: deployment frequency up, lead time down, incidents shortened. Scan your resume against a real posting and see which pipeline, container, and monitoring terms you are missing.",
         ],
         "categories": {
             "Pipeline & automation": ["CI/CD", "Jenkins", "GitHub Actions", "Ansible", "infrastructure as code"],
@@ -166,7 +166,7 @@ ROLE_CONTENT = {
     "data-scientist": {
         "intro": [
             "Data science postings sit at the intersection of research and engineering, and their screening reflects it: screeners look for the modeling vocabulary (machine learning, NLP, deep learning) and the delivery vocabulary (Python, SQL, deployment) together. Resumes that read purely academic (models without production, papers without pipelines) read as weaker matches than ones that show both.",
-            "Recruiters also search by library and technique: TensorFlow, PyTorch, scikit-learn, A/B testing. Naming your actual toolkit beats \"experience with modern ML frameworks\" every time. Scan your resume against a live posting below.",
+            "Recruiters also search by library and technique: TensorFlow, PyTorch, scikit-learn, A/B testing. Naming your actual toolkit beats \"experience with modern ML frameworks\" every time. Scan your resume against a live posting.",
         ],
         "categories": {
             "Modeling": ["machine learning", "deep learning", "NLP", "TensorFlow", "PyTorch", "scikit-learn"],
@@ -191,7 +191,7 @@ ROLE_CONTENT = {
     "ux-designer": {
         "intro": [
             "UX roles are screened on process vocabulary as much as tools: user research, wireframing, prototyping, usability testing. A portfolio carries the final decision, but the resume often decides whose portfolio gets opened, and screening reads the resume, not the case studies.",
-            "Tool names matter as exact matches (Figma above all, currently), and accessibility has moved from nice-to-have to searched term. Scan your resume against a real UX posting below to see which process and tool terms you are missing.",
+            "Tool names matter as exact matches (Figma above all, currently), and accessibility has moved from nice-to-have to searched term. Scan your resume against a real UX posting to see which process and tool terms you are missing.",
         ],
         "categories": {
             "Process": ["user research", "wireframing", "prototyping", "usability testing", "design thinking", "user flows"],
@@ -216,7 +216,7 @@ ROLE_CONTENT = {
     "cybersecurity-analyst": {
         "intro": [
             "Security postings are screened on framework and tooling acronyms (SIEM, SOC, NIST, ISO 27001) because compliance-driven hiring makes recruiters search those exact strings. A resume that describes \"monitoring and responding to threats\" without naming the SIEM, the frameworks, or the certifications is harder to find than one that does, even at equal skill.",
-            "Certifications (Security+, CISSP, CEH) carry direct search weight here, and incident metrics carry the story: alerts triaged, dwell time cut, audits passed. Scan your resume against a real security posting below to see which terms you are missing.",
+            "Certifications (Security+, CISSP, CEH) carry direct search weight here, and incident metrics carry the story: alerts triaged, dwell time cut, audits passed. Scan your resume against a real security posting to see which terms you are missing.",
         ],
         "categories": {
             "Detection & response": ["SIEM", "SOC", "incident response", "threat intelligence", "IDS/IPS"],
@@ -241,7 +241,7 @@ ROLE_CONTENT = {
     "business-analyst": {
         "intro": [
             "Business analyst is one of the most variable titles in hiring (process BA, data BA, technical BA), and screening resolves the ambiguity by matching on each posting's specific vocabulary: requirements gathering, process mapping, user stories, UAT, SQL. Matching the flavor of BA the posting describes matters more than seniority.",
-            "The searched terms split between elicitation skills and tools: recruiters query \"requirements gathering\" and \"stakeholder management\" as phrases, and Jira, SQL, and Power BI as tools. Scan your resume against a live BA posting below to check both halves.",
+            "The searched terms split between elicitation skills and tools: recruiters query \"requirements gathering\" and \"stakeholder management\" as phrases, and Jira, SQL, and Power BI as tools. Scan your resume against a live BA posting to check both halves.",
         ],
         "categories": {
             "Analysis craft": ["requirements gathering", "process mapping", "user stories", "UAT", "gap analysis"],
@@ -266,7 +266,7 @@ ROLE_CONTENT = {
     "solutions-architect": {
         "intro": [
             "Architect postings are screened on breadth signals: multiple platforms, system design vocabulary, and the non-functional words (scalability, high availability, security). Screening software reads for the architecture register; resumes still written in pure implementation language (\"built\", \"coded\") without design language (\"designed\", \"architected\") fall short of the title's expectations.",
-            "Cloud certifications at the professional level are heavily searched for this role, and so are the words \"trade-offs\", \"migration\", and \"stakeholder\". Scan your resume against a real architect posting below to see which design-level terms are missing.",
+            "Cloud certifications at the professional level are heavily searched for this role, and so are the words \"trade-offs\", \"migration\", and \"stakeholder\". Scan your resume against a real architect posting to see which design-level terms are missing.",
         ],
         "categories": {
             "Platforms & patterns": ["AWS", "Azure", "GCP", "microservices", "serverless", "API design"],
@@ -291,7 +291,7 @@ ROLE_CONTENT = {
     "frontend-developer": {
         "intro": [
             "Frontend hiring is framework-driven, and so is its screening: React dominates posting counts, with TypeScript now named in most serious listings. Screening software matches framework names exactly: writing \"modern component-based frameworks\" instead of React and TypeScript is the single most common way strong frontend resumes get missed.",
-            "Beyond frameworks, postings increasingly search performance and accessibility vocabulary: Core Web Vitals, WCAG, responsive design. Scan your resume against a real frontend posting below to see your term coverage.",
+            "Beyond frameworks, postings increasingly search performance and accessibility vocabulary: Core Web Vitals, WCAG, responsive design. Scan your resume against a real frontend posting to see your term coverage.",
         ],
         "categories": {
             "Core stack": ["React", "TypeScript", "JavaScript", "HTML", "CSS", "Next.js"],
@@ -316,7 +316,7 @@ ROLE_CONTENT = {
     "backend-developer": {
         "intro": [
             "Backend postings are screened on language plus data plus scale: a named language (Python, Java, Go, Node.js), the databases around it, and evidence you have run services under real load. Screeners match those terms directly, and recruiters search databases and message queues by product name: PostgreSQL, MongoDB, Redis, Kafka.",
-            "The scale words are what separate strong resumes: requests per second, records, latency. \"Built APIs\" says nothing a screener or reader can weigh; \"designed REST APIs serving 12K requests/minute at p95 under 120ms\" says everything. Scan yours against a live posting below.",
+            "The scale words are what separate strong resumes: requests per second, records, latency. \"Built APIs\" says nothing a screener or reader can weigh; \"designed REST APIs serving 12K requests/minute at p95 under 120ms\" says everything. Scan yours against a live posting.",
         ],
         "categories": {
             "Languages & runtimes": ["Python", "Java", "Node.js", "Go"],
@@ -341,7 +341,7 @@ ROLE_CONTENT = {
     "scrum-master": {
         "intro": [
             "Scrum Master screening is certification-forward: CSM, PSM, and SAFe are searched as exact strings, and the methodology vocabulary (sprint planning, retrospectives, velocity, Kanban) forms the baseline. Because the role's output is a team's output, resumes that only list ceremonies run read as weaker than ones that show what the team's delivery did under their facilitation.",
-            "The strongest Scrum Master bullets are team-delta bullets: predictability up, cycle time down, blockers cleared faster. Scan your resume against a real posting below to see which methodology and tooling terms you are missing.",
+            "The strongest Scrum Master bullets are team-delta bullets: predictability up, cycle time down, blockers cleared faster. Scan your resume against a real posting to see which methodology and tooling terms you are missing.",
         ],
         "categories": {
             "Framework & ceremonies": ["Scrum", "sprint planning", "retrospectives", "Kanban", "SAFe", "user stories"],
@@ -366,7 +366,7 @@ ROLE_CONTENT = {
     "machine-learning-engineer": {
         "intro": [
             "ML engineering postings are screened on the production vocabulary that separates the role from research: MLOps, model deployment, feature engineering, plus the frameworks (PyTorch, TensorFlow) and the serving infrastructure (Kubernetes, SageMaker). Screeners read for both halves: models and the systems that run them.",
-            "LLM terms have joined the searched set fast: fine-tuning, RAG, inference optimization appear in a growing share of postings. Scan your resume against a real ML posting below to check your coverage across modeling, infrastructure, and the new LLM vocabulary.",
+            "LLM terms have joined the searched set fast: fine-tuning, RAG, inference optimization appear in a growing share of postings. Scan your resume against a real ML posting to check your coverage across modeling, infrastructure, and the new LLM vocabulary.",
         ],
         "categories": {
             "Modeling": ["Python", "PyTorch", "TensorFlow", "deep learning", "NLP", "computer vision", "scikit-learn"],

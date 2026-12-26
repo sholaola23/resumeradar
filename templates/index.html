@@ -50,7 +50,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600&family=Newsreader:ital,opsz,wght@0,6..72,400;1,6..72,400&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="/static/css/style.css?v=22">
+    <link rel="stylesheet" href="/static/css/style.css?v=23">
 
     <!-- JSON-LD Structured Data (SEO + GEO for AI model discoverability) -->
     <script type="application/ld+json">
@@ -317,6 +317,10 @@ Include the job title, requirements, responsibilities, qualifications and everyt
 
             <!-- ============ RESULTS ============ -->
             <div class="results-section" id="results" style="display: none;">
+                <div class="example-note" id="exampleNote" hidden>
+                    <p>This is an example report for a made-up CV and job.</p>
+                    <button type="button" class="scan-again-btn" id="exampleScanBtn">Scan my CV</button>
+                </div>
                 <div class="rescan-comparison" id="rescanComparison" role="status" hidden></div>
                 <div class="share-prompt" id="sharePrompt" hidden>
                     <h2>Know someone job hunting?</h2>
@@ -325,16 +329,10 @@ Include the job title, requirements, responsibilities, qualifications and everyt
                     <p class="share-status" data-share-status role="status"></p>
                 </div>
 
-                <!-- Toast notification -->
-                <div class="toast" id="toast" style="display: none;">
-                    <span class="toast-icon" aria-hidden="true">✓</span>
-                    <span class="toast-message" id="toastMessage"></span>
-                </div>
-
                 <!-- Jump menu (links to hidden sections are hidden by JS) -->
                 <nav class="results-jump" id="resultsJump" aria-label="Report sections">
                     <a href="#scoreCard">Score</a>
-                    <a href="#quickWins" data-fallback="#topMissingKeywords">Fixes</a>
+                    <a href="#topMissingKeywords">Fixes</a>
                     <a href="#aiCard">AI advice</a>
                     <a href="#keywordsCard">Keywords</a>
                     <a href="#coverLetterCard">Cover letter</a>
@@ -343,7 +341,7 @@ Include the job title, requirements, responsibilities, qualifications and everyt
 
                 <!-- Score Card -->
                 <div class="result-card score-card" id="scoreCard">
-                    <h2 id="scoreHeading" tabindex="-1">Your keyword coverage<span class="sr-only" id="scoreHeadingValue"></span></h2>
+                    <h2 id="scoreHeading" tabindex="-1"><span id="scoreHeadingText">Your keyword coverage</span><span class="sr-only" id="scoreHeadingValue"></span></h2>
                     <div class="score-display">
                         <div class="score-circle" id="scoreCircle">
                             <svg viewBox="0 0 120 120">
@@ -399,12 +397,6 @@ Include the job title, requirements, responsibilities, qualifications and everyt
                     </details>
                 </div>
 
-                <!-- Quick Wins (rendered by JS) -->
-                <div class="result-card quick-wins-card" id="quickWins" style="display: none;">
-                    <h2>Start with these improvements</h2>
-                    <p class="card-subtitle">Practical changes to make your experience clearer. Use only facts you can support.</p>
-                    <div class="quick-wins-list" id="quickWinsList"></div>
-                </div>
 
                 <!-- ===== INLINE GATE (shown to non-subscribers) ===== -->
                 <div class="result-card inline-gate-card" id="inlineGateCard" style="display: none;">
@@ -688,6 +680,11 @@ Include the job title, requirements, responsibilities, qualifications and everyt
         </div>
     </section>
 
+    <!-- Outside the results, so a message still shows while the form is on screen. -->
+    <div class="toast" id="toast" style="display: none;">
+        <span class="toast-icon" aria-hidden="true">✓</span>
+        <span class="toast-message" id="toastMessage"></span>
+    </div>
     <!-- Screen readers hear each toast through this; the toast itself is visual only. -->
     <div class="sr-only" id="toastLive" role="status" aria-live="polite"></div>
 
@@ -710,7 +707,7 @@ Include the job title, requirements, responsibilities, qualifications and everyt
                     <div class="modal-actions">
                         <button type="button" class="modal-btn-secondary" id="cancelModal">Cancel</button>
                         <button type="button" class="modal-btn-primary" id="sendEmailBtn">
-                            <span class="send-text">Send report</span>
+                            <span class="send-text">Send link</span>
                             <span class="send-loading" style="display: none;">
                                 <span class="spinner spinner-sm"></span> Sending...
                             </span>
@@ -719,10 +716,10 @@ Include the job title, requirements, responsibilities, qualifications and everyt
                 </div>
                 <div id="emailWaitStep" hidden>
                     <p class="modal-desc" id="emailWaitText" tabindex="-1" role="status" aria-live="polite"></p>
-                    <p class="modal-privacy">Open the email, press the confirm button, and your report will be sent from here. Keep this page open. The link works for one hour.</p>
-                    <div class="modal-actions">
+                    <p class="modal-privacy">Open the email, press the confirm button, and your report will be sent from here. Keep this page open; you can close this box. The link works for one hour.</p>
+                    <div class="modal-actions" id="emailWaitActions">
+                        <button type="button" class="modal-btn-secondary" id="emailDropBtn" hidden>Cancel request</button>
                         <button type="button" class="modal-btn-secondary" id="emailChangeBtn">Use a different address</button>
-                        <button type="button" class="modal-btn-primary" id="emailWaitCloseBtn">Close</button>
                     </div>
                 </div>
             </div>
@@ -749,7 +746,7 @@ Include the job title, requirements, responsibilities, qualifications and everyt
                 </div>
                 {% endfor %}
             </div>
-            <p class="role-guide-note">Keywords only help when they honestly describe your experience. The scanner below shows which ones from a real posting you can truthfully add.</p>
+            <p class="role-guide-note">Keywords only help when they honestly describe your experience. The scanner above shows which ones from a real posting you can truthfully add.</p>
 
             <h3 class="role-guide-subtitle">Three fixes that make {{ role.title }} resumes clearer</h3>
             <ol class="role-guide-tips">
@@ -850,8 +847,8 @@ Include the job title, requirements, responsibilities, qualifications and everyt
         <button type="button" id="stickyRescanBtn">Rescan my updated CV for free</button>
     </div>
 
-    <script src="/static/js/scan-utils.js?v=5"></script>
-    <script src="/static/js/app.js?v=24"></script>
+    <script src="/static/js/scan-utils.js?v=6"></script>
+    <script src="/static/js/app.js?v=25"></script>
     <script src="/static/js/share.js?v=1"></script>
     <script src="/static/js/feedback.js?v=1"></script>
 </body>

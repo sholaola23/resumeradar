@@ -142,6 +142,14 @@ class SiteCopyTest(unittest.TestCase):
             body = self.page(f'/ats-resume-checker/{slug}').lower().replace('ranking model', '').replace('applicant ranking', '')
             self.assertNotRegex(body, r'\b(out|under)?rank', slug)
 
+    def test_role_guides_point_up_to_the_scan_form(self):
+        from app import ROLE_PAGES
+        for slug in ROLE_PAGES:
+            body = self.page(f'/ats-resume-checker/{slug}')
+            self.assertLess(body.index('id="scanForm"'), body.index('id="role-guide"'), slug)
+            guide = body[body.index('id="role-guide"'):].split('</section>')[0]
+            self.assertNotRegex(guide.lower(), r'(posting|scanner|form|checker)\s+below', slug)
+
     def test_static_text_carries_no_stale_promises(self):
         for parts in [('static', 'llms.txt'), ('static', 'js', 'app.js'),
                       ('backend', 'report_generator.py'), ('templates', '404.html')]:

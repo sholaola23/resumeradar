@@ -101,3 +101,9 @@ test('a job description too long for a link is reported, not truncated silently'
   const words = Array.from({length: 4000}, (_, i) => 'w' + (i * 7919 % 100003).toString(36)).join(' ');
   assert.equal(await utils.jobLink('https://x.test', words), null);
 });
+
+test('a category shows one count, not a weighted percentage beside it', () => {
+  assert.equal(utils.categoryCount('technical_skills', {score: 61.6, matched: 4, total: 7}), '4 of 7 found');
+  assert.equal(utils.categoryCount('action_verbs', {score: 60, matched: 4, total: 8}), '4 found, aim for 8');
+  assert.equal(utils.categoryCount('action_verbs', {score: 100, matched: 12, total: 12}), '12 found');
+});

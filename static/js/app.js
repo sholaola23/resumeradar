@@ -127,9 +127,12 @@ document.addEventListener('DOMContentLoaded', () => {
     const emailFormStep = document.getElementById('emailFormStep');
     const emailWaitStep = document.getElementById('emailWaitStep');
     const emailWaitText = document.getElementById('emailWaitText');
+    const emailWaitActions = document.getElementById('emailWaitActions');
 
     // Store the last scan data for report generation
     let lastScanData = null;
+    let lastJobText = ''; // the job description the report on screen is about
+    let showingExample = false;
     let comparisonBaseline = null;
     // Job description segments for "View in job description". Kept apart from
     // lastScanData so the job text is never posted back with a report request.
@@ -137,7 +140,6 @@ document.addEventListener('DOMContentLoaded', () => {
     let jobTermIndex = ResumeRadarScan.jobTermIndex([]);
     // Keep the optional newsletter after the complete report and free rescan action.
     resultsSection.appendChild(document.getElementById('inlineGateCard'));
-    document.getElementById('topMissingKeywords').before(document.getElementById('quickWins'));
 
     // Show a recognised term the way people write it (CDN, not cdn). The
     // server sends the display names with each scan; matching stays lower-case.
@@ -236,7 +238,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
                 markSubscribed();
                 // subscribe_completed is recorded server-side in /api/subscribe
-                showToast('Subscribed! Your free report is ready below.');
+                showToast('Subscribed to Shola’s Tech Notes.');
 
                 if (lastScanData) renderDeepResults(lastScanData);
 
@@ -328,11 +330,8 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     function jumpTarget(link) {
-        const visible = el => el && el.offsetParent !== null;
-        const main = document.querySelector(link.getAttribute('href'));
-        if (visible(main)) return main;
-        const fallback = link.dataset.fallback && document.querySelector(link.dataset.fallback);
-        return visible(fallback) ? fallback : null;
+        const target = document.querySelector(link.getAttribute('href'));
+        return target && target.offsetParent !== null ? target : null;
     }
 
     function updateJumpMenu() {
@@ -463,6 +462,12 @@ document.addEventListener('DOMContentLoaded', () => {
             return;
         }
 
+        if (activeTab === 'upload') await runScan(jobDescription, 'resume_file', resumeFile.files[0]);
+        else await runScan(jobDescription, 'resume_text', resumeText);
+    });
+
+    // cvField is 'resume_file' or 'resume_text', the names /api/scan expects.
+    async function runScan(jobDescription, cvField, cv, isExample = false) {
         // Reset per-scan events
         firedEvents.clear();
         trackEvent('scan_started');
@@ -475,11 +480,7 @@ document.addEventListener('DOMContentLoaded', () => {
             formData.append('job_description', jobDescription);
             formData.append('journey_id', journeyId);
 
-            if (activeTab === 'upload' && hasFile) {
-                formData.append('resume_file', resumeFile.files[0]);
-            } else if (activeTab === 'paste' && resumeText) {
-                formData.append('resume_text', resumeText);
-            }
+            formData.append(cvField, cv);
 
             const controller = new AbortController();
             const timeoutId = setTimeout(() => controller.abort(), 60000);
@@ -516,6 +517,8 @@ document.addEventListener('DOMContentLoaded', () => {
             lastJobView = data.job_description_view || [];
             delete data.job_description_view;
             lastScanData = data;
+            lastJobText = jobDescription;
+            setExample(isExample);
             try { activeJobKey = await ResumeRadarScan.jobKey(jobDescription); } catch (e) { activeJobKey = ''; }
 
             // Set scan ID for event deduplication
@@ -535,7 +538,7 @@ document.addEventListener('DOMContentLoaded', () => {
         } finally {
             setLoading(false);
         }
-    });
+    }
 
     // Scan Again button — clear everything so user starts fresh
     scanAgainBtn.addEventListener('click', () => {
@@ -572,24 +575,40 @@ document.addEventListener('DOMContentLoaded', () => {
             matchedKeywords: Object.values(data.matched_keywords || {}).flat()};
     }
 
-    function rescanUpdatedCV() {
-        if (lastScanData) comparisonBaseline = scanSnapshot(lastScanData);
-        // Keep the target job and pasted text available for editing; replace an uploaded file.
+    // Labels the example report, and changes or hides what only makes sense for the
+    // visitor's own CV (the rest is hidden by .is-example in style.css).
+    function setExample(on) {
+        showingExample = on;
+        resultsSection.classList.toggle('is-example', on);
+        document.getElementById('exampleNote').hidden = !on;
+        document.getElementById('scoreHeadingText').textContent = on ? 'Example keyword coverage' : 'Your keyword coverage';
+        document.getElementById('stickyRescanBtn').textContent = on ? 'Scan my CV' : 'Rescan my updated CV for free';
+    }
+
+    function showForm() {
         resultsSection.style.display = 'none';
-        if (resumeFile) resumeFile.value = '';
-        if (fileSelected) fileSelected.style.display = 'none';
-        if (dropZone) dropZone.style.display = 'block';
-        document.getElementById('rescanHint').hidden = false;
         hideError();
         document.getElementById('scanForm').scrollIntoView({behavior:'smooth', block:'start'});
         const target = document.querySelector('.tab-btn.active');
         if (target) target.focus({preventScroll:true});
     }
+    document.getElementById('exampleScanBtn').addEventListener('click', showForm);
+
+    function rescanUpdatedCV() {
+        if (showingExample) { showForm(); return; }
+        if (lastScanData) comparisonBaseline = scanSnapshot(lastScanData);
+        // Keep the target job and pasted text available for editing; replace an uploaded file.
+        if (resumeFile) resumeFile.value = '';
+        if (fileSelected) fileSelected.style.display = 'none';
+        if (dropZone) dropZone.style.display = 'block';
+        document.getElementById('rescanHint').hidden = false;
+        showForm();
+    }
     document.getElementById('rescanUpdatedBtn').addEventListener('click', rescanUpdatedCV);
     document.getElementById('stickyRescanBtn').addEventListener('click', rescanUpdatedCV);
 
     // ============================================================
-    // EXAMPLE REPORT: fills in a sample CV and job, then scans
+    // EXAMPLE REPORT: scans a sample CV and job
     // ============================================================
     const demoScanBtn = document.getElementById('demoScanBtn');
 
@@ -658,38 +677,12 @@ Nice to Have
 - Familiarity with Terraform`;
 
     if (demoScanBtn) {
-        demoScanBtn.addEventListener('click', (e) => {
-            e.preventDefault();
-
-            // 1. Switch to the "Paste Text" tab
-            const pasteTabBtn = document.querySelector('.tab-btn[data-tab="paste"]');
-            if (pasteTabBtn) {
-                tabBtns.forEach(b => b.classList.remove('active'));
-                tabContents.forEach(c => c.classList.remove('active'));
-                pasteTabBtn.classList.add('active');
-                document.getElementById('tab-paste').classList.add('active');
-            }
-
-            // 2. Fill in the sample CV and job description
-            const resumeTextarea = document.getElementById('resumeText');
-            const jobTextarea = document.getElementById('jobDescription');
-
-            if (resumeTextarea) resumeTextarea.value = DEMO_RESUME;
-            if (jobTextarea) jobTextarea.value = DEMO_JOB;
-
-            // 3. Clear any uploaded file (in case they had one)
-            if (resumeFile) resumeFile.value = '';
-            if (fileSelected) fileSelected.style.display = 'none';
-            if (dropZone) dropZone.style.display = 'block';
-
-            // 4. Track demo scan for funnel analytics
+        demoScanBtn.addEventListener('click', () => {
+            if (scanBtn.disabled) return;
+            hideError();
             trackEvent('demo_scan');
-
-            // 5. Run the scan straight away, so one click shows a full report
-            if (!scanBtn.disabled) {
-                if (scanForm.requestSubmit) scanForm.requestSubmit();
-                else scanBtn.click();
-            }
+            // The form is left alone, so the visitor keeps any text or file already in it.
+            runScan(DEMO_JOB, 'resume_text', DEMO_RESUME, true);
         });
     }
 
@@ -745,7 +738,7 @@ Nice to Have
         };
         for (const [key, info] of Object.entries(data.category_scores || {})) {
             if (info.total >= MIN_TERMS_FOR_CATEGORY_SCORE) {
-                report.push(`  ${catLabels[key] || key}: ${Math.round(info.score)}% (${info.matched}/${info.total})`);
+                report.push(`  ${catLabels[key] || key}: ${ResumeRadarScan.categoryCount(key, info)}`);
             }
         }
         report.push('');
@@ -937,6 +930,11 @@ Nice to Have
         fitModalToViewport();
         if (emailConfirmWait) {
             // Still waiting for a click on the confirm link: show that, not a blank form.
+            if (emailConfirmWait.scan !== lastScanData) {
+                emailWaitText.textContent = `The report from your earlier scan is waiting for you to confirm ${emailConfirmWait.email}.`;
+                emailChangeBtn.textContent = 'Email the newest instead';
+                emailDropBtn.hidden = false;
+            }
             showEmailStep('wait');
             return;
         }
@@ -958,11 +956,23 @@ Nice to Have
 
     closeModalBtn.addEventListener('click', closeModal);
     cancelModalBtn.addEventListener('click', closeModal);
-    document.getElementById('emailWaitCloseBtn').addEventListener('click', closeModal);
-    document.getElementById('emailChangeBtn').addEventListener('click', () => {
-        stopConfirmWait();
+    const emailChangeBtn = document.getElementById('emailChangeBtn');
+    emailChangeBtn.addEventListener('click', () => {
+        // "Use a different address": a mistyped address must not get the report, so that wait
+        // ends now. "Email the newest instead" (shown with Cancel request) keeps the earlier
+        // request until the newer one replaces it (startConfirmWait). Go by what the button
+        // says: another scan can finish while the box is open.
+        if (emailDropBtn.hidden) stopConfirmWait();
         showEmailStep('form');
         emailInput.focus();
+    });
+
+    // Only for a request from an earlier scan: it may have gone to a mistyped address.
+    const emailDropBtn = document.getElementById('emailDropBtn');
+    emailDropBtn.addEventListener('click', () => {
+        stopConfirmWait();
+        closeModal();
+        showToast('The report from your earlier scan will not be sent.');
     });
 
     // Close modal on backdrop click
@@ -1090,6 +1100,9 @@ Nice to Have
         const now = Date.now();
         emailConfirmWait = { email, scan, timer: null, until: now + CONFIRM_WAIT_MS, started: now, busy: false, slow: false };
         emailWaitText.textContent = `We've sent a confirmation link to ${email}. Check your inbox (and spam folder).`;
+        emailChangeBtn.textContent = 'Use a different address';
+        emailDropBtn.hidden = true;
+        emailWaitActions.hidden = false;
         showEmailStep('wait');
         scheduleConfirmCheck();
     }
@@ -1102,8 +1115,8 @@ Nice to Have
 
     async function checkConfirmed(wait) {
         if (wait !== emailConfirmWait || wait.busy) return;
-        // A new scan replaces the report this address was confirming.
-        if (wait.scan !== lastScanData || Date.now() > wait.until) {
+        // A new scan doesn't end the wait: the report that was asked for is still sent.
+        if (Date.now() > wait.until) {
             stopConfirmWait();
             if (emailModal.style.display === 'flex') showEmailStep('form');
             return;
@@ -1127,6 +1140,9 @@ Nice to Have
         if (confirmed) {
             stopConfirmWait();
             emailWaitText.textContent = `Address confirmed. Sending your report to ${wait.email}...`;
+            // Too late to cancel or change the address, so don't offer it.
+            if (emailWaitActions.contains(document.activeElement)) emailWaitText.focus();
+            emailWaitActions.hidden = true;
             await sendReportEmail(wait.email, wait.scan);
         } else {
             scheduleConfirmCheck();
@@ -1155,14 +1171,20 @@ Nice to Have
             startConfirmWait(email, scan);
             return;
         }
+        // An earlier scan's report can finish while the box is being used for the newest one.
+        const earlier = scan !== lastScanData;
+        const boxIsOurs = !earlier || (!emailWaitStep.hidden && !emailConfirmWait);
         if (response && response.ok && !result.error) {
-            if (emailModal.style.display === 'flex') closeModal();
-            showEmailStep('form');
-            showToast(`Report sent to ${email}!`);
+            if (boxIsOurs) {
+                if (emailModal.style.display === 'flex') closeModal();
+                showEmailStep('form');
+            }
+            showToast(earlier ? `The report from your earlier scan was sent to ${email}.` : `Report sent to ${email}!`);
             return;
         }
 
-        const message = result.error || 'Failed to send email. Please try again.';
+        const message = earlier ? 'The report from your earlier scan could not be sent. Please run that scan again.'
+            : result.error || 'Failed to send email. Please try again.';
         // If the API isn't configured, fall back to mailto
         if (message.includes('not configured')) {
             showToast('Email service not set up yet. Opening email client...', true);
@@ -1174,7 +1196,7 @@ Nice to Have
             closeModal();
             return;
         }
-        if (!emailWaitStep.hidden) showEmailStep('form');
+        if (boxIsOurs && !emailWaitStep.hidden) showEmailStep('form');
         showToast(message, true);
     }
 
@@ -1288,18 +1310,20 @@ Nice to Have
         // 2. Top 3 Missing Keywords
         renderTopMissingKeywords(data);
 
-        // 3. Quick Wins
-        renderQuickWins(data);
+        // 3. Say so when there is no AI advice
+        renderAiNotes(data.ai_suggestions);
 
         renderDeepResults(data);
         if (!isSubscribed() && !gateSkipped()) showInlineGate();
         // Lets feedback.js reset the "Was this useful?" card for each new report.
         document.dispatchEvent(new CustomEvent('rr:results-rendered'));
         const comparison = document.getElementById('rescanComparison');
-        comparison.hidden = !comparisonBaseline;
+        // The example is not compared; a rescan's baseline waits for the visitor's own scan.
+        const baseline = showingExample ? null : comparisonBaseline;
+        comparison.hidden = !baseline;
         document.getElementById('sharePrompt').hidden = true;
-        if (comparisonBaseline) {
-            const change = ResumeRadarScan.compareScan(scanSnapshot(data), comparisonBaseline);
+        if (baseline) {
+            const change = ResumeRadarScan.compareScan(scanSnapshot(data), baseline);
             if (change) {
                 comparison.innerHTML = `<h2>What changed for this job</h2><p>Keyword coverage ${change.delta > 0 ? 'increased by ' : change.delta < 0 ? 'decreased by ' : 'changed by '}${Math.abs(change.delta).toFixed(1)} percentage points.</p>
                     <details><summary>Review keyword changes</summary><p>Newly found: ${escapeHtml(change.added.map(kw).join(', ') || 'none')}.</p><p>No longer found: ${escapeHtml(change.removed.map(kw).join(', ') || 'none')}.</p></details>
@@ -1451,50 +1475,11 @@ Nice to Have
         });
     }
 
-    function renderQuickWins(data) {
-        const card = document.getElementById('quickWins');
-        const list = document.getElementById('quickWinsList');
-        if (!card || !list) return;
-
-        const suggestions = data.ai_suggestions;
-        // Without AI, the rule-based "quick wins" repeat the "Priorities for
-        // this job" card word for word, so hide this card and say why.
-        const aiResting = !!suggestions && typeof suggestions === 'object' && !suggestions.ai_powered;
-        const restNote = document.getElementById('aiRestNote');
-        if (restNote) restNote.hidden = !aiResting;
-        const letterNote = document.getElementById('coverLetterAiNote');
-        if (letterNote) letterNote.hidden = !aiResting;
-        if (!suggestions || aiResting) {
-            card.style.display = 'none';
-            return;
-        }
-
-        // Extract quick wins from AI suggestions
-        let wins = [];
-        if (suggestions.quick_wins && Array.isArray(suggestions.quick_wins)) {
-            wins = suggestions.quick_wins.slice(0, 5);
-        } else if (suggestions.critical_improvements && Array.isArray(suggestions.critical_improvements)) {
-            wins = suggestions.critical_improvements.slice(0, 3);
-        } else if (typeof suggestions === 'string') {
-            // Fallback: split text into sentences
-            const sentences = sanitizeAIText(suggestions).split(/[.\n]/).filter(s => s.trim().length > 10);
-            wins = sentences.slice(0, 3);
-        }
-
-        if (wins.length === 0) {
-            card.style.display = 'none';
-            return;
-        }
-
-        list.innerHTML = wins.map((win, i) => {
-            const text = escapeHtml(sanitizeAIText(typeof win === 'string' ? win : (win.suggestion || win.text || JSON.stringify(win))));
-            return `<div class="quick-win-item">
-                <span class="quick-win-number">${i + 1}</span>
-                <span class="quick-win-text">${text}</span>
-            </div>`;
-        }).join('');
-
-        card.style.display = 'block';
+    // Without AI the "Smart suggestions" card is hidden, so say why.
+    function renderAiNotes(suggestions) {
+        const aiResting = !!suggestions && !suggestions.ai_powered;
+        document.getElementById('aiRestNote').hidden = !aiResting;
+        document.getElementById('coverLetterAiNote').hidden = !aiResting;
     }
 
     function showInlineGate() {
@@ -1650,7 +1635,7 @@ Nice to Have
         }, 30);
     }
 
-    // Category percentages are only shown when the job names at least this many terms.
+    // Category bars are only shown when the job names at least this many terms.
     const MIN_TERMS_FOR_CATEGORY_SCORE = 3;
 
     function renderCategories(categories) {
@@ -1668,10 +1653,11 @@ Nice to Have
         let leftOut = false;
         for (const [key, data] of Object.entries(categories)) {
             if (data.total === 0) continue;
-            // A percentage built on one or two job terms misleads, so skip it.
+            // A bar built on one or two job terms misleads, so skip it.
             if (data.total < MIN_TERMS_FOR_CATEGORY_SCORE) { leftOut = true; continue; }
 
-            const score = data.score;
+            // The share found, to match the count beside it. data.score is weighted for the overall estimate.
+            const score = data.matched / data.total * 100;
             let barClass = 'high';
             if (score < 50) barClass = 'low';
             else if (score < 75) barClass = 'medium';
@@ -1681,7 +1667,7 @@ Nice to Have
             bar.innerHTML = `
                 <div class="category-header">
                     <span class="category-name">${labels[key] || key}</span>
-                    <span class="category-score">${Math.round(score)}% (${data.matched}/${data.total})</span>
+                    <span class="category-score">${ResumeRadarScan.categoryCount(key, data)}</span>
                 </div>
                 <div class="bar-bg">
                     <div class="bar-fill ${barClass}" style="width: 0%"></div>
@@ -1697,7 +1683,7 @@ Nice to Have
         if (leftOut) {
             const note = document.createElement('p');
             note.className = 'category-note';
-            note.textContent = 'Groups where this job names fewer than three terms are left out, because a percentage on one or two words would mislead.';
+            note.textContent = 'Groups where this job names fewer than three terms are left out.';
             container.appendChild(note);
         }
     }
@@ -1994,10 +1980,20 @@ Nice to Have
             container.appendChild(section);
         }
 
-        // Quick wins are not repeated here: they are the "Start with these
-        // improvements" card at the top of the report.
+        // Quick wins
+        // Claude sometimes wraps a win in an object instead of a plain string.
+        const wins = (Array.isArray(suggestions.quick_wins) ? suggestions.quick_wins : [])
+            .map(win => typeof win === 'string' ? win : (win && (win.suggestion || win.text)) || '')
+            .filter(Boolean).slice(0, 5);
+        if (wins.length > 0) {
+            const section = document.createElement('div');
+            section.className = 'ai-section';
+            section.innerHTML = `<h3>Quick wins</h3>${wins.map(win => `<div class="ai-item"><p>${escapeHtml(sanitizeAIText(win))}</p></div>`).join('')}`;
+            container.appendChild(section);
+        }
+
         if (!container.children.length) {
-            container.innerHTML = '<p class="no-keywords">No extra suggestions for this scan. Start with the improvements at the top of the report.</p>';
+            container.innerHTML = '<p class="no-keywords">No extra suggestions for this scan.</p>';
         }
     }
 
@@ -2048,9 +2044,9 @@ Nice to Have
             const errorDiv = document.getElementById('coverLetterError');
             const body = document.getElementById('coverLetterBody');
 
-            // Get CV text from last scan data, job description from form
+            // The CV and job description of the report on screen
             const resumeText = lastScanData && lastScanData.resume_text;
-            const jobDesc = document.getElementById('jobDescription') && document.getElementById('jobDescription').value.trim();
+            const jobDesc = lastJobText;
 
             if (!resumeText || !jobDesc) {
                 errorDiv.textContent = 'Please complete a scan first so we have your CV and job description.';
@@ -2207,6 +2203,7 @@ Nice to Have
     const MAX_HISTORY = 20;
 
     function saveScanToHistory(data) {
+        if (showingExample) return; // not the visitor's own scan
         try {
             const history = getScanHistory();
             if (history.some(entry => entry.id === currentScanId)) return;
