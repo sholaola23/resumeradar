@@ -274,6 +274,36 @@ test.describe('Report: download and email', () => {
   });
 });
 
+test.describe('Copy report and rescan', () => {
+  test('copy the report as text', async ({ page }) => {
+    await scanPasted(page);
+    await page.locator('#copyReportBtn').click();
+    await expect(page.locator('#toastMessage')).toContainText('Report copied');
+    const text = await page.evaluate(() => navigator.clipboard.readText());
+    const score = /MATCH ESTIMATE: (\d+%)/.exec(text)?.[1];
+    expect(score, 'score in the copied report').toBeTruthy();
+    await expect(page.locator('#scoreNumber')).toHaveText(score!); // the page counts up to it
+  });
+
+  test('rescan compares with the last scan, and history can be cleared', async ({ page }) => {
+    await scanPasted(page);
+    await expect(page.locator('#scanHistoryCard')).toBeHidden(); // one scan: nothing to compare yet
+    await page.locator('#rescanUpdatedBtn').click();
+    await expect(page.locator('#rescanHint')).toBeVisible();
+    await expect(page.locator('#jobDescription')).toHaveValue(fixtures.job_description);
+    // A CV with the keywords gone must score lower for the same job.
+    await page.locator('#resumeText').fill('Jordan Example\njordan@example.com\nExperience\nShop assistant, 2020 to 2024\n- Served customers at the till and kept the shop floor tidy every day');
+    await page.locator('#scanBtn').click();
+    await expect(page.locator('#rescanComparison')).toBeVisible();
+    await expect(page.locator('#rescanComparison')).toContainText('Keyword coverage decreased by');
+    await expect(page.locator('#historyList .history-entry')).toHaveCount(2);
+    await checkPage(page, 'rescan comparison');
+    await page.locator('#clearHistoryBtn').click();
+    await expect(page.locator('#scanHistoryCard')).toBeHidden();
+    expect(await page.evaluate(() => JSON.stringify(localStorage))).not.toContain('jdSnippet');
+  });
+});
+
 test.describe('Share link', () => {
   test('share this job description opens with it filled in', async ({ page }) => {
     await scanPasted(page);
