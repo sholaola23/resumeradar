@@ -345,7 +345,7 @@ def release(reservation):
     _finish(reservation, 0.0)
 
 
-def _turned_away_unbilled(error):
+def turned_away_unbilled(error):
     """A request the API refused without generating anything: a 4xx (bad
     request, auth, rate limit) or 529 overloaded. Timeouts, dropped
     connections and 500s may still have been processed, so they are not."""
@@ -386,7 +386,7 @@ def billed_create(client, *, model, max_tokens, messages, pool=PUBLIC, **kwargs)
             message = client.messages.create(
                 model=model, max_tokens=max_tokens, messages=messages, **kwargs)
         except Exception as e:
-            if _turned_away_unbilled(e):
+            if turned_away_unbilled(e):
                 release(reservation)
                 if attempt == 0 and _worth_retrying(e):
                     time.sleep(_RETRY_DELAY_SECONDS)
