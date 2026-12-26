@@ -31,9 +31,8 @@ leave too little for the write-up, tool calls get an error instead of file
 contents and Claude is told to write the review. If there isn't room for even
 a short reply, nothing more is sent. The estimate assumes the earlier turns
 are read from the prompt cache (turns are seconds apart, the cache lasts five
-minutes), except after a turn that adds more blocks than the cache looks back
-over, which is priced as a full cache write. A miss for any other reason could
-still overshoot. A reply thrown away for a schema failure is billed, so it
+minutes, and a run of tool calls or results counts as one of the 20 positions
+the cache looks back over). A cache miss could still overshoot. A reply thrown away for a schema failure is billed, so it
 counts too. The token usage and the estimated cost are printed in the job log,
 including when the review fails. The limit code comes from D-Care's reviewer.
 """
@@ -78,12 +77,7 @@ LIMIT_BANNER = (
 TURN_CAP = "Not run: this turn's tool output reached its size limit. Ask for less at a time."
 TURN_CUT = "\n[output cut: this turn's tool output reached 80,000 characters; call again for the rest]"
 TURN_CUT_AT = "\n[output cut: this turn's tool output reached 80,000 characters; call read_file again with offset={offset}]"
-# The prompt cache looks back about 20 blocks for an earlier entry. A turn
-# that adds more (each tool call and its result is a block) can make the next
-# request write the whole prompt again, so the estimate then prices it that
-# way, with a little margin. Capping the calls that run keeps reads small
-# (found in review on D-Care PR 60).
-CACHE_LOOKBACK_BLOCKS = 18
+# Capping the calls that run in one turn keeps reads small.
 MAX_TURN_CALLS = 8
 TOO_MANY = "Not run: at most 8 tool calls per turn. Ask for this one again next turn."
 STOPPED = f"Claude review stopped at its ${HARD_LIMIT_USD:.2f} cost limit before it could write a review."
@@ -146,14 +140,11 @@ def cost_usd(usage: dict) -> float:
     return sum(usage[k] * PRICES[k] for k in PRICES) / 1_000_000
 
 
-def next_input_usd(cached_tokens: int, new_chars: int, blocks_added: int = 0) -> float:
+def next_input_usd(cached_tokens: int, new_chars: int) -> float:
     """Estimated input cost of the next request: the earlier prompt read from
-    cache, plus everything new written to cache at the higher price. If the
-    last turn added more blocks than the cache looks back over, the earlier
-    prompt is priced as a fresh cache write instead (found on D-Care PR 60)."""
+    cache, plus everything new written to cache at the higher price."""
     new_tokens = new_chars / CHARS_PER_TOKEN
-    old_price = PRICES["cache_write"] if blocks_added > CACHE_LOOKBACK_BLOCKS else PRICES["cache_read"]
-    return (cached_tokens * old_price + new_tokens * PRICES["cache_write"]) / 1_000_000
+    return (cached_tokens * PRICES["cache_read"] + new_tokens * PRICES["cache_write"]) / 1_000_000
 
 
 def output_room(spent: float, next_in: float) -> int:
@@ -424,8 +415,7 @@ def main() -> int:
                         {"type": "tool_result", "tool_use_id": block.id, "content": text, "is_error": is_error}
                     )
                 new_chars = chars_of(results) + (u.output_tokens or 0) * CHARS_PER_TOKEN
-                blocks = len(message.content) + len(results)
-                if send_room(spent, next_input_usd(cached_tokens, new_chars, blocks), cached_tokens, reserve=True) < MIN_OUTPUT_TOKENS:
+                if send_room(spent, next_input_usd(cached_tokens, new_chars), cached_tokens, reserve=True) < MIN_OUTPUT_TOKENS:
                     # Reading this much would leave too little for the write-up.
                     limited = True
             if limited:
@@ -437,9 +427,7 @@ def main() -> int:
                     print(f"soft cost limit reached at ${spent:.4f}; asking for the review", file=sys.stderr)
                     results.append({"type": "text", "text": LIMIT_NOTE})
                 warnings += 1
-            next_in = next_input_usd(
-                cached_tokens, chars_of(results) + (u.output_tokens or 0) * CHARS_PER_TOKEN, len(message.content) + len(results)
-            )
+            next_in = next_input_usd(cached_tokens, chars_of(results) + (u.output_tokens or 0) * CHARS_PER_TOKEN)
             messages.append({"role": "user", "content": results})
     finally:
         log_usage(turn, usage)

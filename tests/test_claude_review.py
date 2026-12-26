@@ -228,19 +228,38 @@ class CostLimitTests(ReviewCase):
         self.assertEqual(len(client.requests), 4)
         self.assertIn("stopped at its $0.60 cost limit", review)
 
-    def test_a_turn_past_the_cache_look_back_is_priced_as_a_miss(self):
-        self.review(reply("end_turn", text(VERDICT)))
-        self.assertAlmostEqual(self.module.next_input_usd(100_000, 0, blocks_added=18), 0.02)
-        self.assertAlmostEqual(self.module.next_input_usd(100_000, 0, blocks_added=19), 0.50)
-
-    def test_many_calls_on_a_large_prompt_shrink_the_next_reply(self):
-        # 12 calls add 24 blocks, so the 60,000-token prompt may be written to
-        # the cache again ($0.30). Priced as a cache read, the room is 17,000.
-        client, _, _ = self.review(
-            reply("tool_use", *[tool_call(str(n)) for n in range(12)], cache_read=60_000),
-            reply("end_turn", text(VERDICT)),
+    def test_a_turn_of_many_calls_on_a_large_prompt_still_gets_a_review(self):
+        # A run of parallel calls is one cache position, so the 60,000-token
+        # prompt is still read from the cache and the review has room.
+        client, run_tool, review = self.review(
+            reply("tool_use", tool_call("a"), cache_write=60_000),
+            reply("tool_use", text("why"), text("plan"), *[tool_call(str(n)) for n in range(8)],
+                  output=2_000, cache_read=60_000, cache_write=2_000),
+            reply("end_turn", text(VERDICT), output=3_000, cache_read=62_000, cache_write=2_000),
         )
-        self.assertLess(client.max_tokens[1], 7_000)
+        self.assertEqual(run_tool.call_count, 9)
+        self.assertEqual(review, VERDICT + "\n")
+
+    def test_reading_back_a_large_prompt_counts_towards_the_limit(self):
+        # 500,000 cached tokens cost $0.10 to read on each later request.
+        client, _, _ = self.review(
+            reply("tool_use", tool_call("a"), cache_read=500_000), reply("end_turn", text(VERDICT))
+        )
+        self.assertLess(client.max_tokens[1], 8_000)
+
+    def test_no_request_is_sent_for_a_uselessly_short_reply(self):
+        # $0.57 spent leaves room for under 1,500 tokens.
+        client, _, review = self.review(
+            reply("schema_enforcement_failed", tool_call("bad"), output=28_500), reply("end_turn", text(VERDICT))
+        )
+        self.assertEqual(len(client.requests), 1)
+        self.assertIn("stopped at its $0.60 cost limit", review)
+
+    def test_a_cut_file_read_says_which_line_comes_next(self):
+        self.review(reply("end_turn", text(VERDICT)))
+        out = self.module.cut_turn_output("7\tone\n8\ttwo\n9\tthree", 14, "read_file")
+        self.assertTrue(out.startswith("7\tone\n8\ttwo\n[output cut"))
+        self.assertIn("offset=9]", out)
 
     def test_a_schema_failure_at_the_limit_is_not_retried(self):
         client, _, review = self.review(
