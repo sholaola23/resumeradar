@@ -931,7 +931,8 @@ Nice to Have
             // Still waiting for a click on the confirm link: show that, not a blank form.
             if (emailConfirmWait.scan !== lastScanData) {
                 emailWaitText.textContent = `The report from your earlier scan is waiting for you to confirm ${emailConfirmWait.email}.`;
-                emailChangeBtn.textContent = 'Email the newest report instead';
+                emailChangeBtn.textContent = 'Email the newest one';
+                emailDropBtn.hidden = false;
             }
             showEmailStep('wait');
             return;
@@ -961,6 +962,14 @@ Nice to Have
         if (emailConfirmWait && emailConfirmWait.scan === lastScanData) stopConfirmWait();
         showEmailStep('form');
         emailInput.focus();
+    });
+
+    // Only for a request from an earlier scan: it may have gone to a mistyped address.
+    const emailDropBtn = document.getElementById('emailDropBtn');
+    emailDropBtn.addEventListener('click', () => {
+        stopConfirmWait();
+        closeModal();
+        showToast('The report from your earlier scan will not be sent.');
     });
 
     // Close modal on backdrop click
@@ -1089,6 +1098,7 @@ Nice to Have
         emailConfirmWait = { email, scan, timer: null, until: now + CONFIRM_WAIT_MS, started: now, busy: false, slow: false };
         emailWaitText.textContent = `We've sent a confirmation link to ${email}. Check your inbox (and spam folder).`;
         emailChangeBtn.textContent = 'Use a different address';
+        emailDropBtn.hidden = true;
         showEmailStep('wait');
         scheduleConfirmCheck();
     }
