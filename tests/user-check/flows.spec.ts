@@ -465,6 +465,26 @@ test.describe('Report: download and email', () => {
     expect((await outbox(page)).filter((m) => /Your ResumeRadar Report/.test(m.subject))).toHaveLength(0);
   });
 
+  test('"Use a different address" still ends the wait if another scan finishes while the box is open', async ({ page }) => {
+    const address = `typo2.${test.info().project.name}@example.com`;
+    await scanPasted(page);
+    let release = () => {};
+    const held = new Promise<void>((done) => { release = done; });
+    await page.route('**/api/scan', async (route) => { await held; await route.continue(); });
+    await page.locator('#demoScanBtn').click();
+    await askForReport(page, address); // on the first report, while the next scan runs
+    release();
+    await expect(page.locator('#scoreHeading')).toContainText('Example');
+    await page.getByRole('button', { name: 'Use a different address' }).click();
+    await page.locator('#cancelModal').click();
+    let asked = 0;
+    page.on('request', (r) => { if (r.url().includes('/api/email-report')) asked += 1; });
+    await confirmNewest(page, address);
+    await page.waitForTimeout(6000); // longer than one 5-second check
+    expect(asked, 'the page stopped asking').toBe(0);
+    expect((await outbox(page)).filter((m) => /Your ResumeRadar Report/.test(m.subject))).toHaveLength(0);
+  });
+
   test('a request from an earlier scan can be cancelled', async ({ page }) => {
     const address = `dropped.${test.info().project.name}@example.com`;
     await scanPasted(page);
