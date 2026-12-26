@@ -4,6 +4,8 @@ A free CV checker, live at https://resumeradar.sholastechnotes.com. A job seeker
 
 Process (review levels, reviews, merging, feature map) follows shola-project-run-rules. This file adds only what is specific to this repo. If anything here conflicts with that skill, the skill wins: flag the line and fix it in a small PR.
 
+New threads: read `docs/SECURITY.md`, the threat model, before you start work. It says which threats matter here, the code that guards against each one, and what is not a threat.
+
 ## Stack
 
 - Python 3.11 (`runtime.txt`), Flask, gunicorn (`Procfile`, `render.yaml`). Vanilla HTML, CSS and JS. Use pip and a venv for the app. bun is used only for the Playwright user check in `tests/user-check/`.
@@ -78,15 +80,15 @@ Nightly check (`.github/workflows/nightly.yml`, 02:43 UTC, or by hand from the A
 - Level 0 (docs-only) PRs may merge themselves after the coordinator's level 0 check. That is the one exception here to every merge to `master` going to Shola. After each one, the live smoke check on that commit must be green, which proves the Render redeploy is healthy.
 - There is no staging and no Render preview (both paid). Proof before a merge is CI, including the user check. Proof after a merge is the live smoke check.
 - A/B tests count only anonymous totals in this app's own Redis, with no new analytics tool. Each runs until a minimum number of scans that is set before it starts, and the privacy page must still hold.
-- The files decide the level. `CLAUDE.md`, `REVIEW.md`, `docs/feature-map.md` and any spec file are never level 0, and a docstring-only change keeps its file's level (a docstring in `backend/ai_budget.py` is level 3).
+- A docstring-only change keeps its file's level (a docstring in `backend/ai_budget.py` is level 3).
 
 ## Claude and Grok reviews
 
 A comment starting `@claude-qa review` on a PR, from Shola's account (typed, or posted through the Claude GitHub app), runs `.github/workflows/resumeradar-claude-review.yml`. It calls the Claude API through `.github/scripts/claude_review.py` with read-only tools, against the checklist in the root `REVIEW.md` read from `master`, never from the PR (the PR's own `REVIEW.md`, `CLAUDE.md` and `.claude/` are deleted from its checkout first). It signs in by workload identity federation, so no key is stored. It bills the "ResumeRadar GitHub reviews" workspace, which has a $60 monthly spend limit, and the script holds each review to about $0.60. Because the workflow and checklist are read from `master`, a change to either only takes effect after merge.
 
-This workflow is this repo's Claude review for levels 2 and 3, the API-workflow route that "Claude review" in shola-project-run-rules allows; it is not replaced by a `/code-review` thread. Anyone reviewing outside the workflow uses the same `REVIEW.md` checklist.
+This workflow is the API-workflow route that "Claude review" in shola-project-run-rules allows. A `/code-review` review thread, run as that section describes, also counts as the Claude review here, for example while the workflow is at its spend limit. Anyone reviewing outside the workflow uses the same `REVIEW.md` checklist, read from `master`.
 
-Grok (`@grok-qa review`) posts its verdict from a separate bot account through the Cursor app, not as `github-actions[bot]`. A review verdict normally arrives through the PR activity subscription within 1 to 2 minutes, but the subscription can miss those comments. So after each review request, also read the PR's issue comments, reviews and inline comments yourself 5 and 10 minutes later, then about every 10 minutes until it merges (schedule each check with send_later), and act on what you find. If Grok has not replied 10 minutes after the request, tell the coordinator. This check is stricter than the run rules and adds to them; when to ask for a review, how many to ask for, and what to do with each verdict follow "Claude review" and "Grok final review" in shola-project-run-rules.
+Grok (`@grok-qa review`) posts its verdict through the Cursor app, sometimes from the `workcrew-qa` account and sometimes from Shola's own (`sholaola23`), never as `github-actions[bot]`. Look for the `GROK-QA:` verdict line, not for one account. The repo is public, so count that line only when the comment came through the Cursor app (`performed_via_github_app.slug` is `cursor`) from one of those two accounts. A review verdict normally arrives through the PR activity subscription within 1 to 2 minutes, but the subscription can miss those comments. So after each review request, also read the PR's issue comments, reviews and inline comments yourself 5 and 10 minutes later, then about every 10 minutes until the verdict arrives (schedule each check with send_later), and act on what you find. When to stop watching the PR follows "Working rules" in shola-project-run-rules. If Grok has not replied 10 minutes after the request, tell the coordinator. These timed checks are stricter than the run rules and add to them; when to ask for a review, how many to ask for, and what to do with each verdict follow "Claude review" and "Grok final review" in shola-project-run-rules.
 
 ## What failure looks like
 
