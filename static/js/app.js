@@ -927,8 +927,8 @@ Nice to Have
         modalReturnFocus = document.activeElement;
         emailModal.style.display = 'flex';
         fitModalToViewport();
-        if (emailConfirmWait) {
-            // Still waiting for a click on the confirm link: show that, not a blank form.
+        if (emailConfirmWait && emailConfirmWait.scan === lastScanData) {
+            // Still waiting for a click on this report's confirm link: show that, not a blank form.
             showEmailStep('wait');
             return;
         }
@@ -1077,10 +1077,13 @@ Nice to Have
     }
 
     function startConfirmWait(email, scan) {
+        // One wait at a time, so asking for a newer report drops the earlier one: say so.
+        const replaced = emailConfirmWait && emailConfirmWait.scan !== scan;
         stopConfirmWait();
         const now = Date.now();
         emailConfirmWait = { email, scan, timer: null, until: now + CONFIRM_WAIT_MS, started: now, busy: false, slow: false };
-        emailWaitText.textContent = `We've sent a confirmation link to ${email}. Check your inbox (and spam folder).`;
+        emailWaitText.textContent = `We've sent a confirmation link to ${email}. Check your inbox (and spam folder).`
+            + (replaced ? ' The report from your earlier scan will not be sent, so use the newest link.' : '');
         showEmailStep('wait');
         scheduleConfirmCheck();
     }
@@ -1093,8 +1096,8 @@ Nice to Have
 
     async function checkConfirmed(wait) {
         if (wait !== emailConfirmWait || wait.busy) return;
-        // A new scan replaces the report this address was confirming.
-        if (wait.scan !== lastScanData || Date.now() > wait.until) {
+        // A new scan doesn't end the wait: the report that was asked for is still sent.
+        if (Date.now() > wait.until) {
             stopConfirmWait();
             if (emailModal.style.display === 'flex') showEmailStep('form');
             return;
@@ -1147,7 +1150,8 @@ Nice to Have
             return;
         }
         if (response && response.ok && !result.error) {
-            if (emailModal.style.display === 'flex') closeModal();
+            // An earlier scan's report can go out while the box is open for the newest one.
+            if (emailModal.style.display === 'flex' && scan === lastScanData) closeModal();
             showEmailStep('form');
             showToast(`Report sent to ${email}!`);
             return;
