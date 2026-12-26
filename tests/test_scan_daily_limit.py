@@ -9,7 +9,9 @@ import os
 import shutil
 import sys
 import tempfile
+import threading
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from unittest.mock import patch
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -139,6 +141,59 @@ class ScanDailyLimitTest(unittest.TestCase):
                     key = ai_ratelimit.check_and_increment(tool, VISITOR)
                     self.assertTrue(most - 5 <= self.redis.ttl(key) <= most, (tool, self.redis.ttl(key)))
         self.assertEqual(self.redis.get(key), '2')
+
+    def test_giving_a_go_back_as_the_counter_expires_does_not_recreate_it(self):
+        real = self.redis
+
+        class ExpiresAfterRead:
+            # The counter's own expiry lands just after anything reads it.
+            def __getattr__(self, name):
+                return getattr(real, name)
+
+            def get(self, key):
+                value = real.get(key)
+                real.delete(key)
+                return value
+
+        for tool in ('scan', 'cover_letter'):
+            for name, client in (('after a read', ExpiresAfterRead()), ('before the give-back', real)):
+                with self.subTest(tool=tool, expires=name):
+                    key = ai_ratelimit.check_and_increment(tool, VISITOR)
+                    if client is real:
+                        real.delete(key)
+                    ai_ratelimit.init(client)
+                    ai_ratelimit.release(key)
+                    ai_ratelimit.init(real)
+                    self.assertNotEqual(real.ttl(key), -1, 'the counter would never expire')
+
+    def test_giving_back_keeps_the_expiry_and_stops_at_zero(self):
+        key = ai_ratelimit.check_and_increment('scan', VISITOR)
+        for _ in range(3):
+            ai_ratelimit.release(key)
+        self.assertEqual(self.redis.get(key), '0')
+        self.assertTrue(0 < self.redis.ttl(key) <= 86400)
+
+    def test_scans_refused_in_a_burst_do_not_count(self):
+        self._set_used(LIMIT - 1)
+        # All 20 read the counter before any of them adds to it.
+        start = threading.Barrier(20)
+        real = self.redis
+
+        class ReadTogether:
+            def __getattr__(self, name):
+                return getattr(real, name)
+
+            def get(self, key):
+                value = real.get(key)
+                start.wait(10)
+                return value
+
+        ai_ratelimit.init(ReadTogether())
+        with ThreadPoolExecutor(20) as pool:
+            uses = [u for u in pool.map(lambda _: ai_ratelimit.check_and_increment('scan', VISITOR), range(20)) if u]
+        ai_ratelimit.init(real)
+        self.assertEqual(len(uses), 1)
+        self.assertEqual(self._used(), LIMIT)
 
     def test_a_repeat_from_the_cache_is_free_even_past_the_limit(self):
         full = {k: 'x' for k in ai_analyzer._SCAN_KEYS}

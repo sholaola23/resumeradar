@@ -4,7 +4,8 @@ In-handler daily rate limiting for AI tools.
 Replaces static Flask-Limiter decorator limits so that bundle users
 can bypass the daily IP cap while still being subject to burst limits.
 
-Uses atomic INCR + EXPIRE via Redis pipeline to avoid race/TTL bugs.
+Counts with an atomic INCR + EXPIRE pipeline and gives back with a Lua script,
+so a counter never exists without an expiry.
 All date keys use UTC.
 
 Redis key: resumeradar:ratelimit:{tool}:{ip}:{YYYY-MM-DD-UTC}
@@ -33,9 +34,9 @@ _RL_PREFIX = "resumeradar:ratelimit:"
 # a scan still returns in full, without the AI advice. A scan of ordinary
 # English text costs about 2 cents and at most about 4, so 50 is about $1 and
 # at most about $2 of the $5 day: below the $3 point where everyone drops to
-# the economy model. It is also more than twice what the whole site used on a
-# normal day in Dec 2026, which leaves room for a campus or mobile network
-# behind one address.
+# the economy model. Other text can cost more; ai_budget's cap is the guarantee.
+# It is also more than twice what the whole site used on a normal day in Dec
+# 2026, which leaves room for a campus or mobile network behind one address.
 DAILY_LIMITS = {
     "scan": 50,
     "cover_letter": 5,
@@ -107,11 +108,22 @@ def check_and_increment(tool_name, ip_address):
         # After increment, check if we just crossed the limit
         new_count = results[0]  # INCR returns the new value
         if new_count > limit:
+            release(key)  # refused, so it doesn't count
             return False
 
         return key
     except Exception:
         return True  # Fail-open
+
+
+# One step, because a key can expire between a separate read and DECR, and DECR
+# would then recreate it, visitor address and all, with no expiry.
+_RELEASE_SCRIPT = """
+if tonumber(redis.call('GET', KEYS[1]) or '0') > 0 then
+  return redis.call('DECR', KEYS[1])
+end
+return 0
+"""
 
 
 def release(use):
@@ -127,9 +139,7 @@ def release(use):
     try:
         if not _redis or not isinstance(use, str):
             return
-        current = _redis.get(use)
-        if current is not None and int(current) > 0:
-            _redis.decr(use)
+        _redis.eval(_RELEASE_SCRIPT, 1, use)
     except Exception:
         pass
 
