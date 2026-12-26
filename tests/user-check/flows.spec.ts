@@ -288,7 +288,9 @@ test.describe('Copy report and rescan', () => {
 
   test('rescan compares with the last scan, and history can be cleared', async ({ page }) => {
     await scanPasted(page);
-    await expect(page.locator('#scanHistoryCard')).toBeHidden(); // one scan: nothing to compare yet
+    await expect(page.locator('#historyList .history-entry')).toHaveCount(1);
+    await expect(page.locator('#historyChart .history-bars')).toHaveCount(0); // one scan: nothing to compare yet
+    await expect(page.locator('#rescanComparison')).toBeHidden();
     await page.locator('#rescanUpdatedBtn').click();
     await expect(page.locator('#rescanHint')).toBeVisible();
     await expect(page.locator('#jobDescription')).toHaveValue(fixtures.job_description);
