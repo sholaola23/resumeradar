@@ -37,7 +37,8 @@ TOOLS = {
 
 
 class _FakeRedis:
-    """Just the calls ai_ratelimit makes: get, and a pipeline of incr + expire."""
+    """Just the calls ai_ratelimit makes: get, a pipeline of incr + expire, and
+    the give-back script (run for real in test_scan_daily_limit)."""
 
     def __init__(self):
         self.store = {}
@@ -45,9 +46,11 @@ class _FakeRedis:
     def get(self, key):
         return self.store.get(key)
 
-    def decr(self, key):
-        self.store[key] = self.store.get(key, 0) - 1
-        return self.store[key]
+    def eval(self, script, numkeys, key):
+        assert script == ai_ratelimit._RELEASE_SCRIPT and numkeys == 1
+        if self.store.get(key, 0) > 0:
+            self.store[key] -= 1
+        return self.store.get(key, 0)
 
     def pipeline(self, transaction=True):
         return _FakePipe(self)

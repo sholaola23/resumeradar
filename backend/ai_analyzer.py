@@ -13,6 +13,7 @@ from backend import log_safe
 from backend.keyword_engine import display_keyword
 from backend import ai_budget
 from backend import ai_metrics
+from backend import ai_ratelimit
 from backend.score_format import whole_percent
 
 # Both gates run Sonnet 5 — cheaper AND stronger than Sonnet 4.6
@@ -36,7 +37,8 @@ NO_THINKING = {"thinking": {"type": "disabled"}}
 # changes, so answers written for the old prompt are not reused. The prompt
 # includes analyze_requirements output (priorities, excluded terms) from
 # keyword_engine, so a change there needs a new suffix too.
-SCAN_CACHE_TOOL = "scan_suggestions:v3"  # v2: trustworthy score (PR 90); v3: "not required" terms left out
+# v2: trustworthy score (PR 90); v3: "not required" terms left out; v4: prompt items kept short
+SCAN_CACHE_TOOL = "scan_suggestions:v4"
 # Set on a writing tool's result when it came from the 1-hour cache, so the
 # route can hand back the visitor's daily go (no Claude call was made). The
 # route removes it before replying.
@@ -102,7 +104,41 @@ def _recommendation_context(results):
     return filtered, excluded
 
 
-def get_ai_suggestions(resume_text, job_description, keyword_results, clinic=False, role=None):
+# Every part of the scan prompt has a length limit, so its cost has one too.
+_PROMPT_ITEM_CHARS = 300
+_PROMPT_OPTIONS = 10
+_PROMPT_EXCLUDED_TERMS = 60
+
+
+def _clip_around(text, term):
+    """At most _PROMPT_ITEM_CHARS of text, keeping the part that names term."""
+    if len(text) <= _PROMPT_ITEM_CHARS:
+        return text
+    found = max(text.lower().find((term or "").lower()), 0)
+    start = min(max(found - _PROMPT_ITEM_CHARS // 2, 0), len(text) - _PROMPT_ITEM_CHARS)
+    clipped = text[start:start + _PROMPT_ITEM_CHARS]
+    return ("…" if start else "") + clipped + ("…" if start + _PROMPT_ITEM_CHARS < len(text) else "")
+
+
+def _prompt_priorities(priorities):
+    """The top priorities for the prompt, each kept short. The report shows
+    them in full. Items of ordinary length are unchanged."""
+    return [{**item,
+             "reason": _clip_around(item["reason"], item["keyword"]),
+             "suggestion": _clip_around(item["suggestion"], item["display"]),
+             "one_of": item["one_of"][:_PROMPT_OPTIONS]}
+            for item in priorities[:8]]
+
+
+def _scan_limit_note():
+    """Shown on the results page when a visitor is past the daily scan limit."""
+    return (f"AI suggestions cover {ai_ratelimit.DAILY_LIMITS['scan']} scans a day from one internet connection, "
+            "which everyone on the same network shares. Today's have been used, so this report has no AI rewrite "
+            "advice. Everything else in this report works without AI and is complete. "
+            "Scan again tomorrow if you want AI advice too.")
+
+
+def get_ai_suggestions(resume_text, job_description, keyword_results, clinic=False, role=None, visitor=None):
     """
     Use Claude API to generate intelligent, personalized resume suggestions.
 
@@ -113,6 +149,9 @@ def get_ai_suggestions(resume_text, job_description, keyword_results, clinic=Fal
         clinic: a clinic-mode scan (backend/clinic.py): no cache, and the
             spend comes from the clinic pool, not the public budget
         role: clinic only, the target role the visitor chose (free text)
+        visitor: public scans only, app._client_ip(). Each Claude call uses
+            one of the visitor's daily goes; past the limit the scan gets
+            rule-based suggestions. Clinic mode has its own device limits.
 
     Returns:
         dict with AI-generated suggestions
@@ -132,6 +171,15 @@ def get_ai_suggestions(resume_text, job_description, keyword_results, clinic=Fal
         if cached is not None:
             return cached
     budget_pool = ai_budget.CLINIC if clinic else ai_budget.PUBLIC
+
+    use = None
+    if visitor and not clinic:
+        use = ai_ratelimit.check_and_increment("scan", visitor)
+        if not use:
+            ai_metrics.record_rate_reject(ai_metrics.TOOL_SCAN)
+            fallback = _get_fallback_suggestions(keyword_results)
+            fallback["limit_note"] = _scan_limit_note()
+            return fallback
 
     # Free tier degrades in tiers: past FREE_ECONOMY_THRESHOLD of the daily
     # cost budget, drop from Sonnet to the economy model; past the hard cap,
@@ -180,9 +228,9 @@ KEYWORD ANALYSIS RESULTS:
 - Missing Certifications: {', '.join(missing_certs[:5]) if missing_certs else 'None'}
 
 SCORE RULE: {score_rule} This is not an employer score or a prediction of suitability, ranking, or interviews. Never infer missing experience from missing wording alone.
-PRIORITIZED REQUIREMENTS: {json.dumps(priorities[:8])}
+PRIORITIZED REQUIREMENTS: {json.dumps(_prompt_priorities(priorities))}
 Use these source-grounded priorities instead of alphabetically choosing tools. Respect required versus preferred criteria and alternative tools. Do not recommend a missing alternative when an accepted tool is already demonstrated.
-EXCLUDED TERMS: {json.dumps(excluded_terms)}. These are satisfied alternatives or lack actionable requirement evidence. Do not describe them as required gaps anywhere, including the summary, quick wins, or keyword suggestions.
+EXCLUDED TERMS: {json.dumps(excluded_terms[:_PROMPT_EXCLUDED_TERMS])}. These are satisfied alternatives or lack actionable requirement evidence. Do not describe them as required gaps anywhere, including the summary, quick wins, or keyword suggestions.
 WORDING: Call the document a "CV", not a "resume", and use UK spelling. Write tool and product names with their usual capitalisation (CDN, PostgreSQL).
 TRUTHFULNESS: Never add skills, metrics, or years of experience. Ask the user to supply real evidence; any suggested claim must be conditional on their actual experience. Do not suggest "seniority framing" to conceal an experience shortfall.{role_line}
 
@@ -238,6 +286,7 @@ Limit: max 3 strengths, max 3 critical_improvements, max 4 keyword_suggestions, 
             pool=budget_pool,
         )
         if message is None:
+            ai_ratelimit.release(use)
             fallback = _get_fallback_suggestions(keyword_results)
             fallback["api_error"] = "AI analysis temporarily unavailable. Showing rule-based suggestions."
             if clinic:
@@ -335,6 +384,9 @@ Limit: max 3 strengths, max 3 critical_improvements, max 4 keyword_suggestions, 
 
     except Exception as e:
         print(f"Claude API error: {log_safe.describe(e)}")
+        # A timeout or dropped connection may still be billed, so it keeps the go.
+        if ai_budget.turned_away_unbilled(e):
+            ai_ratelimit.release(use)
 
         # Return fallback suggestions if API fails
         fallback = _get_fallback_suggestions(keyword_results)

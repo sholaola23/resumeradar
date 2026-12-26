@@ -1436,9 +1436,16 @@ Nice to Have
         // this job" card word for word, so hide this card and say why.
         const aiResting = !!suggestions && typeof suggestions === 'object' && !suggestions.ai_powered;
         const restNote = document.getElementById('aiRestNote');
-        if (restNote) restNote.hidden = !aiResting;
+        // Past the visitor's daily scan limit the server sends its own note.
+        const limitNote = (aiResting && suggestions.limit_note) || '';
+        if (restNote) {
+            restNote.dataset.defaultText = restNote.dataset.defaultText || restNote.textContent;
+            restNote.textContent = limitNote || restNote.dataset.defaultText;
+            restNote.hidden = !aiResting;
+        }
         const letterNote = document.getElementById('coverLetterAiNote');
-        if (letterNote) letterNote.hidden = !aiResting;
+        // The letter writer has its own limit, so it still works then.
+        if (letterNote) letterNote.hidden = !aiResting || !!limitNote;
         if (!suggestions || aiResting) {
             card.style.display = 'none';
             return;
