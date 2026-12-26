@@ -1256,6 +1256,10 @@ Nice to Have
             if (sessionStorage.getItem('resumeradar_ref')) trackOncePerScan('referred_scan_completed');
         } catch (e) { /* optional aggregate count */ }
 
+        // Older saved scans first, so they can be cleared even if a step below fails.
+        document.getElementById('deepResults').style.display = 'block';
+        renderScanHistory();
+
         // ===== FREE TIER =====
         // 1. Score
         renderScore(data);
@@ -1317,9 +1321,6 @@ Nice to Have
         // Show deep results container
         deepContainer.style.display = 'block';
 
-        // Scan history first: if a later step fails, saved scans can still be cleared
-        renderScanHistory();
-
         // Category Breakdown
         renderCategories(data.category_scores);
 
@@ -1347,6 +1348,10 @@ Nice to Have
 
         // ATS Formatting
         renderATSFormatting(data.ats_formatting);
+
+
+        // Scan History
+        renderScanHistory();
 
         trackOncePerScan('deep_results_unlocked');
     }
@@ -2225,7 +2230,7 @@ Nice to Have
 
         const history = getScanHistory();
 
-        // Show the card from one saved scan, so "Clear history" is always there to use.
+        // Show the card from one saved scan, so that scan can be cleared.
         if (history.length === 0) {
             card.style.display = 'none';
             return;

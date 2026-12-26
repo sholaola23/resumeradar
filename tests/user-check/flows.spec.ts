@@ -394,14 +394,17 @@ test.describe('Clear scan history', () => {
       await expect(page.locator('#scanHistoryCard')).toBeHidden();
     }
     // One good scan, then a failed one after a reload: only the good one is kept, and it can be cleared.
-    odd = {};
-    await scanPasted(page);
-    expect(await saved()).toBe(1);
-    odd = { strengths: 'Good with data' };
-    await scanFails();
-    expect(await saved()).toBe(1);
-    await page.locator('#clearHistoryBtn').click();
-    expect(await saved()).toBe(0);
+    // The first reply fails in the last part of the report, the second near the top.
+    for (const bad of [{ strengths: 'Good with data' }, { quick_wins: [null] }]) {
+      odd = {};
+      await scanPasted(page);
+      await expect(page.locator('#historyList .history-entry')).toHaveCount(1);
+      odd = bad;
+      await scanFails();
+      expect(await saved()).toBe(1);
+      await page.locator('#clearHistoryBtn').click();
+      expect(await saved()).toBe(0);
+    }
   });
 
   // Issue #121: both buttons redraw the results, which used to save the scan again.
