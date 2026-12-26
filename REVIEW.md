@@ -19,7 +19,7 @@ Each item has a **Trigger** you can see in the list of changed files or the diff
 
 Run only the items whose trigger matches the diff. Items marked **Always** run on every change. If a change clearly carries an item's risk but misses its trigger by wording, run it and say so under "Checked:".
 
-A miss found later becomes a new item in its own small PR, with its source.
+A kind of miss found on two PRs becomes a new item in its own small PR, with those PRs as its source. One miss on its own doesn't add an item.
 
 ## Checklist
 
@@ -97,7 +97,7 @@ A miss found later becomes a new item in its own small PR, with its source.
 
 ## Not a finding
 
-- Style, naming or tidying, and older wording the change didn't touch.
+- Style, naming or tidying, and older wording the change didn't touch, unless that wording tells users something untrue.
 - "resume" where it is part of an existing page URL, title or the product name.
 - The builder's code still being in the repo (`backend/cv_builder.py`, `cv_*_generator.py`, `bundle_credits.py`, `stripe_utils.py`, `paystack_utils.py`, and the old Stripe and Paystack names in `render.yaml`). It stays switched off, not deleted.
 - The 429 "Daily limit reached" message and the "temporarily unavailable due to high demand" message. These are the limits working.
@@ -135,10 +135,10 @@ For each candidate finding, start a fresh foreground subagent with only the PR t
 
 ### Step 3: rank and write
 
-- **BLOCKING**: shown by evidence you can point to: a failing check, or a line in the diff that is itself wrong (a payment path left open, CV text logged, a secret, a weakened guard). Quote the line.
+- **BLOCKING**: shown by evidence you can point to: a failing check, or a line in the diff that is itself wrong (a payment path left open, CV text logged, a secret, a weakened guard). Quote the line. A wrong result for users, or a privacy or security fault, is BLOCKING even if `master` already has it: quote the line in `pr-head/` and add "already on master".
 - **SUSPECTED**: a bug you reasoned about but can't show from one line. Give the exact test that would prove it. Always report a suspected payment path or CV leak, however narrow; it holds the merge until a test settles it.
 - **NIT**: worth fixing, not blocking. At most five.
-- **PRE-EXISTING**: a real bug this change didn't introduce. Report it; it never blocks.
+- **PRE-EXISTING**: any other real bug this change didn't introduce. Report it; it doesn't block.
 
 Name the item ID and the class of bug, so every instance gets fixed.
 
