@@ -19,7 +19,7 @@ Environment:
   ANTHROPIC_SERVICE_ACCOUNT_ID, ANTHROPIC_WORKSPACE_ID  Console identifiers
   ACTIONS_ID_TOKEN_REQUEST_URL, ACTIONS_ID_TOKEN_REQUEST_TOKEN  set by GitHub
   PR, BASE, HEAD  pull request number and commits
-  SKILL  path to the review checklist (from the default branch)
+  CHECKLIST  path to the review checklist, REVIEW.md (from the default branch)
   REVIEW_OUT  where to write the review text
 """
 
@@ -199,13 +199,8 @@ def run_tool(name: str, args: dict) -> tuple[str, bool]:
     return out, False
 
 
-def load_skill(path: str) -> str:
-    text = Path(path).read_text(encoding="utf-8")
-    if text.startswith("---"):
-        end = text.find("\n---", 3)
-        if end != -1:
-            text = text[end + 4 :]
-    return text.strip()
+def load_checklist(path: str) -> str:
+    return Path(path).read_text(encoding="utf-8").strip()
 
 
 def main() -> int:
@@ -221,7 +216,7 @@ def main() -> int:
         ),
         timeout=900,
     )
-    system = load_skill(os.environ["SKILL"]) + "\n\n" + RUNTIME_NOTE
+    system = load_checklist(os.environ["CHECKLIST"]) + "\n\n" + RUNTIME_NOTE
     messages = [
         {
             "role": "user",
