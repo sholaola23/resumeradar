@@ -956,7 +956,9 @@ Nice to Have
     cancelModalBtn.addEventListener('click', closeModal);
     const emailChangeBtn = document.getElementById('emailChangeBtn');
     emailChangeBtn.addEventListener('click', () => {
-        stopConfirmWait();
+        // A mistyped address must not get the report, so that wait ends now. A request
+        // from an earlier scan is kept until the newer one replaces it (startConfirmWait).
+        if (emailConfirmWait && emailConfirmWait.scan === lastScanData) stopConfirmWait();
         showEmailStep('form');
         emailInput.focus();
     });

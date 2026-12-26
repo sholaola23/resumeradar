@@ -329,12 +329,6 @@ Include the job title, requirements, responsibilities, qualifications and everyt
                     <p class="share-status" data-share-status role="status"></p>
                 </div>
 
-                <!-- Toast notification -->
-                <div class="toast" id="toast" style="display: none;">
-                    <span class="toast-icon" aria-hidden="true">✓</span>
-                    <span class="toast-message" id="toastMessage"></span>
-                </div>
-
                 <!-- Jump menu (links to hidden sections are hidden by JS) -->
                 <nav class="results-jump" id="resultsJump" aria-label="Report sections">
                     <a href="#scoreCard">Score</a>
@@ -686,6 +680,11 @@ Include the job title, requirements, responsibilities, qualifications and everyt
         </div>
     </section>
 
+    <!-- Outside the results, so a message still shows while the form is on screen. -->
+    <div class="toast" id="toast" style="display: none;">
+        <span class="toast-icon" aria-hidden="true">✓</span>
+        <span class="toast-message" id="toastMessage"></span>
+    </div>
     <!-- Screen readers hear each toast through this; the toast itself is visual only. -->
     <div class="sr-only" id="toastLive" role="status" aria-live="polite"></div>
 

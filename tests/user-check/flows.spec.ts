@@ -433,6 +433,50 @@ test.describe('Report: download and email', () => {
     expect(reports[0].subject).toContain(score); // the report that was asked for
   });
 
+  test('starting on the newest report then cancelling keeps the earlier request', async ({ page }) => {
+    const address = `kept.${test.info().project.name}@example.com`;
+    await scanPasted(page);
+    await askForReport(page, address);
+    await page.locator('#closeModal').click();
+    await page.locator('#rescanUpdatedBtn').click();
+    await page.locator('#demoScanBtn').click();
+    await expect(page.locator('#exampleNote')).toBeVisible();
+    await page.locator('#emailReportBtn').click();
+    await page.getByRole('button', { name: 'Email the newest report instead' }).click();
+    await page.locator('#cancelModal').click();
+    await page.locator('#emailReportBtn').click();
+    await expect(page.locator('#emailWaitText')).toContainText(`waiting for you to confirm ${address}`);
+    await page.locator('#closeModal').click();
+    await confirmNewest(page, address);
+    await expect(page.locator('#toast')).toContainText(`The report from your earlier scan was sent to ${address}.`, { timeout: 20_000 });
+  });
+
+  test('"Use a different address" ends the wait, so a mistyped address never gets the report', async ({ page }) => {
+    const address = `typo.${test.info().project.name}@example.com`;
+    await scanPasted(page);
+    await askForReport(page, address);
+    await page.locator('#emailChangeBtn').click();
+    await page.locator('#cancelModal').click();
+    let asked = 0;
+    page.on('request', (r) => { if (r.url().includes('/api/email-report')) asked += 1; });
+    await confirmNewest(page, address);
+    await page.waitForTimeout(6000); // longer than one 5-second check
+    expect(asked, 'the page stopped asking').toBe(0);
+    expect((await outbox(page)).filter((m) => /Your ResumeRadar Report/.test(m.subject))).toHaveLength(0);
+  });
+
+  test('the sent message shows while the form is on screen', async ({ page }) => {
+    const address = `form.${test.info().project.name}@example.com`;
+    await scanPasted(page);
+    await askForReport(page, address);
+    await page.locator('#closeModal').click();
+    await page.locator('#rescanUpdatedBtn').click();
+    await expect(page.locator('#results')).toBeHidden();
+    await confirmNewest(page, address);
+    await expect(page.locator('#toast')).toBeVisible({ timeout: 20_000 });
+    await expect(page.locator('#toast')).toContainText(`Report sent to ${address}!`);
+  });
+
   test('an earlier report that fails to send says so', async ({ page, guard }) => {
     guard.allowConsole.push(/status of 500/);
     const address = `failed.${test.info().project.name}@example.com`;
