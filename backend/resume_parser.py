@@ -3,7 +3,6 @@ Resume Parser Module
 Handles extraction of text from PDF, DOCX, and plain text resumes.
 """
 
-import os
 import re
 import time
 import zipfile
