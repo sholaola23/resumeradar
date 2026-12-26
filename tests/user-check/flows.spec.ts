@@ -197,6 +197,23 @@ test.describe('Cover letter', () => {
       .toHaveText('Daily limit reached (5 per day). Try again tomorrow.');
     await checkPage(page, 'cover letter daily limit');
   });
+
+  test('a job description made too long after the scan gets a clear message', async ({ page, guard }) => {
+    guard.allowConsole.push(/status of 400/);
+    await scanPasted(page);
+    await page.evaluate((text) => {
+      (document.getElementById('jobDescription') as HTMLTextAreaElement).value = text;
+    }, 'Python and SQL required. '.repeat(1000));
+    const button = page.locator('#generateCoverLetterBtn');
+    await button.scrollIntoViewIfNeeded();
+    const call = page.waitForResponse(isApi('/api/generate/cover-letter'));
+    await button.click();
+    expect((await call).status()).toBe(400);
+    await expect(page.locator('#coverLetterError'))
+      .toHaveText('The job description is too long. Please paste just the job advert (up to 20,000 characters).');
+    await expect(button).toBeEnabled();
+    await checkPage(page, 'cover letter text too long');
+  });
 });
 
 test.describe('Bullet and summary tools (off with the builder)', () => {
@@ -255,6 +272,36 @@ test.describe('Report: download and email', () => {
     expect(report, 'report email in the fake outbox').toBeTruthy();
     expect(report.attachments).toEqual(['ResumeRadar_Report.pdf']);
     expect(report.html).toContain('AI suggestions');
+  });
+});
+
+test.describe('Copy report and rescan', () => {
+  test('copy the report as text', async ({ page }) => {
+    await scanPasted(page);
+    await page.locator('#copyReportBtn').click();
+    await expect(page.locator('#toastMessage')).toContainText('Report copied');
+    const text = await page.evaluate(() => navigator.clipboard.readText());
+    const score = /MATCH ESTIMATE: (\d+%)/.exec(text)?.[1];
+    expect(score, 'score in the copied report').toBeTruthy();
+    await expect(page.locator('#scoreNumber')).toHaveText(score!); // the page counts up to it
+  });
+
+  test('rescan compares with the last scan, and history can be cleared', async ({ page }) => {
+    await scanPasted(page);
+    await expect(page.locator('#scanHistoryCard')).toBeHidden(); // one scan: nothing to compare yet
+    await page.locator('#rescanUpdatedBtn').click();
+    await expect(page.locator('#rescanHint')).toBeVisible();
+    await expect(page.locator('#jobDescription')).toHaveValue(fixtures.job_description);
+    // A CV with the keywords gone must score lower for the same job.
+    await page.locator('#resumeText').fill('Jordan Example\njordan@example.com\nExperience\nShop assistant, 2020 to 2024\n- Served customers at the till and kept the shop floor tidy every day');
+    await page.locator('#scanBtn').click();
+    await expect(page.locator('#rescanComparison')).toBeVisible();
+    await expect(page.locator('#rescanComparison')).toContainText('Keyword coverage decreased by');
+    await expect(page.locator('#historyList .history-entry')).toHaveCount(2);
+    await checkPage(page, 'rescan comparison');
+    await page.locator('#clearHistoryBtn').click();
+    await expect(page.locator('#scanHistoryCard')).toBeHidden();
+    expect(await page.evaluate(() => JSON.stringify(localStorage))).not.toContain('jdSnippet');
   });
 });
 
