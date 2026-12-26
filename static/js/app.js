@@ -1266,6 +1266,9 @@ Nice to Have
         // 3. Quick Wins
         renderQuickWins(data);
 
+        // Save here, once per scan: renderDeepResults also runs on later clicks,
+        // and saving there would undo "Clear history" (#121).
+        saveScanToHistory(data);
         renderDeepResults(data);
         if (!isSubscribed() && !gateSkipped()) showInlineGate();
         // Lets feedback.js reset the "Was this useful?" card for each new report.
@@ -1342,7 +1345,6 @@ Nice to Have
 
 
         // Scan History
-        saveScanToHistory(data);
         renderScanHistory();
 
         trackOncePerScan('deep_results_unlocked');
@@ -2222,8 +2224,8 @@ Nice to Have
 
         const history = getScanHistory();
 
-        if (history.length < 2) {
-            // Need at least 2 scans to show progress
+        // Show the card from one saved scan, so "Clear history" is always there to use.
+        if (history.length === 0) {
             card.style.display = 'none';
             return;
         }
@@ -2236,7 +2238,7 @@ Nice to Have
         const maxScore = 100;
         chart.innerHTML = `
             <p class="history-chart-title">This job: ${escapeHtml(ResumeRadarScan.jobTitle(latest.jdSnippet))}</p>
-            <div class="history-bars">
+            ${chartData.length < 2 ? '' : `<div class="history-bars">
                 ${chartData.map((entry, i) => {
                     const height = Math.max(4, (entry.score / maxScore) * 100);
                     let barColor = entry.score >= 75 ? 'var(--success)' : entry.score >= 50 ? 'var(--warning)' : 'var(--danger)';
@@ -2248,7 +2250,7 @@ Nice to Have
                         </div>
                     `;
                 }).join('')}
-            </div>
+            </div>`}
             ${_trendIndicator(chartData)}
         `;
 
