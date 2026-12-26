@@ -339,12 +339,14 @@ def _get_base_url():
     return request.host_url.rstrip('/')
 
 
-# Input size ceilings for /api/scan. The keyword engine's cost grows with
+# Input size ceilings for /api/scan, the cover letter and the clinic. The keyword engine's cost grows with
 # text length (measured ~18s of CPU per MB), and the 5MB body cap alone let
 # one request hold a worker for ~90s. Real CVs and job adverts are a small
 # fraction of these limits: a long six-page CV is about 25,000 characters.
 MAX_JOB_DESCRIPTION_CHARS = 20_000
 MAX_RESUME_CHARS = 50_000
+JOB_DESCRIPTION_TOO_LONG_MESSAGE = f"The job description is too long. Please paste just the job advert (up to {MAX_JOB_DESCRIPTION_CHARS:,} characters)."
+RESUME_TEXT_TOO_LONG_MESSAGE = f"Your CV text is too long. Please paste just your CV (up to {MAX_RESUME_CHARS:,} characters)."
 
 
 def allowed_file(filename):
@@ -632,14 +634,14 @@ def scan_resume():
             return jsonify({"error": "The job description seems too short. Please paste the full job description."}), 400
 
         if len(job_description) > MAX_JOB_DESCRIPTION_CHARS:
-            return jsonify({"error": f"The job description is too long. Please paste just the job advert (up to {MAX_JOB_DESCRIPTION_CHARS:,} characters)."}), 400
+            return jsonify({"error": JOB_DESCRIPTION_TOO_LONG_MESSAGE}), 400
 
         # 2. Get the resume (file upload or pasted text)
         resume_text = request.form.get('resume_text', '').strip()
         resume_file = request.files.get('resume_file')
 
         if not (resume_file and resume_file.filename) and len(resume_text) > MAX_RESUME_CHARS:
-            return jsonify({"error": f"Your CV text is too long. Please paste just your CV (up to {MAX_RESUME_CHARS:,} characters)."}), 400
+            return jsonify({"error": RESUME_TEXT_TOO_LONG_MESSAGE}), 400
 
         file_path = None
         file_type = None
@@ -804,6 +806,14 @@ def generate_cover_letter_endpoint():
 
         if not job_description or len(job_description.split()) < 10:
             return jsonify({"error": "Please provide a full job description."}), 400
+
+        # Same limits as /api/scan. Checked before the bundle credit and the
+        # daily allowance, so a refused request uses up neither.
+        if len(job_description) > MAX_JOB_DESCRIPTION_CHARS:
+            return jsonify({"error": JOB_DESCRIPTION_TOO_LONG_MESSAGE}), 400
+
+        if len(resume_text) > MAX_RESUME_CHARS:
+            return jsonify({"error": RESUME_TEXT_TOO_LONG_MESSAGE}), 400
 
         # In-handler daily rate limit with bundle override (H6, H7)
         bundle_token = (data.get('bundle_token') or '').strip()

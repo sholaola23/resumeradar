@@ -221,6 +221,23 @@ test.describe('Cover letter', () => {
       .toHaveText('Daily limit reached (5 per day). Try again tomorrow.');
     await checkPage(page, 'cover letter daily limit');
   });
+
+  test('a job description made too long after the scan gets a clear message', async ({ page, guard }) => {
+    guard.allowConsole.push(/status of 400/);
+    await scanPasted(page);
+    await page.evaluate((text) => {
+      (document.getElementById('jobDescription') as HTMLTextAreaElement).value = text;
+    }, 'Python and SQL required. '.repeat(1000));
+    const button = page.locator('#generateCoverLetterBtn');
+    await button.scrollIntoViewIfNeeded();
+    const call = page.waitForResponse(isApi('/api/generate/cover-letter'));
+    await button.click();
+    expect((await call).status()).toBe(400);
+    await expect(page.locator('#coverLetterError'))
+      .toHaveText('The job description is too long. Please paste just the job advert (up to 20,000 characters).');
+    await expect(button).toBeEnabled();
+    await checkPage(page, 'cover letter text too long');
+  });
 });
 
 test.describe('Bullet and summary tools (off with the builder)', () => {
