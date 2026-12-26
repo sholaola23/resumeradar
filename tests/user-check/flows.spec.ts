@@ -421,31 +421,49 @@ test.describe('Report: download and email', () => {
     await page.locator('#demoScanBtn').click();
     await expect(page.locator('#exampleNote')).toBeVisible();
     expect(await shownScore(), 'the two reports can be told apart').not.toBe(score);
-    // The box now offers the newest report, not the earlier wait, and stays open.
+    // The box names the earlier request, so it is never hidden.
     await page.locator('#emailReportBtn').click();
-    await expect(page.locator('#emailInput')).toBeVisible();
+    await expect(page.locator('#emailWaitText')).toHaveText(`The report from your earlier scan is waiting for you to confirm ${address}.`);
+    await checkPage(page, 'email dialog earlier scan');
     await confirmNewest(page, address);
-    await expect(page.locator('#toastMessage')).toContainText(`Report sent to ${address}`, { timeout: 20_000 });
-    await expect(page.locator('#emailInput')).toBeVisible();
+    await expect(page.locator('#toastMessage')).toHaveText(`The report from your earlier scan was sent to ${address}.`, { timeout: 20_000 });
+    await expect(page.locator('#emailModal')).toBeHidden();
     const reports = (await outbox(page)).filter((m) => m.to.includes(address) && /Your ResumeRadar Report/.test(m.subject));
     expect(reports).toHaveLength(1);
     expect(reports[0].subject).toContain(score); // the report that was asked for
   });
 
-  test('asking for a newer report says the earlier one will not be sent', async ({ page }) => {
-    const address = `newer.${test.info().project.name}@example.com`;
+  test('an earlier report that fails to send says so', async ({ page, guard }) => {
+    guard.allowConsole.push(/status of 500/);
+    const address = `failed.${test.info().project.name}@example.com`;
     await scanPasted(page);
     await askForReport(page, address);
-    await expect(page.locator('#emailWaitText')).not.toContainText('earlier scan');
     await page.locator('#closeModal').click();
     await page.locator('#rescanUpdatedBtn').click();
     await page.locator('#demoScanBtn').click();
     await expect(page.locator('#exampleNote')).toBeVisible();
-    await askForReport(page, address);
-    await expect(page.locator('#emailWaitText')).toContainText('The report from your earlier scan will not be sent, so use the newest link.');
-    await checkPage(page, 'email dialog wait');
+    await page.route('**/api/email-report', (route) => route.fulfill({ status: 500, json: { error: 'x' } }));
     await confirmNewest(page, address);
-    await expect(page.locator('#toastMessage')).toContainText(`Report sent to ${address}`, { timeout: 20_000 });
+    await expect(page.locator('#toastMessage')).toHaveText('The report from your earlier scan could not be sent. Please run that scan again.', { timeout: 20_000 });
+  });
+
+  test('the newest report can be emailed instead of an earlier one', async ({ page }) => {
+    const address = `newer.${test.info().project.name}@example.com`;
+    await scanPasted(page);
+    await askForReport(page, address);
+    await page.locator('#closeModal').click();
+    await page.locator('#rescanUpdatedBtn').click();
+    await page.locator('#demoScanBtn').click();
+    await expect(page.locator('#exampleNote')).toBeVisible();
+    await page.locator('#emailReportBtn').click();
+    await page.getByRole('button', { name: 'Email the newest report instead' }).click();
+    await page.locator('#emailInput').fill(address);
+    await page.locator('#sendEmailBtn').click();
+    await expect(page.locator('#emailWaitText')).toContainText("We've sent a confirmation link to");
+    await expect(page.locator('#emailChangeBtn')).toHaveText('Use a different address');
+    await confirmNewest(page, address);
+    await expect(page.locator('#toastMessage')).toHaveText(`Report sent to ${address}!`, { timeout: 20_000 });
+    expect((await outbox(page)).filter((m) => /Your ResumeRadar Report/.test(m.subject))).toHaveLength(1);
   });
 });
 

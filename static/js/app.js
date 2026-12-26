@@ -927,8 +927,12 @@ Nice to Have
         modalReturnFocus = document.activeElement;
         emailModal.style.display = 'flex';
         fitModalToViewport();
-        if (emailConfirmWait && emailConfirmWait.scan === lastScanData) {
-            // Still waiting for a click on this report's confirm link: show that, not a blank form.
+        if (emailConfirmWait) {
+            // Still waiting for a click on the confirm link: show that, not a blank form.
+            if (emailConfirmWait.scan !== lastScanData) {
+                emailWaitText.textContent = `The report from your earlier scan is waiting for you to confirm ${emailConfirmWait.email}.`;
+                emailChangeBtn.textContent = 'Email the newest report instead';
+            }
             showEmailStep('wait');
             return;
         }
@@ -950,7 +954,8 @@ Nice to Have
 
     closeModalBtn.addEventListener('click', closeModal);
     cancelModalBtn.addEventListener('click', closeModal);
-    document.getElementById('emailChangeBtn').addEventListener('click', () => {
+    const emailChangeBtn = document.getElementById('emailChangeBtn');
+    emailChangeBtn.addEventListener('click', () => {
         stopConfirmWait();
         showEmailStep('form');
         emailInput.focus();
@@ -1077,13 +1082,11 @@ Nice to Have
     }
 
     function startConfirmWait(email, scan) {
-        // One wait at a time, so asking for a newer report drops the earlier one: say so.
-        const replaced = emailConfirmWait && emailConfirmWait.scan !== scan;
         stopConfirmWait();
         const now = Date.now();
         emailConfirmWait = { email, scan, timer: null, until: now + CONFIRM_WAIT_MS, started: now, busy: false, slow: false };
-        emailWaitText.textContent = `We've sent a confirmation link to ${email}. Check your inbox (and spam folder).`
-            + (replaced ? ' The report from your earlier scan will not be sent, so use the newest link.' : '');
+        emailWaitText.textContent = `We've sent a confirmation link to ${email}. Check your inbox (and spam folder).`;
+        emailChangeBtn.textContent = 'Use a different address';
         showEmailStep('wait');
         scheduleConfirmCheck();
     }
@@ -1149,15 +1152,20 @@ Nice to Have
             startConfirmWait(email, scan);
             return;
         }
+        // An earlier scan's report can finish while the box is being used for the newest one.
+        const earlier = scan !== lastScanData;
+        const boxIsOurs = !earlier || (!emailWaitStep.hidden && !emailConfirmWait);
         if (response && response.ok && !result.error) {
-            // An earlier scan's report can go out while the box is open for the newest one.
-            if (emailModal.style.display === 'flex' && scan === lastScanData) closeModal();
-            showEmailStep('form');
-            showToast(`Report sent to ${email}!`);
+            if (boxIsOurs) {
+                if (emailModal.style.display === 'flex') closeModal();
+                showEmailStep('form');
+            }
+            showToast(earlier ? `The report from your earlier scan was sent to ${email}.` : `Report sent to ${email}!`);
             return;
         }
 
-        const message = result.error || 'Failed to send email. Please try again.';
+        const message = earlier ? 'The report from your earlier scan could not be sent. Please run that scan again.'
+            : result.error || 'Failed to send email. Please try again.';
         // If the API isn't configured, fall back to mailto
         if (message.includes('not configured')) {
             showToast('Email service not set up yet. Opening email client...', true);
@@ -1169,7 +1177,7 @@ Nice to Have
             closeModal();
             return;
         }
-        if (!emailWaitStep.hidden) showEmailStep('form');
+        if (boxIsOurs && !emailWaitStep.hidden) showEmailStep('form');
         showToast(message, true);
     }
 
