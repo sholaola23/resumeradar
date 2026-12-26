@@ -135,7 +135,7 @@ For each candidate finding, start a fresh foreground subagent with only the PR t
 
 ### Step 3: rank and write
 
-- **BLOCKING**: shown by evidence you can point to: a failing check, or a line in the diff that is itself wrong (a payment path left open, CV text logged, a secret, a weakened guard). Quote the line. A wrong result for users, a way to pay or reach the builder, an AI call that skips the spend guards, or a privacy or security fault is BLOCKING even if `master` already has it: quote the line in `pr-head/` and add "already on master".
+- **BLOCKING**: shown by evidence you can point to: a failing check, or a line in the diff that is itself wrong (a payment path left open, CV text logged, a secret, a weakened guard). Quote the line. A wrong result for users, a way to pay or reach the builder, an AI call that skips the spend guards, or a privacy or security fault is BLOCKING even if this change didn't introduce it: quote the line in `pr-head/` and add "not introduced by this change". Only Shola can accept such a fault. The review still reports it and answers CHANGES NEEDED. The merge ask names the fault, and Shola's yes there stands in for a PASS on that fault alone.
 - **SUSPECTED**: a bug you reasoned about but can't show from one line. Give the exact test that would prove it. Always report a suspected payment path or CV leak, however narrow; it holds the merge until a test settles it.
 - **NIT**: worth fixing, not blocking. At most five.
 - **PRE-EXISTING**: any other real bug this change didn't introduce. Report it; it doesn't block.
