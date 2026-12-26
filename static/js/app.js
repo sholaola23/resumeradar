@@ -127,6 +127,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const emailFormStep = document.getElementById('emailFormStep');
     const emailWaitStep = document.getElementById('emailWaitStep');
     const emailWaitText = document.getElementById('emailWaitText');
+    const emailWaitActions = document.getElementById('emailWaitActions');
 
     // Store the last scan data for report generation
     let lastScanData = null;
@@ -931,7 +932,7 @@ Nice to Have
             // Still waiting for a click on the confirm link: show that, not a blank form.
             if (emailConfirmWait.scan !== lastScanData) {
                 emailWaitText.textContent = `The report from your earlier scan is waiting for you to confirm ${emailConfirmWait.email}.`;
-                emailChangeBtn.textContent = 'Email the newest one';
+                emailChangeBtn.textContent = 'Email the newest instead';
                 emailDropBtn.hidden = false;
             }
             showEmailStep('wait');
@@ -1099,6 +1100,7 @@ Nice to Have
         emailWaitText.textContent = `We've sent a confirmation link to ${email}. Check your inbox (and spam folder).`;
         emailChangeBtn.textContent = 'Use a different address';
         emailDropBtn.hidden = true;
+        emailWaitActions.hidden = false;
         showEmailStep('wait');
         scheduleConfirmCheck();
     }
@@ -1136,6 +1138,9 @@ Nice to Have
         if (confirmed) {
             stopConfirmWait();
             emailWaitText.textContent = `Address confirmed. Sending your report to ${wait.email}...`;
+            // Too late to cancel or change the address, so don't offer it.
+            if (emailWaitActions.contains(document.activeElement)) emailWaitText.focus();
+            emailWaitActions.hidden = true;
             await sendReportEmail(wait.email, wait.scan);
         } else {
             scheduleConfirmCheck();

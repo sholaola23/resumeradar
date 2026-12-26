@@ -442,7 +442,7 @@ test.describe('Report: download and email', () => {
     await page.locator('#demoScanBtn').click();
     await expect(page.locator('#exampleNote')).toBeVisible();
     await page.locator('#emailReportBtn').click();
-    await page.getByRole('button', { name: 'Email the newest one' }).click();
+    await page.getByRole('button', { name: 'Email the newest instead' }).click();
     await page.locator('#cancelModal').click();
     await page.locator('#emailReportBtn').click();
     await expect(page.locator('#emailWaitText')).toContainText(`waiting for you to confirm ${address}`);
@@ -486,6 +486,31 @@ test.describe('Report: download and email', () => {
     await expect(page.locator('#emailInput')).toBeVisible();
   });
 
+  test('nothing offers to cancel once the report is being sent', async ({ page }) => {
+    const address = `slow.${test.info().project.name}@example.com`;
+    await scanPasted(page);
+    await askForReport(page, address);
+    await page.locator('#closeModal').click();
+    await page.locator('#rescanUpdatedBtn').click();
+    await page.locator('#demoScanBtn').click();
+    await expect(page.locator('#exampleNote')).toBeVisible();
+    await page.locator('#emailReportBtn').click();
+    await expect(page.locator('#emailDropBtn')).toBeVisible();
+    let release = () => {};
+    const held = new Promise<void>((done) => { release = done; });
+    await page.route('**/api/email-report', async (route) => { await held; await route.continue(); });
+    await confirmNewest(page, address);
+    await expect(page.locator('#emailWaitText')).toContainText('Address confirmed. Sending', { timeout: 20_000 });
+    await expect(page.locator('#emailDropBtn')).toBeHidden();
+    await expect(page.locator('#emailChangeBtn')).toBeHidden();
+    await checkPage(page, 'email dialog sending');
+    release();
+    await expect(page.locator('#toast')).toContainText(`The report from your earlier scan was sent to ${address}.`, { timeout: 20_000 });
+    // The buttons are back for the next request.
+    await askForReport(page, address);
+    await expect(page.locator('#emailChangeBtn')).toBeVisible();
+  });
+
   test('the sent message shows while the form is on screen', async ({ page }) => {
     const address = `form.${test.info().project.name}@example.com`;
     await scanPasted(page);
@@ -521,7 +546,7 @@ test.describe('Report: download and email', () => {
     await page.locator('#demoScanBtn').click();
     await expect(page.locator('#exampleNote')).toBeVisible();
     await page.locator('#emailReportBtn').click();
-    await page.getByRole('button', { name: 'Email the newest one' }).click();
+    await page.getByRole('button', { name: 'Email the newest instead' }).click();
     await page.locator('#emailInput').fill(address);
     await page.locator('#sendEmailBtn').click();
     await expect(page.locator('#emailWaitText')).toContainText("We've sent a confirmation link to");
