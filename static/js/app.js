@@ -1266,9 +1266,6 @@ Nice to Have
         // 3. Quick Wins
         renderQuickWins(data);
 
-        // Save here, once per scan: renderDeepResults also runs on later clicks,
-        // and saving there would undo "Clear history" (#121).
-        saveScanToHistory(data);
         renderDeepResults(data);
         if (!isSubscribed() && !gateSkipped()) showInlineGate();
         // Lets feedback.js reset the "Was this useful?" card for each new report.
@@ -1292,6 +1289,11 @@ Nice to Have
             }
         }
 
+        // Save last, once per scan: a report that fails to draw is never saved, and
+        // renderDeepResults runs on later clicks, so saving there would undo "Clear history" (#121).
+        saveScanToHistory(data);
+        renderScanHistory();
+
         updateJumpMenu();
 
         // Scroll to results, and move keyboard and screen reader focus there too, so the
@@ -1314,6 +1316,9 @@ Nice to Have
 
         // Show deep results container
         deepContainer.style.display = 'block';
+
+        // Scan history first: if a later step fails, saved scans can still be cleared
+        renderScanHistory();
 
         // Category Breakdown
         renderCategories(data.category_scores);
@@ -1342,10 +1347,6 @@ Nice to Have
 
         // ATS Formatting
         renderATSFormatting(data.ats_formatting);
-
-
-        // Scan History
-        renderScanHistory();
 
         trackOncePerScan('deep_results_unlocked');
     }

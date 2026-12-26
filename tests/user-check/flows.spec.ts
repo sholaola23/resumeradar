@@ -370,6 +370,40 @@ test.describe('Clear scan history', () => {
     });
   }
 
+  test('a report that fails to draw is not saved, and older scans can still be cleared', async ({ page, guard }) => {
+    guard.allowConsole.push(/Scan error/);
+    const saved = () => page.evaluate(() => JSON.parse(localStorage.getItem('resumeradar_scan_history') ?? '[]').length);
+    let odd: Record<string, unknown> = {};
+    await page.route('**/api/scan', async (route) => {
+      const response = await route.fetch();
+      const json = await response.json();
+      await route.fulfill({ response, json: { ...json, ai_suggestions: { ...json.ai_suggestions, ...odd } } });
+    });
+    const scanFails = async () => {
+      await page.goto('/');
+      await page.locator('.tab-btn[data-tab="paste"]').click();
+      await page.locator('#resumeText').fill(fixtures.cv_text);
+      await page.locator('#jobDescription').fill(fixtures.job_description);
+      await page.locator('#scanBtn').click();
+      await expect(page.locator('#errorMessage')).toContainText('We could not reach ResumeRadar');
+    };
+    // Replies with one field in the wrong shape, each of which stops the report part-way.
+    for (odd of [{ strengths: 'Good with data' }, { keyword_suggestions: [null] }, { cover_letter_points: 'Knows SQL' }]) {
+      await scanFails();
+      expect(await saved(), `scans saved after ${JSON.stringify(odd)}`).toBe(0);
+      await expect(page.locator('#scanHistoryCard')).toBeHidden();
+    }
+    // One good scan, then a failed one after a reload: only the good one is kept, and it can be cleared.
+    odd = {};
+    await scanPasted(page);
+    expect(await saved()).toBe(1);
+    odd = { strengths: 'Good with data' };
+    await scanFails();
+    expect(await saved()).toBe(1);
+    await page.locator('#clearHistoryBtn').click();
+    expect(await saved()).toBe(0);
+  });
+
   // Issue #121: both buttons redraw the results, which used to save the scan again.
   for (const [label, dismiss] of [
     ['"No thanks"', (page: Page) => page.locator('#inlineGateSkip').click()],
