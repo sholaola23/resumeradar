@@ -51,6 +51,9 @@ test.describe('Scan with a CV and a job description', () => {
     await scanPasted(page);
     const card = page.locator('#scanHistoryCard');
     await expect(card.locator('.history-bar')).toHaveCount(10);
+    // Phones show only the first and latest label, but a screen reader still gets all ten.
+    const read = await card.locator('.history-bars').ariaSnapshot();
+    expect(read.match(/\d+%/g) ?? [], 'scores a screen reader can read').toHaveLength(10);
     const spill = await card.evaluate((el) => {
       const edge = el.getBoundingClientRect().right;
       return [...el.querySelectorAll('.history-bar, .history-bar-score, .history-entry')].filter((x) => x.getBoundingClientRect().right > edge).length;

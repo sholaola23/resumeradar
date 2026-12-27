@@ -621,14 +621,15 @@ ol.top-missing-list > .top-missing-item::before { content: counter(fix); positio
 .ats-tips h3 { margin-bottom: var(--space-8); }
 
 .history-bars { display: flex; align-items: flex-end; gap: var(--space-8); height: 120px; margin-bottom: var(--space-12); }
-.history-bar-wrap { display: flex; flex: 1; flex-direction: column; align-items: center; justify-content: flex-end; gap: var(--space-4); min-width: 0; height: 100%; }
+.history-bar-wrap { position: relative; display: flex; flex: 1; flex-direction: column; align-items: center; justify-content: flex-end; gap: var(--space-4); min-width: 0; height: 100%; }
 .history-bar { width: 100%; min-height: 4px; border-radius: var(--radius-mark) var(--radius-mark) 0 0; }
 .history-bar-score, .history-entry-time { color: var(--gray-500); font-size: var(--text-small); }
 .history-bar-wrap.latest .history-bar-score { color: var(--ink); font-weight: 600; }
-/* Ten labels don't fit on a phone, so past six bars only the first and latest keep theirs. */
+/* Ten labels don't fit on a phone, so past six bars only the first and latest keep theirs.
+   The rest are hidden from sight only, so screen readers still get every score. */
 @media (max-width: 599px) {
     .history-bars { gap: var(--space-4); }
-    .history-bars:has(> :nth-child(7)) .history-bar-wrap:not(:first-child, :last-child) .history-bar-score { display: none; }
+    .history-bars:has(> :nth-child(7)) .history-bar-wrap:not(:first-child, :last-child) .history-bar-score { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 }
 .history-chart-title, .history-list-title { margin-bottom: var(--space-8); font-weight: 600; }
 .history-list-title { margin: var(--space-24) 0 0; }
