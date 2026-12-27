@@ -91,3 +91,16 @@ Sizes are in rem, so they follow the reader's own text size. Nothing may scroll 
 - **Emails**: inline styles in px, Georgia for headlines, a table where columns are needed.
 - **PDF**: Times and Helvetica (built in), sizes 9, 11, 16, 20 and 40pt, gaps of 2, 4 or 8mm.
 - **CV builder**: switched off, so it is not restyled. Restyle it before it is ever switched on.
+
+## Choices already made
+
+Shola has accepted these, so don't ask again or change them without a new decision.
+
+- The scan form sits beside the headline from 840px.
+- Scores from 30 to 49 are red in the coverage meter, as in the ring.
+- WhatsApp and LinkedIn share buttons use the ink outline, not brand colours.
+- The report email and PDF use the site's green.
+- The clinic mentions blocked cookies after "Check my CV" is pressed, not straight after the code.
+- If the script fails on a role page, the visitor lands on the home page with the message.
+- When the browser blocks site data, the scan works and the history card is left out, with no extra line.
+- The scan button is never disabled while the script loads. If the script can't run, a message under the button says so.

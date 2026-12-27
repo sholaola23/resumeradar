@@ -67,20 +67,27 @@ document.addEventListener('DOMContentLoaded', () => {
     // ============================================================
     // SUBSCRIBER STATE — localStorage (persists across sessions)
     // ============================================================
-    // One-time migration from sessionStorage to localStorage
-    if (sessionStorage.getItem('resumeradar_subscribed') === 'true') {
-        localStorage.setItem('resumeradar_subscribed', 'true');
-        sessionStorage.removeItem('resumeradar_subscribed');
+    // Any use of storage throws when the browser blocks site data. An error out
+    // here would stop the whole script, so each one is caught (#139).
+    function markSubscribed() {
+        try {
+            localStorage.setItem('resumeradar_subscribed', 'true');
+            sessionStorage.removeItem('resumeradar_subscribed');
+        } catch (e) { /* not remembered; signing up still works */ }
     }
 
     function isSubscribed() {
-        return localStorage.getItem('resumeradar_subscribed') === 'true';
+        try {
+            return localStorage.getItem('resumeradar_subscribed') === 'true';
+        } catch (e) {
+            return false;
+        }
     }
 
-    function markSubscribed() {
-        localStorage.setItem('resumeradar_subscribed', 'true');
-        sessionStorage.removeItem('resumeradar_subscribed');
-    }
+    // One-time migration from sessionStorage to localStorage
+    try {
+        if (sessionStorage.getItem('resumeradar_subscribed') === 'true') markSubscribed();
+    } catch (e) { /* storage blocked: nothing to move */ }
 
     function gateSkipped() {
         try {
@@ -1314,6 +1321,11 @@ Nice to Have
             }
         }
 
+        // Save last, once per scan: a report that fails to draw is never saved, and
+        // renderDeepResults runs on later clicks, so saving there would undo "Clear history" (#121).
+        saveScanToHistory(data);
+        renderScanHistory();
+
         updateJumpMenu();
 
         // Scroll to results, and move keyboard and screen reader focus there too, so the
@@ -1367,7 +1379,6 @@ Nice to Have
 
 
         // Scan History
-        saveScanToHistory(data);
         renderScanHistory();
 
         trackOncePerScan('deep_results_unlocked');
@@ -1377,7 +1388,11 @@ Nice to Have
     let lastFixData = null;
 
     function careerModeOn() {
-        try { return sessionStorage.getItem(CAREER_MODE_KEY) === 'on'; } catch (e) { return false; }
+        try {
+            return sessionStorage.getItem(CAREER_MODE_KEY) === 'on';
+        } catch (e) {
+            return document.getElementById('careerMode').checked; // site data blocked: go by the tick box
+        }
     }
 
     // One fix from the server's ranked list (or an older priority item) as a list item.
@@ -1461,9 +1476,16 @@ Nice to Have
         // this job" card word for word, so hide this card and say why.
         const aiResting = !!suggestions && typeof suggestions === 'object' && !suggestions.ai_powered;
         const restNote = document.getElementById('aiRestNote');
-        if (restNote) restNote.hidden = !aiResting;
+        // Past the visitor's daily scan limit the server sends its own note.
+        const limitNote = (aiResting && suggestions.limit_note) || '';
+        if (restNote) {
+            restNote.dataset.defaultText = restNote.dataset.defaultText || restNote.textContent;
+            restNote.textContent = limitNote || restNote.dataset.defaultText;
+            restNote.hidden = !aiResting;
+        }
         const letterNote = document.getElementById('coverLetterAiNote');
-        if (letterNote) letterNote.hidden = !aiResting;
+        // The letter writer has its own limit, so it still works then.
+        if (letterNote) letterNote.hidden = !aiResting || !!limitNote;
         if (!suggestions || aiResting) {
             card.style.display = 'none';
             return;
@@ -2253,8 +2275,8 @@ Nice to Have
 
         const history = getScanHistory();
 
-        if (history.length < 2) {
-            // Need at least 2 scans to show progress
+        // Show the card from one saved scan, so that scan can be cleared.
+        if (history.length === 0) {
             card.style.display = 'none';
             return;
         }
@@ -2267,7 +2289,7 @@ Nice to Have
         const maxScore = 100;
         chart.innerHTML = `
             <p class="history-chart-title">This job: ${escapeHtml(ResumeRadarScan.jobTitle(latest.jdSnippet))}</p>
-            <div class="history-bars">
+            ${chartData.length < 2 ? '' : `<div class="history-bars">
                 ${chartData.map((entry, i) => {
                     const height = Math.max(4, (entry.score / maxScore) * 100);
                     let barColor = entry.score >= 75 ? 'var(--success)' : entry.score >= 50 ? 'var(--warning)' : 'var(--danger)';
@@ -2279,8 +2301,8 @@ Nice to Have
                         </div>
                     `;
                 }).join('')}
-            </div>
-            ${_trendIndicator(chartData)}
+            </div>`}
+            ${Number.isFinite(latest.score) ? _trendIndicator(chartData) : ''}
         `;
 
         // --- History list (last 5) ---
