@@ -30,16 +30,25 @@ def first(words, limit):
 
 
 class PromptText:
-    """The text for one prompt, and what was left out of it."""
+    """The text for one prompt, and what was left out of it.
 
-    def __init__(self):
+    quote: name the last words read. Only for an answer that is never saved or
+    emailed, because CV text may not go to either (tests/test_ai_input.py).
+    """
+
+    def __init__(self, quote=False):
         self.left_out = {}  # what was cut: the sentence that says so
+        self._quote = quote
 
     def _start_of(self, name, text, max_chars):
         sent = shorten(text, max_chars)
         if text[len(sent):].strip():
-            last_words = " ".join(sent.split()[-8:])[-80:].strip(" .,;:")
-            self.left_out[name] = f"{name} is long, so the AI read nothing after \u201c{last_words}\u201d."
+            if self._quote:
+                last_words = " ".join(sent.split()[-8:])[-80:].strip(" .,;:")
+                read = f"read nothing after \u201c{last_words}\u201d"
+            else:
+                read = f"only read about the first {max(1, 100 * len(sent) // len(text.rstrip()))}% of it"
+            self.left_out[name] = f"{name} is long, so the AI {read}."
         return sent
 
     def cv(self, text, max_chars):

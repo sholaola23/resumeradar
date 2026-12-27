@@ -117,7 +117,7 @@ class LongTextTests(Base):
             shown = ' '.join(strings(self.answer(name, READERS[name][0])))
             self.assertNotIn('is long, so', shown, name)
 
-    def test_the_note_says_where_reading_stopped(self):
+    def test_the_note_says_how_much_was_read(self):
         text = 'Did a thing. ' * 1000
         scan, letter = ai_analyzer.get_ai_suggestions, ai_analyzer.generate_cover_letter
         for name, limit, what, ask in (
@@ -129,11 +129,20 @@ class LongTextTests(Base):
             cut = text[:limit - 25] + ' Ran the last shop. And this part is over the limit.'
             result = self.answer(name, lambda: ask(cut))
             note = result.get('note') or result['partial_note']
-            self.assertTrue(note.startswith(f'{what} is long, so the AI read nothing after \u201c'), note)
-            self.assertIn('Ran the last shop\u201d.', note)
+            self.assertRegex(note, f'^{what} is long, so the AI only read about the first 9[89]% of it\\.')
             fits = text[:limit - 1] + '.'
             for whole in (fits, fits + ' \n' * 50):  # blank space is no loss
                 self.assertNotIn('is long', ' '.join(strings(self.answer(name, lambda: ask(whole)))))
+
+    def test_no_cv_text_in_an_answer_that_is_saved_or_emailed(self):
+        """The privacy page says CV text is not saved. The cache keeps an answer for
+        an hour, and the report email sends one, so neither may quote the CV."""
+        for name, (call, _) in CALLS.items():
+            quoted = 'stock records' in ' '.join(strings(self.answer(name, call)))
+            self.assertEqual(quoted, name == 'generate_clinic_rewrite', name)
+        self.assertTrue(self.cached)
+        self.assertNotIn('generate_clinic_rewrite', [entry[0] for entry in self.cached])
+        self.assertNotIn('stock records', json.dumps([entry[1] for entry in self.cached]))
 
     def test_the_note_is_kept_with_a_saved_answer(self):
         for name in ('get_ai_suggestions', 'generate_cover_letter', 'generate_resume_summary'):

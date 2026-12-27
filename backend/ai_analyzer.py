@@ -765,7 +765,7 @@ def generate_clinic_rewrite(resume_text, job_description, role=None):
         model = MODEL_FREE_ECONOMY
     role_line = f"The user is aiming for this kind of role: {role}.\n" if role else ""
 
-    sent = ai_input.PromptText()
+    sent = ai_input.PromptText(quote=True)  # never saved or emailed
     prompt = f"""You are helping a job seeker lay out their CV for one job, so they can paste each section into a CV design template.
 
 CV:
