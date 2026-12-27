@@ -18,11 +18,11 @@ ResumeRadar has no accounts, no logins, no payments and no database of CVs. Redi
 
 - `scan_resume` in `app.py` deletes the upload straight after parsing, and again in its error handler. The clinic page parses uploads in memory.
 - `_CACHE_TTL` in `backend/ai_cache.py` is 3600 seconds. Clinic mode skips the cache.
-- All visitors share that cache, and it holds letters and advice written from CVs. Its key is a hash of both the CV and the job description, which is all that stops one visitor getting another's letter. No test covers the cover letter key, so check any change to it by hand.
+- All visitors share that cache, and it holds letters and advice written from CVs. Its key is a hash of both the CV and the job description, which is all that stops one visitor getting another's letter. `tests/test_ai_cache_separation.py` checks this for every tool that writes to the cache, so a new one must be added there.
 - `/api/admin/*` returns feedback comments and per-visit records only to a caller with `AUDIT_ADMIN_TOKEN`, and refuses everyone if that is not set.
 - `backend/log_safe.py` reduces an error to its type and HTTP status, because an exception message can quote the CV.
 - `backend/feedback.py` strips links, emails and phone numbers from a comment, stores nothing that ties it to a person or scan, and expires it after 90 days.
-- Scan history stays in the browser's localStorage.
+- Scan history stays in the browser's localStorage. "Clear history" deletes it. Each scan is saved once, when its report is first shown, so a later click can't bring a cleared scan back. The user check covers this.
 - CV and job boxes in `templates/index.html` and `templates/clinic.html` have no `name`, and their forms use POST. If a script fails, the browser can't put the text in a web address, which request logs may keep. `tests/test_form_privacy.py` checks this.
 - `tests/test_site_copy.py` and `tests/test_ai_log_privacy.py` check the cache time, the log lines and the wording. The promises are in `templates/privacy.html` and `PRIVACY_LINE` in `backend/site_copy.py`.
 
@@ -39,8 +39,8 @@ Known gap: if the server process is killed while it is parsing, the upload can s
 
 ## Threat 3: abuse of the free tools
 
-- **One visitor taking more than a fair share.** Scans are limited to 60 an hour and cover letters to 5 a day per visitor. `_client_ip` trusts `CF-Connecting-IP` only from Cloudflare's addresses and groups IPv6 by /64. These limits keep things fair and can let calls through if Redis fails. The daily budget is what caps the cost.
-- **Files or text built to tie up the server.** `app.py` caps every request at 5 MB. The scan and clinic routes also cap job descriptions at 20,000 characters and CVs at 50,000. Scan, cover letter and clinic prompts trim both texts before they go to Claude. `backend/resume_parser.py` checks the file's real type and limits PDF pages, content and parsing time, and how far a DOCX can expand.
+- **One visitor taking more than a fair share.** Each visitor gets 60 scans an hour, 50 AI scans a day and 5 cover letters a day. Past 50, a scan still returns its full report, with rule-based suggestions. An answer from the cache doesn't count towards the daily limits. `_client_ip` trusts `CF-Connecting-IP` only from Cloudflare's addresses and groups IPv6 by /64. These limits keep things fair and can let calls through if Redis fails. The daily budget is what caps the cost.
+- **Files or text built to tie up the server.** `app.py` caps every request at 5 MB. The scan, cover letter and clinic routes also cap job descriptions at 20,000 characters and CVs at 50,000. Scan, cover letter and clinic prompts trim both texts before they go to Claude. `backend/resume_parser.py` checks the file's real type and limits PDF pages, content and parsing time, and how far a DOCX can expand.
 - **Using our email domain to send spam.** `backend/report_signing.py` signs each scan, and reports are built only from a signed scan less than 24 hours old. The address owner must press Confirm before a report goes out. Sends are capped per scan and confirmation emails are also capped per address. No Redis means no email.
 - **Newsletter sign-ups for someone else's address.** Sign-ups are rate-limited per visitor, and that is the app's only check.
 - **Instructions hidden in a CV or job description.** A shared job link can carry someone else's text. The model has no tools and sees only that request's text, so the worst result is bad advice in that visitor's own report. `escapeHtml` in `static/js/app.js` and `html_escape` in `email_report` stop its reply running as code.
