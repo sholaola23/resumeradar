@@ -46,6 +46,7 @@
     // ---- Progress ----
     // held: waiting in the queue, so no step is under way and none ticks off.
     var QUEUED = "The clinic is busy. You're in the queue; trying again in a moment.";
+    var RETRYING = 'Trying again now. This can take up to a minute.';
     var VERY_BUSY = 'The clinic is very busy. Wait a minute, then try again.';
     var stepTimer = null;
     function progress(on, message, held) {
@@ -78,22 +79,24 @@
     // ---- Requests with a timeout and a queue for "busy". A timeout or a
     // dropped connection is not retried by itself: the server may already
     // have counted the go and paid for the AI call, so the person chooses.
-    // say.working() and say.queued() show which of the two it is; say.stale()
-    // is true once nobody is waiting for the answer, so it stops queueing. ----
+    // say.queued() shows that it is waiting for its next try, say.retrying() that
+    // the try is under way (the page can't tell yet if it got in). say.stale() is
+    // true once nobody is waiting for the answer, so no more tries are sent. ----
     function send(url, options, say) {
         var busyLeft = BUSY_RETRIES;
         return new Promise(function (resolve, reject) {
             function attempt() {
+                if (say.stale && say.stale()) { resolve({ ok: false, status: 0, d: {} }); return; }
                 var ctrl = window.AbortController ? new AbortController() : null;
                 var timer = setTimeout(function () { if (ctrl) ctrl.abort(); }, TIMEOUT_MS);
-                // A busy clinic answers at once, so no answer after 2 seconds means it got in.
-                var working = busyLeft < BUSY_RETRIES ? setTimeout(say.working, 2000) : null;
+                // Not at once, or a quick "still busy" would make the message flicker.
+                var retrying = busyLeft < BUSY_RETRIES ? setTimeout(say.retrying, 2000) : null;
                 var opts = Object.assign({ credentials: 'same-origin' }, options);
                 if (ctrl) opts.signal = ctrl.signal;
                 fetch(url, opts).then(function (r) {
-                    clearTimeout(timer); clearTimeout(working);
+                    clearTimeout(timer); clearTimeout(retrying);
                     return r.json().catch(function () { return {}; }).then(function (d) {
-                        if (r.status === 503 && d.busy && busyLeft > 0 && !(say.stale && say.stale())) {
+                        if (r.status === 503 && d.busy && busyLeft > 0) {
                             busyLeft--; say.queued();
                             setTimeout(attempt, 4000 + Math.random() * 5000);
                             return;
@@ -101,7 +104,7 @@
                         resolve({ ok: r.ok, status: r.status, d: d });
                     });
                 }).catch(function () {
-                    clearTimeout(timer); clearTimeout(working);
+                    clearTimeout(timer); clearTimeout(retrying);
                     reject(new Error('network'));
                 });
             }
@@ -139,10 +142,9 @@
 
         show($('scanError'), false); show($('results'), false);
         $('scanBtn').disabled = true;
-        var working = function () { progress(true, 'Checking your CV…'); };
-        working();
+        progress(true, 'Checking your CV…');
         send('/api/clinic/scan', { method: 'POST', body: form },
-            { working: working, queued: function () { progress(true, QUEUED, true); } })
+            { queued: function () { progress(true, QUEUED, true); }, retrying: function () { progress(true, RETRYING, true); } })
             .then(function (res) {
                 progress(false);
                 if (!res.ok) { handleProblem(res); return; }
@@ -238,12 +240,11 @@
         // A new scan can finish first. This version is then for another job, so drop it.
         var stale = function () { return asked !== last; };
         var say = function (message) { if (!stale()) text($('rewriteStatus'), message); };
-        var working = function () { say('Laying out your CV… this takes up to a minute.'); };
         btn.disabled = true;
-        working();
+        say('Laying out your CV… this takes up to a minute.');
         send('/api/clinic/rewrite', { method: 'POST', headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ resume_text: last.cv, job_description: last.jd, role: last.role }) },
-            { working: working, queued: function () { say(QUEUED); }, stale: stale })
+            { queued: function () { say(QUEUED); }, retrying: function () { say(RETRYING); }, stale: stale })
             .then(function (res) {
                 if (stale()) return;
                 if (!res.ok) {

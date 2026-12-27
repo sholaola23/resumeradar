@@ -244,7 +244,7 @@ const ACTIONS: Record<string, Action> = {
   },
   'clinic scan': {
     calls: ['/api/clinic/scan'],
-    progress: /Checking your CV|Writing suggestions|in the queue/i,
+    progress: /Checking your CV|Writing suggestions|in the queue|Trying again now/i,
     success: /Your result/i,
     failure: '#scanError',
     open: async (page) => {
@@ -256,7 +256,7 @@ const ACTIONS: Record<string, Action> = {
   },
   'clinic Canva-ready version': {
     calls: ['/api/clinic/rewrite'],
-    progress: /Laying out your CV|in the queue/i,
+    progress: /Laying out your CV|in the queue|Trying again now/i,
     success: /Check every line is true/i,
     failure: '#rewriteStatus',
     open: async (page) => {
@@ -362,7 +362,7 @@ test.describe('Progress and success messages tell the truth', () => {
     await scanInClinic(page);
     const busy = { status: 503, json: { busy: true, error: "The clinic is busy. You're in the queue; trying again in a moment." } };
 
-    // Busy once, then it gets in: the page goes back to "Laying out your CV".
+    // Busy once, then the next try is under way: it is not waiting in the queue any more.
     let calls = 0;
     let release = () => {};
     const held = new Promise<void>((resolve) => (release = resolve));
@@ -377,9 +377,25 @@ test.describe('Progress and success messages tell the truth', () => {
     await page.clock.runFor(10_000);
     await expect.poll(() => calls).toBe(2);
     await page.clock.runFor(3_000);
-    await expect(page.locator('#rewriteStatus')).toContainText('Laying out your CV');
+    await expect(page.locator('#rewriteStatus')).toHaveText('Trying again now. This can take up to a minute.');
     release();
     await expect(page.locator('#rewrite')).toBeVisible();
+    await page.unroute('**/api/clinic/rewrite');
+
+    // Queued, then a scan for another job finishes: the old version is not asked
+    // for again, or it would use up one of the day's 3 for nothing.
+    calls = 0;
+    await page.route('**/api/clinic/rewrite', (route) => {
+      calls += 1;
+      return route.fulfill(busy);
+    });
+    await page.locator('#rewriteBtn').click();
+    await expect(page.locator('#rewriteStatus')).toContainText('in the queue');
+    await scanInClinic(page, `Staff Nurse\n${fixtures.job_description}`);
+    await page.clock.runFor(20_000);
+    await page.waitForTimeout(300);
+    expect(calls, 'requests for the old job').toBe(1);
+    await expect(page.locator('#rewriteStatus')).toBeEmpty();
     await page.unroute('**/api/clinic/rewrite');
 
     // Always busy: after the last try nothing is queued any more.
