@@ -577,13 +577,17 @@ class RewriteTests(Base):
             note = self.ask('generate_clinic_rewrite', {**good, section: more}).get('note', '')
             self.assertIn(f'missing from this version: {section}. Add it from your own CV.', note)
         for lost in ({'title': 'Analyst', 'company': 'Example Ltd', 'bullets': ['Did it.']}, {**role, 'heading': None},
-                     {**role, 'heading': ''}, {'heading': 'Analyst', 'company': 'Example Ltd', 'dates': '2020', 'bullets': ['Did it.']}):
+                     {**role, 'heading': ''}, {'heading': 'PHP developer', 'company': 'HP', 'bullets': ['Did it.']}, {'heading': 'Analyst', 'company': 'Example Ltd', 'dates': '2020', 'bullets': ['Did it.']}):
             for jobs in ([lost], [role, lost]):
                 note = self.ask('generate_clinic_rewrite', {**good, 'experience': jobs}).get('note', '')
                 self.assertIn('missing from this version: experience. Add it from your own CV, or try again.', note)
         projects = self.ask('generate_clinic_rewrite', {**good, 'projects': ['Built a dashboard.']})
         self.assertIn('missing from this version: other sections. Add it', projects['note'])
-        for whole in ({'experience': [{'heading': '', 'bullets': []}]}, {'experience': [{**role, 'company': '', 'dates': None}]}, {'projects': []}):
+        for whole in ({'experience': [{'heading': '', 'bullets': []}]}, {'experience': [{**role, 'company': '', 'dates': None}]}, {'projects': []},
+                      {'projects': [{'name': '', 'bullets': []}]}, {'languages': [' ', None]}, {'contact': {'email': 'a@example.com'}},
+                      {'notes': 'Contact details left out.'}, {'experience': [{**role, 'tags': [''], 'current': True}]},
+                      {'experience': [{'heading': 'Analyst, Example Ltd, 2020', 'company': 'Example Ltd', 'year': 2020,
+                                       'bullets': ['Did it.']}]}):
             self.assertNotIn('note', self.ask('generate_clinic_rewrite', {**good, **whole}))
         # The scan shows all its advice whatever else came, so an extra field is no loss.
         self.assertNotIn('partial_note', self.ask('get_ai_suggestions', {**SCAN, 'extra': 'x'}))

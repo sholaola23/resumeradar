@@ -691,7 +691,10 @@ _REWRITE_SCHEMA = {
     "education": [REQUIRED],
 }
 
-
+# Left out on purpose: the prompt asks for no contact details, and a comment from
+# Claude is not part of the CV.
+_NOT_CV_SECTIONS = {"name", "full_name", "personal", "contact", "contact_details", "email", "phone", "address",
+                    "note", "notes", "comment", "comments"}
 _REWRITE_CV_CHARS = 6000  # how much of the CV Claude is sent; more costs more
 _MAX_ROLES = 8
 
@@ -792,7 +795,7 @@ Respond with ONLY valid JSON, no other text:
         )
         if message is None:
             return {"error": ai_budget.BUDGET_EXCEEDED_MESSAGE, "unbilled": True}
-        found, missing = ai_reply.read_json(message, _REWRITE_SCHEMA, exact=True)
+        found, missing = ai_reply.read_json(message, _REWRITE_SCHEMA, _NOT_CV_SECTIONS)
         sections, trimmed, left_out = _clean_rewrite(found)
         # Bullets without the job they belong to: the title and employer are lost.
         if "experience" not in missing and any(role["bullets"] and not role["heading"] for role in found["experience"] or []):
