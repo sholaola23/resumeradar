@@ -6,17 +6,30 @@ Handles extraction of text from PDF, DOCX, and plain text resumes.
 import re
 import time
 import zipfile
-import pypdf.filters
-from pypdf import PdfReader
-from pypdf.generic import DictionaryObject
-from docx import Document
 
 from backend import log_safe
 
-# If the jbig2dec program is installed, pypdf saves parts of the PDF to a
-# temporary file for it to decode. A CV must never reach the disk, so pypdf is
-# told the program isn't there; no CV text is stored in that image format.
-pypdf.filters.JBIG2DEC_BINARY = None
+
+# pypdf and python-docx are imported where they are used. Only the process that
+# reads an upload needs them (backend/upload_reader.py), and pypdf would add
+# about 14MB to every web worker.
+def _load_pypdf():
+    import pypdf.filters
+    # If the jbig2dec program is installed, pypdf saves parts of the PDF to a
+    # temporary file for it to decode. A CV must never reach the disk, so pypdf
+    # is told the program isn't there; no CV text is stored in that image format.
+    pypdf.filters.JBIG2DEC_BINARY = None
+    return pypdf.PdfReader
+
+
+def _load_docx():
+    from docx import Document
+    return Document
+
+
+def load_library(file_type):
+    """Import what reading this type needs, ahead of reading it."""
+    return {'pdf': _load_pypdf, 'docx': _load_docx}[file_type]()
 
 
 # ---------------------------------------------------------------------------
@@ -62,6 +75,7 @@ def _pdf_content_size_ok(reader):
     extracts text: a form without /Resources borrows them through /Parent
     (Claude review on PR 45). pypdf raises on a /Parent cycle, which the
     caller turns into the usual "could not read" message."""
+    from pypdf.generic import DictionaryObject
     total = 0
     seen = set()
 
@@ -169,7 +183,7 @@ def extract_text_from_pdf(file_path):
         return None, "That file doesn't look like a valid PDF. Please upload a real PDF or paste your CV text."
 
     try:
-        reader = PdfReader(_rewind(file_path))
+        reader = _load_pypdf()(_rewind(file_path))
 
         page_count = len(reader.pages)
         if page_count > MAX_PDF_PAGES:
@@ -212,6 +226,9 @@ def extract_text_from_pdf(file_path):
             return None, "The PDF appears to be empty or contains only images/scanned content. Try pasting your CV text directly."
 
         return clean_text(full_text), None
+
+    except MemoryError:
+        raise   # backend/upload_reader.py tells the visitor the file is too heavy
 
     except Exception as e:
         # Log the library detail, but don't hand it to the client.
@@ -299,7 +316,7 @@ def extract_text_from_docx(file_path):
         return None, sniff_error
 
     try:
-        doc = Document(_rewind(file_path))
+        doc = _load_docx()(_rewind(file_path))
         text_parts = []
 
         # Extract text from paragraphs
@@ -323,6 +340,9 @@ def extract_text_from_docx(file_path):
             return None, "The DOCX file appears to be empty. Try pasting your CV text directly."
 
         return clean_text(full_text), None
+
+    except MemoryError:
+        raise   # backend/upload_reader.py tells the visitor the file is too heavy
 
     except Exception as e:
         print(f"DOCX parse error: {log_safe.describe(e)}")

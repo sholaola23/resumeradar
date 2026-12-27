@@ -22,10 +22,13 @@ from flask import Flask, request, jsonify, render_template, send_from_directory,
 from flask_cors import CORS
 from flask_limiter import Limiter
 from dotenv import load_dotenv
+from werkzeug.exceptions import RequestEntityTooLarge
+from werkzeug.formparser import FormDataParser
 from werkzeug.middleware.proxy_fix import ProxyFix
 
 from backend import log_safe
 from backend.resume_parser import parse_resume
+from backend.upload_reader import read_upload
 from backend.fix_ranker import rank_fixes
 from backend.transferable_skills import find_bridges
 from backend.keyword_engine import extract_keywords_from_text, calculate_match, analyze_ats_formatting, calculate_recruiter_tips_score, analyze_requirements, locate_job_terms, keyword_display_map, explain_match
@@ -63,13 +66,35 @@ from backend import clinic
 # Load environment variables (override=True ensures .env values take priority)
 load_dotenv(override=True)
 
+class _FormParser(FormDataParser):
+    """Holds every kind of form to the same number of fields."""
+
+    def _parse_urlencoded(self, stream, *args):
+        body = stream.read()
+        if body.count(b'&') >= self.max_form_parts:
+            raise RequestEntityTooLarge()
+        return super()._parse_urlencoded(io.BytesIO(body), *args)
+
+
 class _Request(Flask.request_class):
     """Uploads stay in memory on every route, so no CV can be left on disk if
     the process dies. Werkzeug's default spills an upload over 500 KB to a
     temporary file; MAX_CONTENT_LENGTH (5 MB) bounds the memory this uses."""
 
+    form_data_parser_class = _FormParser
+
     def _get_file_stream(self, total_content_length, content_type, filename=None, content_length=None):
         return io.BytesIO()
+
+    @property
+    def max_content_length(self):
+        """Only a file upload may use the full 5 MB. Everything else a page
+        sends is text: the longest CV and job description we accept come to
+        0.3 MB at most."""
+        limit = super().max_content_length
+        if self.mimetype == 'multipart/form-data':
+            return limit
+        return min(limit, MAX_TEXT_BODY_LENGTH)
 
 
 # Initialize Flask app
@@ -216,6 +241,7 @@ def _exempt_static():
 # File upload configuration
 ALLOWED_EXTENSIONS = {'pdf', 'docx'}
 MAX_CONTENT_LENGTH = 5 * 1024 * 1024  # 5MB max file size
+MAX_TEXT_BODY_LENGTH = 600_000  # any body that is not a file upload
 
 app.config['MAX_CONTENT_LENGTH'] = MAX_CONTENT_LENGTH
 
@@ -356,13 +382,14 @@ def allowed_file(filename):
     return '.' in filename and filename.rsplit('.', 1)[1].lower() in ALLOWED_EXTENSIONS
 
 
-def _parse_upload(resume_file):
+def _parse_upload(resume_file, **options):
     """Read an uploaded CV that allowed_file() has accepted. Every upload route
-    uses this. The file is only ever in memory, and is dropped as soon as it is
-    read, not when the request ends."""
+    uses this, so each file is read under upload_reader's memory and time limits.
+    The file is only ever in memory, and is dropped as soon as it is read, not
+    when the request ends."""
     file_type = resume_file.filename.rsplit('.', 1)[1].lower()
     try:
-        return parse_resume(file_path=resume_file.stream, file_type=file_type)
+        return read_upload(resume_file.stream.getvalue(), file_type, **options)
     finally:
         resume_file.close()
 
@@ -673,7 +700,7 @@ def scan_resume():
             return jsonify({"error": "Please upload your CV or paste your CV text."}), 400
 
         if parse_result["error"]:
-            return jsonify({"error": parse_result["error"]}), 400
+            return jsonify({"error": parse_result["error"]}), 503 if parse_result.get("busy") else 400
 
         extracted_resume_text = parse_result["text"]
 
@@ -3636,13 +3663,17 @@ def clinic_scan():
         if resume_file and resume_file.filename:
             if not allowed_file(resume_file.filename):
                 return _clinic_json({"error": "Please upload a PDF or DOCX file."}, 400)
-            parse_result = _parse_upload(resume_file)
+            # A whole room uploads at once, and the page queues by itself, so
+            # don't hold the public site's threads while waiting.
+            parse_result = _parse_upload(resume_file, wait=1)
         elif resume_text:
             if len(resume_text) > MAX_RESUME_CHARS:
                 return _clinic_json({"error": f"Your CV text is too long (up to {MAX_RESUME_CHARS:,} characters)."}, 400)
             parse_result = parse_resume(pasted_text=resume_text)
         else:
             return _clinic_json({"error": "Please paste your CV or choose a file."}, 400)
+        if parse_result.get("busy"):   # the page waits and tries again by itself
+            return _clinic_json({"error": CLINIC_BUSY_MESSAGE, "busy": True}, 503)
         if parse_result["error"]:
             return _clinic_json({"error": parse_result["error"]}, 400)
         # Contact details are removed before anything else sees the text, but
