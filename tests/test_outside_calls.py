@@ -145,6 +145,7 @@ class OutsideCallTests(unittest.TestCase):
             ('waits for a confirm click', reply(201, status('pending')), 200, 'received'),
             ('invalid address', reply(201, status('invalid')), 400, None),
             ('still unsubscribed', reply(201, status('inactive')), 400, None),
+            ('a status we do not know', reply(201, status('needs_attention')), 503, None),
             ('no status', reply(201, {'data': {}}), 503, None),
             ('not a subscription', reply(200, []), 503, None),
             ('not JSON', reply(200), 503, None),
@@ -191,14 +192,29 @@ class OutsideCallTests(unittest.TestCase):
                     self.assertTrue(asked.acquire(timeout=5))
                 started = time.monotonic()
                 self.assert_says_it_failed(self.sign_up(), 'both places taken')
-                self.assertLess(time.monotonic() - started, 1)
+                self.assertLess(time.monotonic() - started, 2)
                 self.assertEqual(post.call_count, 2)
             finally:
                 answer.set()
                 for thread in threads:
                     thread.join()
             self.assertEqual(waiting, [200, 200])
-            self.assertEqual(self.sign_up().status_code, 200)  # the places are free again
+
+    def test_people_signing_up_together_all_get_in(self):
+        def quick(*_, **__):
+            time.sleep(0.1)
+            return types.SimpleNamespace(status_code=201, json=lambda: {'data': {'status': 'active'}})
+
+        codes = []
+        with patch('requests.post', side_effect=quick):
+            threads = [threading.Thread(target=lambda: codes.append(
+                app_module.app.test_client().post('/api/subscribe', json={'email': 'a@example.com', 'first_name': 'A'}).status_code
+            )) for _ in range(6)]
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                thread.join()
+        self.assertEqual(codes, [200] * 6)
 
     def test_report_emails_say_when_resend_fails(self):
         with patch.object(app_module, 'get_ai_suggestions', return_value={'summary': 'Looks good.'}):

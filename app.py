@@ -219,6 +219,7 @@ os.makedirs(UPLOAD_FOLDER, exist_ok=True)
 # happened (#159). At most this many wait at once per Gunicorn worker (4 to 6
 # threads each), so a slow Beehiiv can't stop the worker serving other pages.
 _beehiiv_slots = threading.BoundedSemaphore(2)
+_BEEHIIV_SLOT_WAIT = 1  # seconds for a place, so people signing up together all get in
 _BEEHIIV_TIMEOUT = (3, 6)  # seconds to connect, then to answer
 
 # ============================================================
@@ -1357,11 +1358,14 @@ def _beehiiv_sign_up(email, first_name, utm_source, api_key, pub_id):
     except Exception as exc:
         print(f"Beehiiv error: {log_safe.describe(exc)}")
         return 'unsure'
-    if status == 'active':
-        return 'subscribed'
-    if status in ('invalid', 'inactive'):
-        return 'refused'
-    return 'received' if status else 'unsure'
+    # A status not listed here is never called a success.
+    return {
+        'active': 'subscribed',
+        'validating': 'received',
+        'pending': 'received',
+        'invalid': 'refused',
+        'inactive': 'refused',
+    }.get(status, 'unsure')
 
 
 @app.route('/api/subscribe', methods=['POST'])
@@ -1398,7 +1402,7 @@ def subscribe_newsletter():
         if not beehiiv_key or not pub_id:
             return jsonify({"error": SIGN_UP_FAILED_MESSAGE}), 503
 
-        if not _beehiiv_slots.acquire(blocking=False):
+        if not _beehiiv_slots.acquire(timeout=_BEEHIIV_SLOT_WAIT):
             return jsonify({"error": SIGN_UP_FAILED_MESSAGE}), 503
         try:
             outcome = _beehiiv_sign_up(email, first_name, utm_source, beehiiv_key, pub_id)
