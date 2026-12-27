@@ -472,6 +472,24 @@ class TextToolTests(Base):
         self.assertEqual(cut['cover_letter'], one)
         self.assertIn('error', self.ask('generate_cover_letter', 'Here is your letter:'))
 
+    def test_only_the_greeting_and_sign_off_are_taken_out_of_a_letter(self):
+        one, two = 'I cut monthly reporting from five days to one.', 'Yours is a team I have followed for years.'
+        for reply, shown in (
+            (f'Dear Hiring Manager, {one}\n\n{two}', f'{one}\n\n{two}'),
+            (f'Dear Hiring Manager,\n\n{one}\n\n{two}\n\nYours sincerely,', f'{one}\n\n{two}'),
+            (f'Dear Sir or Madam\n{one}\nSincerely, Jordan Example', one),
+            (f'# Cover letter\n\nDEAR TEAM: {one}\nBest regards', one),
+            (f'{one}\n\n{two}\nYours', f'{one}\n\n{two}'),
+            (f'## {one} {two}', f'{one} {two}'),
+            (f'Dear Dr. Okafor \u2013 {one}', one),
+            (f'Dear team. {one}', one),
+            (f'{one}\nDear to me is the idea that data should help people, not confuse them.',) * 2,
+            ('Dear to me is the idea that data should help people, not confuse them.',) * 2,
+            (f'{one}\nSincerely, I believe this role fits.\nBest regards from a happy customer led me here.',) * 2,
+        ):
+            self.assertEqual(self.ask('generate_cover_letter', reply), {'cover_letter': shown})
+        self.assertIn('error', self.ask('generate_cover_letter', 'Dear Hiring Manager,\n\nYours sincerely,'))
+
     def test_a_cut_off_cover_letter_ends_on_a_sentence_and_says_so(self):
         result = self.ask('generate_cover_letter', message('First point made. Second point was ab', 'max_tokens'))
         self.assertEqual(result['cover_letter'], 'First point made.')
@@ -513,6 +531,11 @@ class RewriteTests(Base):
                               ('skills', ['SQL'] * 20), ('summary', 'x' * 1300)):
             note = self.ask('generate_clinic_rewrite', {**good, section: more}).get('note', '')
             self.assertIn(f'missing from this version: {section}. Add it from your own CV.', note)
+        for lost in ({'title': 'Analyst', 'company': 'Example Ltd', 'bullets': ['Did it.']}, {**role, 'heading': None},
+                     {**role, 'heading': ''}):
+            for jobs in ([lost], [role, lost]):
+                note = self.ask('generate_clinic_rewrite', {**good, 'experience': jobs}).get('note', '')
+                self.assertIn('missing from this version: experience. Add it from your own CV, or try again.', note)
         jobs = [{**role, 'heading': f'Job {n}'} for n in range(1, 11)]
         result = self.ask('generate_clinic_rewrite', {**good, 'experience': jobs})
         self.assertEqual(len(result['sections']['experience']), 8)
