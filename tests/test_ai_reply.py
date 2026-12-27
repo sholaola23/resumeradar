@@ -252,6 +252,21 @@ class ScanTests(Base):
         self.assertNotIn('partial_note', result)
         self.assertEqual(len(self.cached), 1)
 
+    def test_a_reply_with_no_advice_in_it_is_not_an_ai_report(self):
+        empty = {**SCAN, **{field: [] for field in ai_analyzer._ADVICE_LISTS}}
+        result = self.scan(empty)
+        self.check('get_ai_suggestions', result, empty)
+        self.assertFalse(result['ai_powered'])
+        self.assertEqual(self.cached, [])
+
+    def test_the_clinic_note_names_only_what_that_page_shows(self):
+        def note(field):
+            self.reply = message(json.dumps({**SCAN, field: 7}))
+            return ai_analyzer.get_ai_suggestions('cv', 'job', KEYWORDS, clinic=True).get('partial_note')
+        for field in ('strengths', 'keyword_suggestions', 'rewrite_suggestions', 'cover_letter_points'):
+            self.assertIsNone(note(field), field)
+        self.assertIn('come through: quick wins. ', note('quick_wins'))
+
     def test_a_bad_field_is_left_out_named_and_the_rest_kept(self):
         for field, name in ai_analyzer._PART_NAMES.items():
             result = self.scan({**SCAN, field: 7})
@@ -320,6 +335,20 @@ class TextToolTests(Base):
         self.assertIn('cut short', result['note'])
         self.assertIn('error', self.ask('generate_cover_letter', message('No sentence ends', 'max_tokens')))
         self.assertEqual(self.cached, [])
+
+
+class PaidUnusableReplyTests(Base):
+    def test_it_keeps_the_daily_go(self):
+        """A job description that provokes unusable replies can't get past the limit."""
+        import app as app_module
+        for name in TextToolTests.TOOLS:
+            with patch.object(app_module.ai_ratelimit, 'release') as release, app_module.app.app_context():
+                response, status = app_module._ai_tool_response(self.ask(name, '{"letter": "x"}'), use='go')
+                self.assertEqual(status, 500)
+                self.assertEqual(list(response.get_json()), ['error'])
+                release.assert_not_called()
+                app_module._ai_tool_response({'error': 'Claude is down'}, use='go')
+                release.assert_called_once_with('go')
 
 
 class RewriteTests(Base):

@@ -46,6 +46,10 @@ SCAN_CACHE_TOOL = "scan_suggestions:v5"
 # route can hand back the visitor's daily go (no Claude call was made). The
 # route removes it before replying.
 FROM_CACHE = "_from_cache"
+# Set on a writing tool's error when Claude answered but nothing was usable.
+# The call was paid for, so the route keeps the visitor's daily go; otherwise
+# a job description that provokes such replies would get past the daily limit.
+BILLED = "_billed"
 
 # The shape each scan field must have before it is cached, signed or shown.
 _SCAN_SCHEMA = {
@@ -71,6 +75,8 @@ _PART_NAMES = {
     "quick_wins": "improvements to start with",
     "cover_letter_points": "cover letter points",
 }
+# The clinic page shows only these.
+_CLINIC_PART_NAMES = {"summary": "summary", "critical_improvements": "key improvements", "quick_wins": "quick wins"}
 
 
 def _scan_cache_inputs(resume_text, job_description):
@@ -154,15 +160,18 @@ def _scan_limit_note():
             "Scan again tomorrow if you want AI advice too.")
 
 
-def _partial_note(missing):
-    """Shown on the results page when part of the AI reply could not be used."""
-    names = [_PART_NAMES[field] for field in missing]
+def _partial_note(missing, part_names):
+    """Shown on the results page when part of the AI reply could not be used.
+    Empty when the page never shows the parts that are missing."""
+    names = [part_names[field] for field in missing if field in part_names]
+    if not names:
+        return ""
     parts = names[0] if len(names) == 1 else f"{', '.join(names[:-1])} and {names[-1]}"
     return (f"Some of the AI advice for this scan did not come through: {parts}. "
             "The rest of this report is complete. Scan again if you want the full advice.")
 
 
-def _scan_suggestions(message, keyword_results):
+def _scan_suggestions(message, keyword_results, clinic=False):
     """(suggestions, whole) from Claude's reply to a scan. Always a full set
     of fields in the right shape. Without any usable advice list the visitor
     gets the rule-based suggestions, and whole is False."""
@@ -175,10 +184,12 @@ def _scan_suggestions(message, keyword_results):
         # Field names are ours. The reply is written from the user's CV, so
         # its text must never reach the logs.
         print(f"AI reply could not be parsed in full (missing or cut short: {', '.join(missing)})")
-        if not any(found[field] for field in _ADVICE_LISTS):
-            suggestions["api_error"] = "AI analysis temporarily unavailable. Showing rule-based suggestions."
-            return suggestions, False
-        suggestions["partial_note"] = _partial_note(missing)
+    if not any(found[field] for field in _ADVICE_LISTS):
+        suggestions["api_error"] = "AI analysis temporarily unavailable. Showing rule-based suggestions."
+        return suggestions, False
+    note = _partial_note(missing, _CLINIC_PART_NAMES if clinic else _PART_NAMES)
+    if note:
+        suggestions["partial_note"] = note
     for field in _ADVICE_LISTS:
         suggestions[field] = found[field] or []
     for item in suggestions["critical_improvements"]:
@@ -344,7 +355,7 @@ Limit: max 3 strengths, max 3 critical_improvements, max 4 keyword_suggestions, 
                 fallback["unbilled"] = True
             return fallback
 
-        suggestions, whole = _scan_suggestions(message, keyword_results)
+        suggestions, whole = _scan_suggestions(message, keyword_results, clinic)
         # Only a complete answer is reused; any other is retried next time.
         if whole and not clinic:
             ai_cache.cache_set(SCAN_CACHE_TOOL, suggestions, *cache_inputs)
@@ -449,7 +460,8 @@ Write the cover letter body now:"""
         cover_letter = '\n'.join(cleaned).strip()
 
         if not cover_letter:
-            raise ValueError("no usable text in the reply")
+            ai_metrics.record_error(tool)
+            return {"error": "Could not generate cover letter. Please try again.", BILLED: True}
 
         result = {"cover_letter": cover_letter}
         if whole:
@@ -520,7 +532,8 @@ Rewritten bullet:"""
 
         enhanced, whole = ai_reply.read_text(message)
         if not whole:
-            raise ValueError("no usable text in the reply")
+            ai_metrics.record_error(tool)
+            return {"error": "Could not enhance bullet point. Please try again.", BILLED: True}
         if enhanced.startswith('- '):
             enhanced = enhanced[2:]
         if enhanced.startswith('• '):
@@ -596,7 +609,8 @@ Professional Summary:"""
 
         summary, whole = ai_reply.read_text(message)
         if not whole:
-            raise ValueError("no usable text in the reply")
+            ai_metrics.record_error(tool)
+            return {"error": "Could not generate summary. Please try again.", BILLED: True}
         result = {"summary": summary}
         ai_cache.cache_set(tool, result, resume_text, job_description)
 

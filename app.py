@@ -30,7 +30,7 @@ from backend.resume_parser import parse_resume
 from backend.fix_ranker import rank_fixes
 from backend.transferable_skills import find_bridges
 from backend.keyword_engine import extract_keywords_from_text, calculate_match, analyze_ats_formatting, calculate_recruiter_tips_score, analyze_requirements, locate_job_terms, keyword_display_map, explain_match
-from backend.ai_analyzer import get_ai_suggestions, generate_cover_letter, enhance_bullet_point, generate_resume_summary, generate_clinic_rewrite, FROM_CACHE
+from backend.ai_analyzer import get_ai_suggestions, generate_cover_letter, enhance_bullet_point, generate_resume_summary, generate_clinic_rewrite, BILLED, FROM_CACHE
 from backend.report_generator import generate_pdf_report
 from backend.score_format import whole_percent
 from backend import report_signing
@@ -779,9 +779,11 @@ def _ai_tool_response(result, use):
     """Reply for a free AI tool. The visitor's daily go (use, from
     ai_ratelimit.check_and_increment, or None for a bundle credit) is given
     back when nothing was spent on it: Claude failed, the daily budget is
-    spent, or the answer came from the 1-hour cache."""
+    spent, or the answer came from the 1-hour cache. An answer that was paid
+    for but could not be used keeps the go."""
     from_cache = result.pop(FROM_CACHE, False)
-    if "error" in result or from_cache:
+    billed = result.pop(BILLED, False)
+    if from_cache or ("error" in result and not billed):
         if use is not None:
             ai_ratelimit.release(use)
     if "error" in result:
