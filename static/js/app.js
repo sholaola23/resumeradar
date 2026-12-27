@@ -1289,6 +1289,11 @@ Nice to Have
             }
         }
 
+        // Save last, once per scan: a report that fails to draw is never saved, and
+        // renderDeepResults runs on later clicks, so saving there would undo "Clear history" (#121).
+        saveScanToHistory(data);
+        renderScanHistory();
+
         updateJumpMenu();
 
         // Scroll to results, and move keyboard and screen reader focus there too, so the
@@ -1342,7 +1347,6 @@ Nice to Have
 
 
         // Scan History
-        saveScanToHistory(data);
         renderScanHistory();
 
         trackOncePerScan('deep_results_unlocked');
@@ -2229,8 +2233,8 @@ Nice to Have
 
         const history = getScanHistory();
 
-        if (history.length < 2) {
-            // Need at least 2 scans to show progress
+        // Show the card from one saved scan, so that scan can be cleared.
+        if (history.length === 0) {
             card.style.display = 'none';
             return;
         }
@@ -2243,7 +2247,7 @@ Nice to Have
         const maxScore = 100;
         chart.innerHTML = `
             <p class="history-chart-title">This job: ${escapeHtml(ResumeRadarScan.jobTitle(latest.jdSnippet))}</p>
-            <div class="history-bars">
+            ${chartData.length < 2 ? '' : `<div class="history-bars">
                 ${chartData.map((entry, i) => {
                     const height = Math.max(4, (entry.score / maxScore) * 100);
                     let barColor = entry.score >= 75 ? 'var(--success)' : entry.score >= 50 ? 'var(--warning)' : 'var(--danger)';
@@ -2255,8 +2259,8 @@ Nice to Have
                         </div>
                     `;
                 }).join('')}
-            </div>
-            ${_trendIndicator(chartData)}
+            </div>`}
+            ${Number.isFinite(latest.score) ? _trendIndicator(chartData) : ''}
         `;
 
         // --- History list (last 5) ---

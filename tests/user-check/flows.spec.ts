@@ -1,5 +1,6 @@
 // Each test.describe block matches a row in docs/feature-map.md.
 import { test, expect, fixtures, checkPage, scanPasted, expectScanResults, isApi } from './helpers';
+import type { Page } from '@playwright/test';
 
 test.describe('Scan with a CV and a job description', () => {
   test('home page loads and passes axe', async ({ page }) => {
@@ -312,7 +313,9 @@ test.describe('Copy report and rescan', () => {
 
   test('rescan compares with the last scan, and history can be cleared', async ({ page }) => {
     await scanPasted(page);
-    await expect(page.locator('#scanHistoryCard')).toBeHidden(); // one scan: nothing to compare yet
+    await expect(page.locator('#historyList .history-entry')).toHaveCount(1);
+    await expect(page.locator('#historyChart .history-bars')).toHaveCount(0); // one scan: nothing to compare yet
+    await expect(page.locator('#rescanComparison')).toBeHidden();
     await page.locator('#rescanUpdatedBtn').click();
     await expect(page.locator('#rescanHint')).toBeVisible();
     await expect(page.locator('#jobDescription')).toHaveValue(fixtures.job_description);
@@ -368,6 +371,90 @@ test.describe('Newsletter sign-up', () => {
       .poll(async () => (await (await page.request.get('/__user-check/beehiiv')).json()).map((c: any) => c.email))
       .toContain(address);
   });
+});
+
+test.describe('Clear scan history', () => {
+  for (const [name, job, score, advice] of [
+    ['one saved scan can be cleared', fixtures.job_description, /^\d+%/, 'Scan a revision against the same job'],
+    ['a scan with no score can be cleared', 'Come and join us. We are a friendly bunch and we would love to hear from you, whoever you are. Tell us a little about yourself.', /^Not scored/, ''],
+  ] as const) {
+    test(name, async ({ page }) => {
+      await page.goto('/');
+      await page.locator('.tab-btn[data-tab="paste"]').click();
+      await page.locator('#resumeText').fill(fixtures.cv_text);
+      await page.locator('#jobDescription').fill(job);
+      await page.locator('#scanBtn').click();
+      await expect(page.locator('#historyList .history-entry')).toHaveCount(1);
+      await expect(page.locator('#historyList .history-entry-score')).toHaveText(score);
+      await expect(page.locator('#historyChart .history-bars')).toHaveCount(0); // a chart needs two scans
+      // With no score, a rescan has nothing to compare, so the card does not suggest one.
+      await expect(page.locator('#historyChart .history-trend')).toHaveCount(advice ? 1 : 0);
+      if (advice) await expect(page.locator('#historyChart .history-trend')).toContainText(advice);
+      await page.locator('#scanHistoryCard').scrollIntoViewIfNeeded();
+      await checkPage(page, name);
+      await page.locator('#clearHistoryBtn').click();
+      await expect(page.locator('#scanHistoryCard')).toBeHidden();
+      expect(await page.evaluate(() => localStorage.getItem('resumeradar_scan_history'))).toBeNull();
+    });
+  }
+
+  test('a report that fails to draw is not saved', async ({ page, guard }) => {
+    guard.allowConsole.push(/Scan error/);
+    const saved = () => page.evaluate(() => JSON.parse(localStorage.getItem('resumeradar_scan_history') ?? '[]').length);
+    let odd: Record<string, unknown> = {};
+    await page.route('**/api/scan', async (route) => {
+      const response = await route.fetch();
+      const json = await response.json();
+      await route.fulfill({ response, json: { ...json, ai_suggestions: { ...json.ai_suggestions, ...odd } } });
+    });
+    const scanFails = async () => {
+      await page.goto('/');
+      await page.locator('.tab-btn[data-tab="paste"]').click();
+      await page.locator('#resumeText').fill(fixtures.cv_text);
+      await page.locator('#jobDescription').fill(fixtures.job_description);
+      await page.locator('#scanBtn').click();
+      await expect(page.locator('#errorMessage')).toContainText('We could not reach ResumeRadar');
+    };
+    // Replies with one field in the wrong shape, each of which stops the report part-way.
+    for (odd of [{ strengths: 'Good with data' }, { keyword_suggestions: [null] }, { cover_letter_points: 'Knows SQL' }, { quick_wins: [null] }]) {
+      await scanFails();
+      expect(await saved(), `scans saved after ${JSON.stringify(odd)}`).toBe(0);
+      await expect(page.locator('#scanHistoryCard')).toBeHidden();
+    }
+    // A failed scan leaves the scan saved before it alone.
+    odd = {};
+    await scanPasted(page);
+    expect(await saved()).toBe(1);
+    odd = { strengths: 'Good with data' };
+    await scanFails();
+    expect(await saved()).toBe(1);
+  });
+
+  // Issue #121: both buttons redraw the results, which used to save the scan again.
+  for (const [label, dismiss] of [
+    ['"No thanks"', (page: Page) => page.locator('#inlineGateSkip').click()],
+    ['signing up', async (page: Page) => {
+      await page.locator('#inlineGateFirstName').fill('Jordan');
+      await page.locator('#inlineGateEmail').fill(`cleared.${test.info().project.name}@example.com`);
+      await page.locator('#inlineGateCard .inline-gate-btn').click();
+    }],
+  ] as const) {
+    test(`a cleared scan history stays cleared after ${label}`, async ({ page }) => {
+      const saved = () => page.evaluate(() => JSON.parse(localStorage.getItem('resumeradar_scan_history') ?? '[]').length);
+      await scanPasted(page);
+      await page.locator('#rescanUpdatedBtn').click();
+      await page.locator('#scanBtn').click();
+      await expect(page.locator('#historyList .history-entry')).toHaveCount(2);
+      await expect(page.locator('#historyChart .history-bar')).toHaveCount(2);
+      expect(await saved()).toBe(2);
+      await page.locator('#clearHistoryBtn').click();
+      expect(await saved()).toBe(0);
+      await dismiss(page);
+      await expect(page.locator('#inlineGateCard')).toBeHidden();
+      expect(await saved(), 'scans saved after clearing').toBe(0);
+      await expect(page.locator('#scanHistoryCard')).toBeHidden();
+    });
+  }
 });
 
 test.describe('Was this useful?', () => {
