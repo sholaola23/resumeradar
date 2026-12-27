@@ -167,7 +167,7 @@ const ACTIONS: Record<string, Action> = {
   newsletter: {
     calls: ['/api/subscribe'],
     progress: /(Subscribing|Signing|Joining|Sending|Unlocking)[^\n]*(…|\.\.\.)/i,
-    success: /Subscribed to|Sign-up received/i,
+    success: /Subscribed|Sign-up received/i,
     failure: '#inlineGateError',
     open: async (page) => {
       await scanPasted(page);
@@ -357,6 +357,7 @@ test.describe('Progress and success messages tell the truth', () => {
     await page.locator('.inline-gate-btn').focus();
     await page.keyboard.press('Enter');
     await expect(page.locator('#inlineGateError')).toHaveText('Your sign-up did not go through. Check your email address and try again.');
+    await expect(page.locator('#toastLive')).toBeEmpty(); // no "Subscribing..." left once it has failed
     await expect(page.locator('.inline-gate-btn')).toBeFocused();
     await expect(page.locator('#inlineGateEmail')).toHaveValue('messages@example.com');
     expect(await remembered()).toBeNull();
@@ -367,14 +368,18 @@ test.describe('Progress and success messages tell the truth', () => {
     // Pressing again while it waits asks only once.
     await mode('validating');
     let asked = 0;
+    let release = () => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
     await page.route('**/api/subscribe', async (route) => {
       asked += 1;
-      await page.waitForTimeout(500);
+      await held;
       await route.continue();
     });
     await page.keyboard.press('Enter');
     await expect(page.locator('.inline-gate-btn')).toContainText('Subscribing');
+    await expect(page.locator('#toastLive')).toHaveText('Subscribing...'); // screen readers hear the wait too
     await page.keyboard.press('Enter');
+    release();
     await expect(page.locator('#toastMessage')).toHaveText('Sign-up received. Check your inbox for an email from Shola’s Tech Notes.');
     await checkPage(page, 'newsletter sign-up received');
     await expect(card).toBeHidden();
