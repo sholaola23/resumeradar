@@ -2286,18 +2286,16 @@ Nice to Have
         // --- Mini bar chart (last 10 scans, oldest to newest) ---
         const latest = history[0];
         const chartData = history.filter(entry => ResumeRadarScan.scoreDelta(latest, entry) !== null).slice(0, 10).reverse();
-        const maxScore = 100;
         chart.innerHTML = `
             <p class="history-chart-title">This job: ${escapeHtml(ResumeRadarScan.jobTitle(latest.jdSnippet))}</p>
             ${chartData.length < 2 ? '' : `<div class="history-bars">
                 ${chartData.map((entry, i) => {
-                    const height = Math.max(4, (entry.score / maxScore) * 100);
                     let barColor = entry.score >= 75 ? 'var(--success)' : entry.score >= 50 ? 'var(--warning)' : 'var(--danger)';
                     const isLatest = i === chartData.length - 1;
                     return `
                         <div class="history-bar-wrap ${isLatest ? 'latest' : ''}" title="${entry.score}%, ${new Date(entry.date).toLocaleDateString()}">
                             <span class="history-bar-score">${entry.score}%</span>
-                            <div class="history-bar" style="height: ${height}%; background: ${barColor};"></div>
+                            <div class="history-bar" style="--score: ${Math.max(4, entry.score) / 100}; background: ${barColor};"></div>
                         </div>
                     `;
                 }).join('')}

@@ -62,6 +62,28 @@ test.describe('Scan with a CV and a job description', () => {
     await checkPage(page, 'scan history');
   });
 
+  test('a higher score always has a taller history bar', async ({ page }) => {
+    await scanPasted(page);
+    // Newest first, as the app saves them.
+    await page.evaluate(() => {
+      const key = 'resumeradar_scan_history';
+      const [first] = JSON.parse(localStorage.getItem(key) || '[]');
+      const scans = [95, 92, 88, 85, 80, 60, 30].map((score, i) => ({ ...first, id: `rising-${i}`, score }));
+      localStorage.setItem(key, JSON.stringify(scans));
+    });
+    // The latest scan is the best one.
+    await page.route('**/api/scan', async (route) => {
+      const response = await route.fetch();
+      await route.fulfill({ response, json: { ...(await response.json()), match_score: 98 } });
+    });
+    await scanPasted(page);
+    const bars = page.locator('#scanHistoryCard .history-bar');
+    await expect(bars).toHaveCount(8);
+    await expect(page.locator('.history-bar-wrap.latest')).toContainText('98%');
+    const heights = await bars.evaluateAll((els) => els.map((el) => el.getBoundingClientRect().height));
+    expect(heights.every((h, i) => i === 0 || h > (heights[i - 1] ?? 0)), `bar heights ${heights.map(Math.round).join(', ')}`).toBe(true);
+  });
+
   test('example report runs a scan', async ({ page }) => {
     await page.goto('/');
     await page.locator('#demoScanBtn').click();
@@ -418,6 +440,8 @@ test.describe('Share link', () => {
     await scanPasted(page);
     const button = page.locator('[data-share-job]');
     await button.scrollIntoViewIfNeeded();
+    // Already there while empty, so a screen reader reads the message when it arrives.
+    await expect(page.locator('#shareCard').getByRole('status')).toHaveCount(1);
     await button.click();
     await expect(page.locator('#shareCard [data-share-status]')).not.toBeEmpty();
     const link = await page.evaluate(() => navigator.clipboard.readText());
