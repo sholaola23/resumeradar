@@ -127,7 +127,7 @@ def _parse(text):
             break
         if len(closers) > 1:
             return data, next(reversed(data), None)
-        return data, "" if re.search(r"\w", text[end:]) else None
+        return data, "" if re.match(r'[\s,]*"\w', text[end:]) else None
     return None, None
 
 

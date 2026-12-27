@@ -589,7 +589,7 @@ class RewriteTests(Base):
             reply = text[:start] + extra
             for end in range(start + 4, len(reply)):
                 self.assertIn('other sections', self.ask('generate_clinic_rewrite', reply[:end]).get('note', ''), reply[start:end])
-        for end in ('', ',', '\n'):
+        for end in ('', ',', '\n', ',}\n\nI left out your contact details as asked.', '\n\nI left out your contact details.'):
             self.assertNotIn('note', self.ask('generate_clinic_rewrite', text[:start] + end))
         for whole in ({'experience': [{'heading': '', 'bullets': []}]}, {'experience': [{**role, 'company': '', 'dates': None}]}, {'projects': []},
                       {'projects': [{'name': '', 'bullets': []}]}, {'languages': [' ', None]},
