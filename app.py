@@ -41,8 +41,8 @@ from backend.role_content import ROLE_CONTENT
 from backend.site_copy import STRAPLINE, PRIVACY_LINE
 from backend.cv_pdf_generator import generate_cv_pdf
 from backend.cv_docx_generator import generate_cv_docx
-import stripe
 from backend.stripe_utils import (
+    load_stripe,
     create_checkout_session, verify_checkout_payment, verify_webhook_signature,
     create_bundle_checkout_session, verify_bundle_payment,
 )
@@ -382,14 +382,35 @@ def allowed_file(filename):
     return '.' in filename and filename.rsplit('.', 1)[1].lower() in ALLOWED_EXTENSIONS
 
 
-def _parse_upload(resume_file, **options):
+# A visitor whose files keep going past the reading limits waits before sending
+# another, because everyone's uploads share one queue. Counted in the rate
+# limiter's own storage. If that is down nobody is paused.
+HEAVY_FILES_ALLOWED = 3
+HEAVY_FILES_PAUSE_SECONDS = 300
+
+
+def _parse_upload(resume_file, visitor, **options):
     """Read an uploaded CV that allowed_file() has accepted. Every upload route
     uses this, so each file is read under upload_reader's memory and time limits.
     The file is only ever in memory, and is dropped as soon as it is read, not
     when the request ends."""
     file_type = resume_file.filename.rsplit('.', 1)[1].lower()
+    key = f'heavy-files:{visitor}'
+
+    def paused():
+        try:
+            return limiter.enabled and limiter.storage.get(key) >= HEAVY_FILES_ALLOWED
+        except Exception:
+            return False
+
     try:
-        return read_upload(resume_file.stream.getvalue(), file_type, **options)
+        result = read_upload(resume_file.stream.getvalue(), file_type, paused=paused, **options)
+        if result.pop('heavy', False) and limiter.enabled:
+            try:
+                limiter.storage.incr(key, HEAVY_FILES_PAUSE_SECONDS)
+            except Exception as e:
+                print(f"Heavy file not counted: {log_safe.describe(e)}")
+        return result
     finally:
         resume_file.close()
 
@@ -693,14 +714,14 @@ def scan_resume():
         if resume_file and resume_file.filename:
             if not allowed_file(resume_file.filename):
                 return jsonify({"error": "Please upload a PDF or DOCX file."}), 400
-            parse_result = _parse_upload(resume_file)
+            parse_result = _parse_upload(resume_file, _client_ip())
         elif resume_text:
             parse_result = parse_resume(pasted_text=resume_text)
         else:
             return jsonify({"error": "Please upload your CV or paste your CV text."}), 400
 
         if parse_result["error"]:
-            return jsonify({"error": parse_result["error"]}), 503 if parse_result.get("busy") else 400
+            return jsonify({"error": parse_result["error"]}), parse_result.get("status", 400)
 
         extracted_resume_text = parse_result["text"]
 
@@ -1709,10 +1730,10 @@ def build_generate_from_upload():
         if not allowed_file(resume_file.filename):
             return jsonify({"error": "Please upload a PDF or DOCX file."}), 400
 
-        parse_result = _parse_upload(resume_file)
+        parse_result = _parse_upload(resume_file, _client_ip())
 
         if parse_result.get("error"):
-            return jsonify({"error": parse_result["error"]}), 400
+            return jsonify({"error": parse_result["error"]}), parse_result.get("status", 400)
 
         resume_text = parse_result.get("text", "")
         if not resume_text or len(resume_text.strip()) < 50:
@@ -2652,7 +2673,7 @@ def free_download_nigeria():
         # Layer 3: Verify Stripe session — unpaid + token matches metadata
         # Done BEFORE consuming nonce so transient Stripe failures allow retry
         try:
-            session = stripe.checkout.Session.retrieve(session_id)
+            session = load_stripe().checkout.Session.retrieve(session_id)
         except Exception:
             return jsonify({"error": "Could not verify checkout session."}), 400
 
@@ -3665,17 +3686,17 @@ def clinic_scan():
                 return _clinic_json({"error": "Please upload a PDF or DOCX file."}, 400)
             # A whole room uploads at once, and the page queues by itself, so
             # don't hold the public site's threads while waiting.
-            parse_result = _parse_upload(resume_file, wait=1)
+            parse_result = _parse_upload(resume_file, f'clinic:{device}', wait=1)
         elif resume_text:
             if len(resume_text) > MAX_RESUME_CHARS:
                 return _clinic_json({"error": f"Your CV text is too long (up to {MAX_RESUME_CHARS:,} characters)."}, 400)
             parse_result = parse_resume(pasted_text=resume_text)
         else:
             return _clinic_json({"error": "Please paste your CV or choose a file."}, 400)
-        if parse_result.get("busy"):   # the page waits and tries again by itself
+        if parse_result.get("status") == 503:   # the page waits and tries again by itself
             return _clinic_json({"error": CLINIC_BUSY_MESSAGE, "busy": True}, 503)
         if parse_result["error"]:
-            return _clinic_json({"error": parse_result["error"]}, 400)
+            return _clinic_json({"error": parse_result["error"]}, parse_result.get("status", 400))
         # Contact details are removed before anything else sees the text, but
         # the formatting check (local, rule-based) reads the original, so it
         # doesn't tell people to add details they had.

@@ -86,7 +86,7 @@ class CeilingTests(unittest.TestCase):
     @LINUX
     def test_the_same_reading_is_allowed_without_the_ceiling(self):
         # Proves the test above is refused by the ceiling and nothing else.
-        with _reader(NEEDS_TOO_MUCH, 'upload_reader._limit_this_process = lambda: (lambda: False)'):
+        with _reader(NEEDS_TOO_MUCH, 'upload_reader._limit_this_process = lambda file_type: (lambda: False)'):
             self.assertEqual(_read()[0]['text'], 'read')
 
     @LINUX
@@ -99,10 +99,13 @@ class CeilingTests(unittest.TestCase):
     def test_reading_that_never_ends_is_stopped(self):
         with _reader('time.sleep(60)'), patch.object(upload_reader, 'READ_SECONDS', 1):
             self.assertEqual(_read()[0]['error'], upload_reader.TOO_HEAVY)
-        started = time.monotonic()
-        with _reader('while True: pass', 'upload_reader.READ_CPU_SECONDS = 1'):
-            self.assertEqual(_read()[0]['error'], upload_reader.TOO_HEAVY)
-        self.assertLess(time.monotonic() - started, upload_reader.READ_SECONDS / 2)
+        for file_type in product.ALLOWED_EXTENSIONS:
+            # Processor time, so a file that keeps the server busy holds the
+            # queue for far less than the time allowed to a slow machine.
+            with self.subTest(file_type=file_type), _reader('while True: pass'):
+                started = time.monotonic()
+                self.assertEqual(_read(file_type=file_type)[0]['error'], upload_reader.TOO_HEAVY)
+                self.assertLess(time.monotonic() - started, upload_reader.READ_SECONDS / 2)
 
     def test_the_next_upload_is_read_after_one_ends_its_process(self):
         with _reader('os.kill(os.getpid(), 9)'):
@@ -158,7 +161,7 @@ class OneAtATimeTests(unittest.TestCase):
                 self.assertTrue(upload_reader._waiting.acquire(blocking=False))
                 self.addCleanup(upload_reader._waiting.release)
             started = time.monotonic()
-            self.assertTrue(upload_reader.read_upload(b'x', 'pdf')['busy'])
+            self.assertEqual(upload_reader.read_upload(b'x', 'pdf')['status'], 503)
             self.assertLess(time.monotonic() - started, 3)
         self.assertEqual((scan.status_code, scan.get_json()['error']), (503, upload_reader.BUSY))
         # The clinic page queues and retries by itself when it sees "busy".
@@ -200,11 +203,15 @@ class EveryRouteTests(unittest.TestCase):
                 self.assertEqual([k.arg for k in node.keywords], ['pasted_text'],
                                  f'app.py:{node.lineno} Read files with read_upload, which limits memory and time.')
                 self.assertEqual(node.args, [])
+
+    def test_a_worker_does_not_hold_libraries_it_rarely_needs(self):
+        # Each worker has its own copy, and that memory is needed for reading files.
         loaded = subprocess.run(
             [sys.executable, '-c', 'import sys; from unittest.mock import patch\n'
-             'with patch("dotenv.load_dotenv"): import app\nprint("LOADED", "pypdf" in sys.modules)'],
+             'with patch("dotenv.load_dotenv"): import app\n'
+             'print("LOADED", [m for m in ("pypdf", "stripe") if m in sys.modules])'],
             cwd=REPO, env={'PATH': os.environ['PATH']}, capture_output=True, text=True, timeout=60).stdout
-        self.assertIn('LOADED False', loaded)
+        self.assertIn('LOADED []', loaded)
 
     @LINUX
     def test_every_upload_view_refuses_a_file_that_needs_too_much(self):
@@ -215,6 +222,42 @@ class EveryRouteTests(unittest.TestCase):
                     patch.object(product, '_clinic_device', return_value='device'):
                 resp = product.app.test_client().post(path, **_form('cv.pdf', _pdf()))
                 self.assertEqual((resp.status_code, resp.get_json()['error']), (400, upload_reader.TOO_HEAVY))
+
+    def test_a_sender_of_files_that_pass_the_limits_is_paused_and_nobody_else(self):
+        product.limiter.enabled = True
+        for view, path in UPLOADS.items():
+            product.limiter.storage.reset()
+            self.addCleanup(product.limiter.storage.reset)
+            sender = ['first']
+
+            def send(content=b'%PDF-'):
+                # The clinic goes by device, as one room shares an address.
+                with patch.dict(os.environ, {'CV_BUILDER_ENABLED': 'true'}), \
+                        patch.object(product.clinic, 'is_open', return_value=True), \
+                        patch.object(product, '_clinic_device', side_effect=lambda: sender[0]), \
+                        patch.object(product, '_client_ip', side_effect=lambda: sender[0]):
+                    resp = product.app.test_client().post(path, **_form('cv.pdf', content))
+                return resp.status_code, resp.get_json().get('error')
+
+            with self.subTest(view=view):
+                with _reader('return {"text": None, "error": "not a CV", "word_count": 0}'):
+                    for _ in range(product.HEAVY_FILES_ALLOWED + 1):   # an ordinary refusal doesn't count
+                        self.assertEqual(send(), (400, 'not a CV'))
+                with _reader('os.kill(os.getpid(), 9)'):
+                    for _ in range(product.HEAVY_FILES_ALLOWED):
+                        self.assertEqual(send(), (400, upload_reader.TOO_HEAVY))
+                with _reader('return {"text": None, "error": "read", "word_count": 0}'):
+                    self.assertEqual(send(), (429, upload_reader.PAUSED))
+                    # Files sent together are checked again when their turn comes.
+                    turns = iter([False, True])
+                    self.assertEqual(
+                        upload_reader.read_upload(b'x', 'pdf', paused=lambda: next(turns))['status'], 429)
+                    sender[0] = 'second'
+                    self.assertEqual(send(), (400, 'read'))
+                    # If the counts can't be read, nobody is locked out.
+                    sender[0] = 'first'
+                    with patch.object(product.limiter.storage, 'get', side_effect=ConnectionError):
+                        self.assertEqual(send(), (400, 'read'))
 
     def test_bodies_that_are_not_uploads_are_kept_small_on_every_route(self):
         limit = product.MAX_TEXT_BODY_LENGTH

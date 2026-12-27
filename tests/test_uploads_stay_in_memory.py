@@ -265,9 +265,9 @@ class UploadRouteTests(unittest.TestCase):
         self.dropped = []
         real_parse_upload = product._parse_upload
 
-        def parse_upload(resume_file, **options):
+        def parse_upload(resume_file, *args, **options):
             try:
-                return real_parse_upload(resume_file, **options)
+                return real_parse_upload(resume_file, *args, **options)
             finally:
                 self.dropped.append(resume_file.stream.closed)
 

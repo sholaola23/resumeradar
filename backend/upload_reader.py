@@ -12,6 +12,7 @@ import fcntl
 import json
 import os
 import resource
+import signal
 import subprocess
 import sys
 import threading
@@ -30,7 +31,8 @@ from backend import log_safe
 # measuring the whole server: it has 512MB.
 READ_MEMORY_BYTES = 48 * 1024 * 1024
 HARD_MEMORY_BYTES = 66 * 1024 * 1024
-READ_CPU_SECONDS = 6
+# Processor time. The slowest realistic CVs took 0.25s as Word and 1.3s as PDF.
+READ_CPU_SECONDS = {'docx': 1.5, 'pdf': 3.5}
 READ_SECONDS = 12
 WAIT_FOR_TURN_SECONDS = 8
 # How many uploads in each worker may wait at once. The live site runs 4
@@ -45,8 +47,10 @@ TOO_HEAVY = ("That file is more complex than we can process. "
              "Please save a simpler version or paste your CV text.")
 TOO_MUCH_TEXT = ("That file holds more text than a CV usually does. "
                  "Please upload just your CV or paste your CV text.")
-BUSY = ("We're reading a lot of CVs right now. "
+BUSY = ("We're still reading other CVs. "
         "Please try again in a minute or paste your CV text.")
+PAUSED = ("Your last few files were too complex for us to read. "
+          "Please paste your CV text, or try another file in 5 minutes.")
 
 _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 # The reading process needs none of the app's keys, so it gets none.
@@ -79,21 +83,27 @@ def _turn(wait):
         yield True
 
 
-def read_upload(content, file_type, wait=WAIT_FOR_TURN_SECONDS):
+def read_upload(content, file_type, wait=WAIT_FOR_TURN_SECONDS, paused=lambda: False):
     """Text of an uploaded PDF or DOCX, given as bytes. Same result as
-    resume_parser.parse_resume, plus "busy" if it never got its turn."""
+    resume_parser.parse_resume, plus a "status" for the reply if it wasn't
+    read, and "heavy" if it went past the limits. `paused` says whether this
+    visitor has to wait before sending another file."""
     if not _waiting.acquire(timeout=min(wait, 1)):
-        return _refused(BUSY, busy=True)
+        return _refused(BUSY, status=503)
     try:
-        return _read_in_turn(content, file_type, wait)
+        return _read_in_turn(content, file_type, wait, paused)
     finally:
         _waiting.release()
 
 
-def _read_in_turn(content, file_type, wait):
+def _read_in_turn(content, file_type, wait, paused):
+    if paused():
+        return _refused(PAUSED, status=429)
     with _turn(wait) as ours:
         if not ours:
-            return _refused(BUSY, busy=True)
+            return _refused(BUSY, status=503)
+        if paused():   # their earlier files may have been read meanwhile
+            return _refused(PAUSED, status=429)
         try:
             done = subprocess.run(
                 [*_COMMAND, file_type],
@@ -102,10 +112,10 @@ def _read_in_turn(content, file_type, wait):
                 timeout=READ_SECONDS)
         except subprocess.TimeoutExpired:
             print("Upload not read: out of time")
-            return _refused(TOO_HEAVY)
+            return _refused(TOO_HEAVY, heavy=True)
     if done.returncode < 0 or done.returncode == _OVER_THE_LIMIT:   # below 0: stopped by the system
         print(f"Upload not read: reader ended with {done.returncode}")
-        return _refused(TOO_HEAVY)
+        return _refused(TOO_HEAVY, heavy=True)
     if done.returncode:   # our fault, not the file's
         print(f"Upload reader failed: {done.stdout.decode()}")
         raise RuntimeError("upload reader failed")
@@ -116,11 +126,12 @@ def _read_in_turn(content, file_type, wait):
     return result
 
 
-def _limit_this_process():
+def _limit_this_process(file_type):
     """Sets the ceilings. Returns a check of whether the file was too heavy."""
     # If it crashes, the system must not save its memory, CV included, to disk.
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
-    resource.setrlimit(resource.RLIMIT_CPU, (READ_CPU_SECONDS, READ_CPU_SECONDS))
+    # Counts only the time from here on, and ends the process when it runs out.
+    signal.setitimer(signal.ITIMER_PROF, READ_CPU_SECONDS[file_type])
     if sys.platform != 'linux':   # macOS has no usable memory limit
         return lambda: False
 
@@ -136,7 +147,7 @@ def _limit_this_process():
 def _main(file_type):
     from backend.resume_parser import load_library, parse_resume
     load_library(file_type)   # before the limits, which are for the file alone
-    too_heavy = _limit_this_process()
+    too_heavy = _limit_this_process(file_type)
     content = BytesIO(sys.stdin.buffer.read())
     # Lines the parser logs go back with the result, for the server's own log.
     # A library's own messages are left out there, as they can quote the CV.
@@ -147,7 +158,7 @@ def _main(file_type):
         result = parse_resume(file_path=content, file_type=file_type)
         if too_heavy():
             print("Upload not read: too much memory")
-            result = _refused(TOO_HEAVY)
+            result = _refused(TOO_HEAVY, heavy=True)
         elif result["text"] and len(result["text"]) > MAX_TEXT_CHARS:
             result = _refused(TOO_MUCH_TEXT)
     sys.stdout.write(json.dumps({**result, "log": log.getvalue().strip()}))
