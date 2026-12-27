@@ -307,6 +307,9 @@ class EveryReaderTests(Base):
     def test_real_writing_that_looks_a_bit_like_code_is_kept(self):
         for text in ('{Hiring Manager}, I am keen.', '[Company name] is where I want to work.',
                      'Rename the heading "summary": call it "Profile".', 'I led a team (2020 to 2024): 5 people.',
+                     '"Stakeholder management": add it to your Skills section with an example.',
+                     '"Make every second count": that line in your advert caught my eye.',
+                     'Change "Responsible for": "Led" reads stronger.', 'For "lead": "managed" is clearer.',
                      'I wrote C++ and C# code, and used {braces} in templates.'):
             for name, key in TextToolTests.TOOLS.items():
                 self.assertEqual(self.ask(name, text).get(key), text)
@@ -389,6 +392,12 @@ class ScanTests(Base):
         # A stray quote mark is not a missing comma: the half before it is not shown.
         result = self.scan('{"strengths": ["Whole.", "Use the "SQL" word"], "quick_wins": ["x"]}')
         self.assertEqual(result['strengths'], ['Whole.'])
+        for odd in ('Use ""CV"" here.', 'Use "CV" here.', 'Use " "CV" here.'):
+            result = self.scan(f'{{"strengths": ["Whole.", "{odd}"], "quick_wins": ["x"]}}')
+            self.assertEqual(result['strengths'], ['Whole.'], odd)
+            result = self.scan(f'{{"strengths": ["Whole."], "summary": "{odd}", "quick_wins": ["x"]}}')
+            self.assertNotIn('Use', result['summary'])
+            self.assertIn('summary', result['partial_note'])
 
     def test_the_pdf_says_what_is_missing(self):
         def pdf_text(reply):

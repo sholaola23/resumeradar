@@ -27,9 +27,13 @@ _CODE = re.compile(r"""
     ```
     | \{\s*(["'] | \w+\s*:)            # {"name  {name:
     | \[\s*["'{]                       # ["  [{
-    | "\s*:\s*["'\[{]                 # "name": "
-    | ^\s*"[^"\n]*"\s*:              # a line that starts with a field name
+    | "[a-z]+_[a-z_]+"\s*:             # "field_name":
+    | "[a-z]+"\s*:\s*([\[{] | "[^"\n]*"\s*([,}\]]|$))   # "name": [   "name": "whole value",
+    | "\s*:\s*"[^"\n]*"\s*[}\]]          # : "value"}
 """, re.VERBOSE | re.MULTILINE)
+# What follows a finished string when only a comma is missing: a space, then
+# another whole string.
+_NEXT_STRING = re.compile(r'\s+"(?:[^"\\]|\\.)*"\s*[,:\]}]')
 _CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
 
 
@@ -78,9 +82,11 @@ def _parse(text):
     # Places the text could end after a finished value, with what closes it.
     cuts, still_open, in_string, escaped = [], [], False, False
     # A string that ends just before the break is finished if the text stops
-    # there or another string follows (a missing comma). Anything else is a
-    # quote mark inside a longer string.
-    last = len(text[:broken_at].rstrip()) if text[broken_at:broken_at + 1] in ("", '"') else -1
+    # there or only a comma is missing. Otherwise the break is a quote mark
+    # inside a longer string, and half a sentence must not pass as a whole one.
+    last = len(text[:broken_at].rstrip())
+    if last < len(text) and not _NEXT_STRING.match(text, last):
+        last = -1
     for i, char in enumerate(text[:broken_at]):
         if in_string:
             if escaped:
