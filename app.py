@@ -3642,7 +3642,7 @@ def clinic_scan():
         resume_file = request.files.get('resume_file')
         if resume_file and resume_file.filename:
             if not allowed_file(resume_file.filename):
-                return _clinic_json({"error": "Please upload a PDF or DOCX file."}, 400)
+                return _clinic_json({"error": "Please upload a PDF or DOCX file.", "bad_file": True}, 400)
             parse_result = _parse_upload(resume_file)
         elif resume_text:
             if len(resume_text) > MAX_RESUME_CHARS:
@@ -3651,13 +3651,14 @@ def clinic_scan():
         else:
             return _clinic_json({"error": "Please paste your CV or choose a file."}, 400)
         if parse_result["error"]:
-            return _clinic_json({"error": parse_result["error"]}, 400)
+            return _clinic_json({"error": parse_result["error"], "bad_file": bool(resume_file)}, 400)
         # Contact details are removed before anything else sees the text, but
         # the formatting check (local, rule-based) reads the original, so it
         # doesn't tell people to add details they had.
         cv_text = clinic.remove_identifiers(parse_result["text"])
         if len(cv_text) > MAX_RESUME_CHARS:
-            return _clinic_json({"error": "That file holds more text than a CV usually does. Please paste just your CV."}, 400)
+            return _clinic_json({"error": "That file holds more text than a CV usually does. Please paste just your CV.",
+                                 "bad_file": bool(resume_file)}, 400)
 
         use = clinic.take("scan", device)
         if not use:

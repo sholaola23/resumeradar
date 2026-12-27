@@ -143,7 +143,14 @@
             function () { text($('progressText'), "The clinic is busy. You're in the queue; trying again in a moment."); })
             .then(function (res) {
                 progress(false);
-                if (!res.ok) { handleProblem(res); return; }
+                if (!res.ok) {
+                    // A refused file can't work a second time. Drop it, or it
+                    // would be sent again in place of the text they paste.
+                    var refused = file && (res.status === 413 || res.d.bad_file);
+                    if (refused && $('resumeFile').files[0] === file) $('resumeFile').value = '';
+                    handleProblem(res);
+                    return;
+                }
                 last = { cv: res.d.resume_text, jd: jd, role: role ? role.value : '' };
                 render(res.d);
             })

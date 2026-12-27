@@ -107,6 +107,62 @@ test.describe('CV file too large', () => {
     await expect(page.locator('#retryBtn')).toBeHidden(); // the same file can't work
     await checkPage(page, 'clinic exactly 5 MB');
   });
+
+  // Each kind of file the server refuses. The rest (test_too_large_requests.py)
+  // come back marked the same way.
+  const REFUSED = [
+    ['too large', pdf(LIMIT), 'too large'],
+    ['unreadable', pdf(1000), 'PDF'],
+    ['of the wrong type', { ...pdf(10), name: 'cv.txt', mimeType: 'text/plain' }, 'PDF or DOCX'],
+  ] as const;
+
+  for (const [label, file, message] of REFUSED) {
+    test(`home page: text pasted after a file that is ${label} is what gets scanned`, async ({ page, guard }) => {
+      guard.allowConsole.push(/status of 4(00|13)/);
+      await page.goto('/');
+      await page.locator('#jobDescription').fill(fixtures.job_description);
+      await page.locator('#resumeFile').setInputFiles(file);
+      const refusal = page.locator('#uploadError:visible, #errorMessage:visible');
+      if (!(await refusal.count())) await page.locator('#scanBtn').click();
+      await expect(refusal).toContainText(message);
+      await page.locator('.tab-btn[data-tab="paste"]').click();
+      await page.locator('#resumeText').fill(fixtures.cv_text);
+      await page.locator('#scanBtn').click();
+      await expectScanResults(page);
+    });
+
+    for (const order of ['before', 'after'] as const) {
+      test(`clinic page: text pasted ${order} a file that is ${label} is what gets scanned`, async ({ page, guard }) => {
+        guard.allowConsole.push(/status of 4(00|13)/);
+        await page.goto('/clinic');
+        await page.locator('#clinicCode').fill(fixtures.clinic_code);
+        await page.locator('#codeBtn').click();
+        await page.locator('#jobDescription').fill(fixtures.job_description);
+        if (order === 'before') await page.locator('#resumeText').fill(fixtures.cv_text);
+        await page.locator('#resumeFile').setInputFiles(file);
+        await page.locator('#scanBtn').click();
+        await expect(page.locator('#scanErrorText')).toContainText(message);
+        await expect(page.locator('#resumeFile')).toHaveValue('');
+        if (order === 'after') await page.locator('#resumeText').fill(fixtures.cv_text);
+        await page.locator('#scanBtn').click();
+        await expect(page.locator('#results')).toBeVisible();
+        await expect(page.locator('#scanError')).toBeHidden();
+      });
+    }
+  }
+
+  test('clinic page: a problem with the job advert keeps the chosen file', async ({ page, guard }) => {
+    guard.allowConsole.push(/status of 400/);
+    await page.goto('/clinic');
+    await page.locator('#clinicCode').fill(fixtures.clinic_code);
+    await page.locator('#codeBtn').click();
+    // Sent line breaks count as two characters, so this passes the page's own limit.
+    await page.locator('#jobDescription').fill(('word word word wor\n').repeat(1050));
+    await page.locator('#resumeFile').setInputFiles(pdf(1000));
+    await page.locator('#scanBtn').click();
+    await expect(page.locator('#scanErrorText')).toContainText('job advert is too long');
+    await expect(page.locator('#resumeFile')).toHaveValue(/big_cv\.pdf/);
+  });
 });
 
 // The scan must be fully useful when AI is not: the daily budget is spent,

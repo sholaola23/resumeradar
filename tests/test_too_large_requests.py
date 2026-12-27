@@ -6,6 +6,7 @@ These cover routes added later as well as today's:
 - every upload route (UPLOADS, which test_uploads_stay_in_memory.py keeps
   complete) also says so when only reading the body shows it is too large.
 """
+import io
 import json
 import os
 import re
@@ -15,6 +16,8 @@ from unittest.mock import patch
 
 sys.path[:0] = [os.path.dirname(os.path.abspath(__file__)), os.path.dirname(os.path.dirname(os.path.abspath(__file__)))]
 
+from docx import Document  # noqa: E402
+from pypdf import PdfWriter  # noqa: E402
 from werkzeug.test import EnvironBuilder, run_wsgi_app  # noqa: E402
 
 from test_uploads_stay_in_memory import JD, UPLOADS, _form, product  # noqa: E402
@@ -105,6 +108,62 @@ class TooLargeTests(unittest.TestCase):
                 resp = self.client.post(path, data={'job_description': JD, 'resume_text': 'word ' * 200_000},
                                         content_type='multipart/form-data')
                 self.assertEqual((resp.status_code, resp.get_json()), (413, TOO_MUCH_TEXT))
+
+
+def _pdf(pages):
+    writer, buf = PdfWriter(), io.BytesIO()
+    for _ in range(pages):
+        writer.add_blank_page(200, 200)
+    writer.write(buf)
+    return buf.getvalue()
+
+
+def _docx(text):
+    doc, buf = Document(), io.BytesIO()
+    doc.add_paragraph(text)
+    doc.save(buf)
+    return buf.getvalue()
+
+
+class ClinicRefusedFileTests(unittest.TestCase):
+    """The clinic page drops a file the server marks bad_file, or it would keep
+    sending it in place of the CV text the visitor then pastes."""
+
+    def setUp(self):
+        product.limiter.enabled = False
+        self.addCleanup(setattr, product.limiter, 'enabled', True)
+        for patcher in (patch.object(product.clinic, 'is_open', return_value=True),
+                        patch.object(product, '_clinic_device', return_value='device')):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def _post(self, **kwargs):
+        resp = product.app.test_client().post('/api/clinic/scan', **kwargs)
+        self.assertEqual(resp.status_code, 400)
+        return resp.get_json()
+
+    def test_every_kind_of_refused_file_is_marked(self):
+        kinds = {
+            'wrong type': ('cv.txt', b'text'),
+            'broken PDF': ('cv.pdf', b'x' * 1000),
+            'broken DOCX': ('cv.docx', b'x' * 1000),
+            'empty file': ('cv.pdf', b''),
+            'scanned PDF, no text': ('cv.pdf', _pdf(1)),
+            'too many pages': ('cv.pdf', _pdf(51)),
+            'DOCX with no text': ('cv.docx', _docx('')),
+            'too much text': ('cv.docx', _docx('Python developer. ' * 4000)),
+        }
+        for kind, (name, content) in kinds.items():
+            with self.subTest(kind=kind):
+                reply = self._post(**_form(name, content))
+                self.assertTrue(reply['error'])
+                self.assertIs(reply.get('bad_file'), True)
+
+    def test_other_problems_do_not_blame_the_file(self):
+        for data in ({'job_description': JD, 'resume_text': 'Hi'},
+                     {'job_description': 'short', 'resume_file': (io.BytesIO(b'x'), 'cv.pdf')}):
+            with self.subTest(data=data):
+                self.assertFalse(self._post(data=data, content_type='multipart/form-data').get('bad_file'))
 
 
 class CoverLetterRequestTests(unittest.TestCase):
