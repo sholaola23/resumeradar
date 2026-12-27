@@ -20,6 +20,16 @@ OPTIONAL = "optional"
 # strict=False accepts a real line break inside a string.
 _decoder = json.JSONDecoder(strict=False)
 _CLOSER = {"{": "}", "[": "]"}
+# JSON or a code block, anywhere in the text. Braces, brackets and quoted words
+# that people do write ("{Hiring Manager}", 'the heading "summary": rename it')
+# are not matched.
+_CODE = re.compile(r"""
+    ```
+    | \{\s*(["'] | \w+\s*:)            # {"name  {name:
+    | \[\s*["'{]                       # ["  [{
+    | "\s*:\s*["'\[{]                 # "name": "
+    | ^\s*"[^"\n]*"\s*:              # a line that starts with a field name
+""", re.VERBOSE | re.MULTILINE)
 _CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
 
 
@@ -35,11 +45,9 @@ def _reply_text(message):
     return ""
 
 
-def _looks_like_code(text, fields=()):
-    """True for JSON or a code block where a sentence should be."""
-    if "```" in text or re.match(r"\s*(\{|\[\s*[\"'{\[])", text):
-        return True
-    return any(re.search(rf'"{re.escape(field)}"\s*:', text) for field in fields)
+def _looks_like_code(text):
+    """True for JSON, a code block or bare symbols where a sentence should be."""
+    return bool(_CODE.search(text)) or (bool(text.strip()) and not any(c.isalnum() for c in text))
 
 
 def blank(spec):
@@ -69,6 +77,10 @@ def _parse(text):
 
     # Places the text could end after a finished value, with what closes it.
     cuts, still_open, in_string, escaped = [], [], False, False
+    # A string that ends just before the break is finished if the text stops
+    # there or another string follows (a missing comma). Anything else is a
+    # quote mark inside a longer string.
+    last = len(text[:broken_at].rstrip()) if text[broken_at:broken_at + 1] in ("", '"') else -1
     for i, char in enumerate(text[:broken_at]):
         if in_string:
             if escaped:
@@ -77,7 +89,7 @@ def _parse(text):
                 escaped = True
             elif char == '"':
                 in_string = False
-                if i == len(text) - 1:
+                if i + 1 == last:
                     cuts.append((i + 1, "".join(reversed(still_open))))
         elif char == '"':
             in_string = True
@@ -100,19 +112,19 @@ def _parse(text):
     return None, None
 
 
-def _clean(value, spec, fields):
+def _clean(value, spec):
     """(value in the shape of spec, or None if it can't be; nothing was lost)."""
     if isinstance(spec, list):
         if not isinstance(value, list):
             return None, False
-        cleaned = [_clean(item, spec[0], fields) for item in value]
+        cleaned = [_clean(item, spec[0]) for item in value]
         return [item for item, _ in cleaned if item is not None], all(ok for _, ok in cleaned)
     if isinstance(spec, dict):
         if not isinstance(value, dict):
             return None, False
         out, whole = {}, True
         for key, part in spec.items():
-            cleaned, ok = _clean(value.get(key), part, fields)
+            cleaned, ok = _clean(value.get(key), part)
             whole = whole and ok
             if cleaned is None:
                 if part == REQUIRED:
@@ -126,7 +138,7 @@ def _clean(value, spec, fields):
         return None, False
     # Half of an emoji pair can't be sent or signed, so it is dropped.
     text = _CONTROL.sub("", value).encode("utf-8", "ignore").decode("utf-8").strip()
-    if _looks_like_code(text, fields) or (not text and spec == REQUIRED):
+    if _looks_like_code(text) or (not text and spec == REQUIRED):
         return None, False
     return text, True
 
@@ -143,7 +155,7 @@ def read_json(message, schema):
     parsed = parsed or {}
     data, missing = {}, []
     for field, spec in schema.items():
-        data[field], whole = _clean(parsed.get(field), spec, schema) if field in parsed else (None, False)
+        data[field], whole = _clean(parsed.get(field), spec) if field in parsed else (None, False)
         if not whole or field == unfinished:
             missing.append(field)
     return data, missing

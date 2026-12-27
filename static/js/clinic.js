@@ -26,10 +26,10 @@
         $('codeBtn').disabled = true;
         fetch('/api/clinic/enter', { method: 'POST', headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ code: code }), credentials: 'same-origin' })
-            .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, status: r.status, d: d }; }); })
+            .then(function (r) { return r.json().catch(function () { return null; }).then(function (d) { return { ok: r.ok && !!d, d: d }; }); })
             .then(function (res) {
                 if (res.ok) { show(err, false); show($('codeStep'), false); show($('scanStep'), true); $('jobDescription').focus(); }
-                else { text(err, (res.d && res.d.error) || 'That code did not work.'); show(err, true); }
+                else { text(err, (res.d && res.d.error) || 'Something went wrong. Please try again.'); show(err, true); }
             })
             .catch(function () { text(err, 'No connection. Check your Wi-Fi or data and try again.'); show(err, true); })
             .then(function () { $('codeBtn').disabled = false; });
@@ -83,7 +83,9 @@
                 if (ctrl) opts.signal = ctrl.signal;
                 fetch(url, opts).then(function (r) {
                     clearTimeout(timer);
-                    return r.json().catch(function () { return {}; }).then(function (d) {
+                    return r.json().catch(function () { return null; }).then(function (d) {
+                        // An answer that isn't ours (a gateway's error page) is a fault, not a result.
+                        if (!d) { resolve({ ok: false, status: 500, d: {} }); return; }
                         if (r.status === 503 && d.busy && busyLeft > 0) {
                             busyLeft--; onBusy();
                             setTimeout(attempt, 4000 + Math.random() * 5000);
@@ -139,7 +141,7 @@
                 last = { cv: res.d.resume_text, jd: jd, role: role ? role.value : '' };
                 render(res.d);
             })
-            .catch(function () { openFallback(); fail('No connection, or the connection is too slow. Your text is still here: try again.', true); })
+            .catch(function (e) { openFallback(); fail(e.message === 'network' ? 'No connection, or the connection is too slow. Your text is still here: try again.' : 'Something went wrong. Your text is still here: try again.', true); })
             .then(function () { $('scanBtn').disabled = false; });
     }
     $('scanForm').addEventListener('submit', function (e) { e.preventDefault(); scan(); });
@@ -239,7 +241,7 @@
                 text($('rewriteStatus'), (res.d.note ? res.d.note + ' ' : '') + 'Check every line is true before you use it. Add your name and contact details in Canva.');
                 show(box, true);
             })
-            .catch(function () { text($('rewriteStatus'), 'No connection. Please try again.'); })
+            .catch(function (e) { text($('rewriteStatus'), e.message === 'network' ? 'No connection. Please try again.' : 'Something went wrong. Please try again.'); })
             .then(function () { btn.disabled = false; });
     });
 

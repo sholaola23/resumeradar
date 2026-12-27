@@ -168,7 +168,7 @@ def _partial_note(missing, part_names):
         return ""
     parts = names[0] if len(names) == 1 else f"{', '.join(names[:-1])} and {names[-1]}"
     return (f"Some of the AI advice for this scan did not come through: {parts}. "
-            "The rest of this report is complete. Scan again if you want the full advice.")
+            "Everything else in this report is complete. For the full advice, scan your CV again.")
 
 
 def _scan_suggestions(message, keyword_results, clinic=False):

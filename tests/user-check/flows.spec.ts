@@ -212,6 +212,9 @@ test.describe('Broken AI replies', () => {
     );
     await page.locator('#aiRestNote').scrollIntoViewIfNeeded();
     await checkPage(page, 'results part of the AI reply missing');
+    await page.locator('#copyReportBtn').click();
+    await expect(page.locator('#toastMessage')).toContainText('Report copied');
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toContain('did not come through: how to add keywords');
     const download = page.waitForEvent('download');
     await page.locator('#downloadReportBtn').click();
     expect(await (await download).failure()).toBeNull();
@@ -236,12 +239,32 @@ test.describe('Broken AI replies', () => {
     await reply(page, 'I build weekly dashboards. I also wrote a rep', 'max_tokens');
     await page.locator('#generateCoverLetterBtn').click();
     await expect(page.locator('#coverLetterBody')).toHaveText('I build weekly dashboards.');
-    await expect(page.locator('#coverLetterError')).toContainText('its ending is missing');
+    // A live region, so a screen reader reads the note out. Focus stays on the button.
+    await expect(page.getByRole('status').filter({ hasText: 'its ending is missing' })).toBeVisible();
+    await expect(page.locator('#generateCoverLetterBtn')).toBeFocused();
     await checkPage(page, 'cover letter cut short');
     await reply(page, '');
     await page.locator('#generateCoverLetterBtn').click();
     await expect(page.locator('#coverLetterError')).toContainText('Could not generate cover letter');
     await expect(page.locator('#coverLetterOutput')).toBeHidden();
+  });
+
+  test('an answer that is not ours never blames the connection', async ({ page, guard }) => {
+    guard.allowConsole.push(/Failed to load resource|Scan error/);
+    await scanPasted(page);
+    for (const status of [502, 200]) {
+      const html = { status, contentType: 'text/html', body: '<html><body>Bad gateway</body></html>' };
+      await page.route('**/api/generate/cover-letter', (route) => route.fulfill(html));
+      await page.locator('#generateCoverLetterBtn').click();
+      await expect(page.locator('#coverLetterError')).toHaveText('Something went wrong on our side. Please try again in a moment.');
+    }
+    for (const status of [502, 200]) {
+      const html = { status, contentType: 'text/html', body: '<html><body>Bad gateway</body></html>' };
+      await page.route('**/api/scan', (route) => route.fulfill(html));
+      await page.locator('#scanBtn').click();
+      await expect(page.locator('#errorMessage')).toContainText('Something went wrong on our side');
+      await expect(page.locator('#errorMessage')).not.toContainText(/connection/i);
+    }
   });
 
   test('a failed rescan shows nothing from the last report', async ({ page, guard }) => {
@@ -742,6 +765,33 @@ test.describe('Clinic mode', () => {
     await expect(page.locator('#rewriteStatus')).toContainText('missing from this version: experience, education.');
     await expect(page.locator('#rewriteStatus')).toContainText('Check every line is true');
     await checkPage(page, 'clinic cut-off reply');
+  });
+
+  test('an answer that is not ours never blames the connection', async ({ page, guard }) => {
+    guard.allowConsole.push(/Failed to load resource/);
+    for (const status of [502, 200]) {
+      const html = { status, contentType: 'text/html', body: '<html><body>Bad gateway</body></html>' };
+      await page.context().clearCookies();
+      await page.route('**/api/clinic/enter', (route) => route.fulfill(html));
+      await page.goto('/clinic');
+      await page.locator('#clinicCode').fill(fixtures.clinic_code);
+      await page.locator('#codeBtn').click();
+      await expect(page.locator('#codeError')).toHaveText('Something went wrong. Please try again.');
+      await page.unroute('**/api/clinic/enter');
+      await enterClinic(page);
+      await page.locator('#jobDescription').fill(fixtures.job_description);
+      await page.locator('#resumeText').fill(fixtures.cv_text);
+      await page.route('**/api/clinic/scan', (route) => route.fulfill(html));
+      await page.locator('#scanBtn').click();
+      await expect(page.locator('#scanErrorText')).toHaveText('Something went wrong. Please try again.');
+      await page.unroute('**/api/clinic/scan');
+      await page.locator('#retryBtn').click();
+      await expect(page.locator('#rewriteBtn')).toBeVisible();
+      await page.route('**/api/clinic/rewrite', (route) => route.fulfill(html));
+      await page.locator('#rewriteBtn').click();
+      await expect(page.locator('#rewriteStatus')).toHaveText('That did not work. Please try again.');
+      await page.unroute('**/api/clinic/rewrite');
+    }
   });
 
   test('the clinic is not linked from the public site', async ({ page }) => {

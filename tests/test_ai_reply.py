@@ -6,8 +6,8 @@ nothing at all, and thousands of random mixes. Its answer must always be in
 the shape the page, the PDF and the email expect, with no raw JSON in it.
 Offline: Claude is a fake, so no AI call is paid for.
 
-A new function that calls Claude fails test_every_claude_call_is_covered
-until it is added to READERS.
+Any new code that calls Claude fails test_every_claude_call_is_covered until
+it goes through ai_budget.billed_create and its function is in READERS.
 """
 import ast
 import contextlib
@@ -24,6 +24,8 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
+
+from pypdf import PdfReader  # noqa: E402
 
 from backend import ai_analyzer, ai_budget, ai_cache, cv_builder  # noqa: E402
 from backend.report_generator import generate_pdf_report  # noqa: E402
@@ -95,6 +97,45 @@ def same_shape(value, good, path=''):
     return [] if type(value) is type(good) else [f'{path} is {type(value).__name__}']
 
 
+def claude_calls(source, filename):
+    """(functions that mention billed_create, ways of reaching Claude without it).
+
+    Any mention counts, whatever it is imported as, and so does the name in a
+    string (getattr). Only billed_create itself may use a client's messages,
+    and only make_client may build a client.
+    """
+    callers, direct = set(), []
+
+    def look(node, function):
+        for child in ast.iter_child_nodes(node):
+            inside = function
+            if function is None and isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                inside = child.name
+            names = {getattr(child, 'attr', None), getattr(child, 'id', None),
+                     child.value if isinstance(child, ast.Constant) and isinstance(child.value, str) else None}
+            if isinstance(child, ast.alias):
+                names.add(child.name)
+            if 'billed_create' in names:
+                callers.add(inside or f'{filename} (outside any function)')
+            allowed = (filename, inside) == ('ai_budget.py', 'billed_create')
+            # .messages and .beta are how the client is called; the rest are other ways in.
+            if not allowed and (isinstance(child, ast.Attribute) and child.attr in ('messages', 'beta', 'completions')
+                                or any(n and ('api.anthropic.com' in n or 'messages.create' in n) for n in names)):
+                direct.append(f'{filename}: {inside}')
+            if isinstance(child, (ast.Import, ast.ImportFrom)):
+                module = [getattr(child, 'module', None) or ''] + [a.name for a in child.names]
+                if any(m.split('.')[0] == 'anthropic' for m in module):
+                    imported = (filename, [a.name for a in child.names])
+                    if imported not in (('ai_analyzer.py', ['Anthropic']), ('ai_budget.py', ['APIStatusError'])):
+                        direct.append(f'{filename}: imports anthropic')
+            if 'Anthropic' in names and not isinstance(child, ast.alias) and inside != 'make_client':
+                direct.append(f'{filename}: {inside} builds a client')
+            look(child, inside)
+
+    look(ast.parse(source), None)
+    return callers, direct
+
+
 class Base(unittest.TestCase):
     def setUp(self):
         self.reply = message('')
@@ -145,14 +186,40 @@ class Base(unittest.TestCase):
 
 class EveryReaderTests(Base):
     def test_every_claude_call_is_covered(self):
-        callers = set()
-        for path in [ROOT / 'app.py', *sorted((ROOT / 'backend').glob('*.py'))]:
-            for node in ast.walk(ast.parse(path.read_text())):
-                if isinstance(node, ast.FunctionDef) and node.name != 'billed_create':
-                    if any(isinstance(n, ast.Call) and getattr(n.func, 'attr', getattr(n.func, 'id', '')) == 'billed_create'
-                           for n in ast.walk(node)):
-                        callers.add(node.name)
-        self.assertEqual(callers, set(READERS), 'add the new Claude call to READERS')
+        callers, direct = [], []
+        for path in [*sorted(ROOT.glob('*.py')), *sorted((ROOT / 'backend').rglob('*.py'))]:
+            found, skipping = claude_calls(path.read_text(), path.name)
+            callers += found
+            direct += skipping
+        self.assertEqual(direct, [], 'call Claude through ai_budget.billed_create, or it skips the spend cap')
+        # Lists, not sets: a second function with a listed name is still a new one.
+        self.assertEqual(sorted(callers), sorted(READERS), 'add the new Claude call to READERS')
+
+    def test_no_way_of_calling_claude_is_missed(self):
+        for source in (
+            'def new(c): return c.messages.create(model="m")',
+            'def new(c):\n    with c.messages.stream(model="m") as s: return s',
+            'def new(c):\n    api = c.messages\n    return api.create()',
+            'def new(c): return c.beta.messages.create()',
+            'async def new(c): return await c.messages.create()',
+            'reply = client.messages.create()',
+            'import anthropic',
+            'def new():\n    from anthropic import Anthropic as A\n    return A()',
+            'from backend.ai_analyzer import Anthropic\ndef new(): return Anthropic()',
+            'def new(): return requests.post("https://api.anthropic.com/v1/messages")',
+        ):
+            self.assertTrue(claude_calls(source, 'new.py')[1], source)
+        for source in (
+            'def new(c): return billed_create(c)',
+            'def new(c): return ai_budget.billed_create(c)',
+            'async def new(c): return ai_budget.billed_create(c)',
+            'from backend.ai_budget import billed_create as ask\ndef new(c): return ask(c)',
+            'def new(c):\n    ask = ai_budget.billed_create\n    return ask(c)',
+            'def new(c): return getattr(ai_budget, "billed_create")(c)',
+            'class New:\n    def ask(self, c): return ai_budget.billed_create(c)',
+            'ask = lambda c: ai_budget.billed_create(c)',
+        ):
+            self.assertTrue(claude_calls(source, 'new.py')[0] - set(READERS), source)
 
     def test_a_good_reply_is_used_whole(self):
         for name, (_, good) in JSON_READERS.items():
@@ -222,6 +289,29 @@ class EveryReaderTests(Base):
                     text = text[:at] + rng.choice('"{}[],:\\ x`\n') + text[at + 1:]
                 self.check(name, self.ask(name, text), text)
 
+    def test_code_after_a_sentence_never_shows(self):
+        code = ('{"cover_letter": "I am keen."}', "{'letter': 'x'}", '{"a":1} trailing', '[{"a": 1}]', '["a", "b"]',
+                '"cover_letter": "I am keen."', '{cover_letter: "x"}', '{"cover_let', '```json', '{', '[]')
+        for name in READERS:
+            for raw in code:
+                for text in ((f'Here is your letter:\n{raw}', f'- {raw}', raw) if raw not in ('{', '[]') else (raw,)):
+                    if name not in JSON_READERS:
+                        self.assertIn('error', self.ask(name, text), (name, text))
+                    else:
+                        for field in READERS[name][1]:
+                            for wrong in (text, [text]):
+                                reply = {**READERS[name][1], field: wrong}
+                                self.assertNotIn(text, list(strings(self.ask(name, reply))), (name, field))
+        self.assertEqual(self.cached, [])
+
+    def test_real_writing_that_looks_a_bit_like_code_is_kept(self):
+        for text in ('{Hiring Manager}, I am keen.', '[Company name] is where I want to work.',
+                     'Rename the heading "summary": call it "Profile".', 'I led a team (2020 to 2024): 5 people.',
+                     'I wrote C++ and C# code, and used {braces} in templates.'):
+            for name, key in TextToolTests.TOOLS.items():
+                self.assertEqual(self.ask(name, text).get(key), text)
+            self.assertEqual(self.ask('get_ai_suggestions', {**SCAN, 'strengths': [text]})['strengths'], [text])
+
     def test_reply_text_never_reaches_the_log(self):
         for name, (_, good) in READERS.items():
             text = json.dumps(good)
@@ -287,6 +377,26 @@ class ScanTests(Base):
                     self.assertEqual(result[field][:len(finished)], finished, text[:end][-60:])
             if result['ai_powered']:
                 self.assertIn('partial_note', result)
+
+    def test_a_missing_comma_loses_nothing_finished_before_it(self):
+        text = json.dumps(SCAN)
+        for field in ('strengths', 'quick_wins', 'cover_letter_points'):
+            first, second = SCAN[field][:2]
+            result = self.scan(text.replace(f'{json.dumps(first)}, {json.dumps(second)}',
+                                            f'{json.dumps(first)} {json.dumps(second)}'))
+            self.assertEqual(result[field][:1], [first])
+            self.assertIn('partial_note', result)
+        # A stray quote mark is not a missing comma: the half before it is not shown.
+        result = self.scan('{"strengths": ["Whole.", "Use the "SQL" word"], "quick_wins": ["x"]}')
+        self.assertEqual(result['strengths'], ['Whole.'])
+
+    def test_the_pdf_says_what_is_missing(self):
+        def pdf_text(reply):
+            pdf = generate_pdf_report({'match_score': 60, 'ai_suggestions': self.scan(reply)})
+            return ' '.join(' '.join(p.extract_text() for p in PdfReader(io.BytesIO(bytes(pdf))).pages).split())
+        self.assertIn('did not come through: improvements to start with.',
+                      pdf_text({**SCAN, 'quick_wins': 7}))
+        self.assertNotIn('did not come through', pdf_text(SCAN))
 
     def test_no_usable_advice_means_the_rule_based_report(self):
         rule_based = ai_analyzer._get_fallback_suggestions(KEYWORDS)

@@ -1194,6 +1194,9 @@ def email_report():
             if not summary:
                 summary = 'Your ATS scan report is ready.'
         summary = html_escape(summary)
+        partial_note = html_escape(str(ai.get('partial_note') or ''))
+        if partial_note:
+            partial_note = f'<p style="font-size: 15px; line-height: 1.6; color: #4b5563;">{partial_note}</p>'
         # Only claim AI advice when the report really has it: on a no-AI day
         # the PDF holds rule-based text only.
         report_contents = ('keyword breakdowns, AI suggestions, and ATS formatting checks'
@@ -1215,6 +1218,7 @@ def email_report():
                 </div>
 
                 <p style="font-size: 15px; line-height: 1.6; color: #4b5563;">{summary}</p>
+                {partial_note}
 
                 <div style="display: flex; justify-content: space-around; margin: 24px 0; text-align: center;">
                     <div>

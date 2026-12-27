@@ -201,6 +201,8 @@ def generate_pdf_report(scan_data):
     if ai.get('summary'):
         pdf.section_title('Summary')
         pdf.body_text(ai['summary'])
+    if ai.get('partial_note'):
+        pdf.body_text(ai['partial_note'])
 
     # ══════════════════════════════════════════
     # CATEGORY BREAKDOWN
