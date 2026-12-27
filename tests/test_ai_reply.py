@@ -497,9 +497,10 @@ class TextToolTests(Base):
                 'Sincerely, \u00c9lodie Martin', 'Best regards, \u015eola Ade', 'Sincerely, [your name]', 'Yours respectfully,',
                 'Yours sincerely, Jordan Example, MBA', 'Best regards \u2013 Jordan')),
             ('Dear Hiring Manager, London, Leeds,\nand York are where I worked.', 'London, Leeds,\nand York are where I worked.'),
+            ('Dear Hiring Manager\u2014I cut costs, Python in hand.', 'I cut costs, Python in hand.'),
+            ('Dear Hiring Manager, As a team lead,\nI cut costs.', 'As a team lead,\nI cut costs.'),
             *((line, line) for line in (
                 'Dear Hiring Manager. I have led teams in London, Manchester and Leeds.',
-                'Dear Hiring Manager\u2014I cut reporting from five days to one, Python in hand.',
                 'Dear Hiring Manager I led teams in London, Manchester and Leeds.',
                 'Dear customers of Acme, Tesco and Boots taught me patience.',
                 'Dear customers write to me often,\nand I answer every one of them.',
@@ -510,6 +511,23 @@ class TextToolTests(Base):
         ):
             self.assertEqual(self.ask('generate_cover_letter', reply), {'cover_letter': shown})
         self.assertIn('error', self.ask('generate_cover_letter', 'Dear Hiring Manager,\n\nYours sincerely,'))
+
+    def test_a_sentence_after_any_greeting_is_kept_whole(self):
+        greetings = ('Dear Hiring Manager,', 'Dear Sir or Madam,', 'Dear Dr. Okafor,', 'Dear Acme, Inc. Hiring Team,', 'Dear team:',
+                     'DEAR TEAM!', 'Dear Hiring Manager -', 'Dear Hiring Manager.', 'Dear Hiring Manager', '**Dear Hiring Manager,**',
+                     'Dear [Name],', 'Dear all \u2013', 'Dear Hiring Manager\u2014')
+        sentences = ('I cut costs.', 'As a team lead,\nI cut costs.', 'Leading a team:\n- I hired four.', 'Python, SQL and people,\nin that order.',
+                     'London, Leeds and York,\nfor years.', 'SQL is my trade: I use it daily.', 'Team lead, manager,\nand mentor.',
+                     'I am the lead for Acme Inc. and Boots,\nLeeds.', 'Yours is a team I admire.', 'Sincerely, I believe this fits.',
+                     'Best regards from customers led me here.', 'Hiring managers, recruiters and teams,\nall trust me.',
+                     '2,000 people, one team,\nand me.', 'Data teams\nneed care.')
+        for greeting in greetings:
+            for gap in (' ', '\n', '\n\n') + (('',) if greeting[-1] != 'r' else ()):
+                for sentence in sentences:
+                    shown = ai_analyzer._letter_body(f'{greeting}{gap}{sentence}\n\nThe end.')
+                    self.assertIn(f'{sentence}\n\nThe end.', shown, (greeting, gap))
+                    if '\n' in gap and greeting[-1] != '.':
+                        self.assertEqual(shown, f'{sentence}\n\nThe end.', greeting)
 
     def test_a_cut_off_cover_letter_ends_on_a_sentence_and_says_so(self):
         result = self.ask('generate_cover_letter', message('First point made. Second point was ab', 'max_tokens'))
