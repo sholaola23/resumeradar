@@ -7,7 +7,6 @@ from fpdf import FPDF
 from datetime import datetime
 
 from backend.score_format import whole_percent
-import io
 
 from backend.site_copy import STRAPLINE, PRIVACY_LINE
 from backend.keyword_engine import display_keyword

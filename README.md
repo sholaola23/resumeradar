@@ -17,7 +17,7 @@ ResumeRadar is a free ATS resume scanner. Upload your resume, paste a job descri
 - **Keyword analysis** — matched and missing keywords across 5 categories, with source-grounded required/preferred priorities and recognition of explicit tool alternatives (technical skills, soft skills, certifications, education, action verbs)
 - **AI suggestions** — summary, strengths, improvements, quick wins, and cover-letter talking points powered by Claude
 - **Sub-scores** — ATS formatting (0-100) and recruiter tips (0-100) with expandable checklists, including a bullet-quantification checker
-- **Free AI micro-tools** — cover-letter generator (5/day), bullet enhancer (10/day), summary generator (5/day)
+- **Free cover-letter generator**: 5 a day per visitor (the bullet and summary tools are off with the builder)
 - **Reports** — copy, download, or email a branded multi-page PDF report
 - **Scan history** — local-only history; trends compare the same job-description hash and scoring version (localStorage, never sent to the server)
 
@@ -29,7 +29,7 @@ ResumeRadar is a free ATS resume scanner. Upload your resume, paste a job descri
 - Bundle packs with atomic credit tracking (Lua-scripted double-spend protection)
 
 **Privacy-first**
-- Resumes are parsed in real time and never stored; uploads are deleted immediately after parsing
+- Your CV file is deleted as soon as it is read. Your CV text is sent to our AI provider to write your suggestions and is not saved by ResumeRadar. Results are cached for up to one hour, and nothing is sold.
 - Emails stored only as HMAC hashes; audit log fields are allowlisted with a 120-day TTL
 
 ## Tech Stack

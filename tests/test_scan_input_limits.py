@@ -1,4 +1,4 @@
-"""/api/scan rejects oversized text before the keyword engine runs."""
+"""/api/scan and the cover letter reject oversized text before doing any work."""
 import io
 import os
 import unittest
@@ -70,6 +70,47 @@ class ScanInputLimitTests(unittest.TestCase):
             resp = self._scan({'job_description': jd, 'resume_text': cv})
         self.assertEqual(resp.status_code, 200, resp.get_data(as_text=True)[:300])
         self.assertTrue(resp.get_json()['success'])
+
+
+class CoverLetterInputLimitTests(unittest.TestCase):
+    """The cover letter takes the same text sizes as the scan, no more."""
+
+    def setUp(self):
+        product.limiter.enabled = False
+        self.addCleanup(setattr, product.limiter, 'enabled', True)
+        self.client = product.app.test_client()
+
+    def _post(self, resume_text, job_description):
+        """Post with the letter writer and both allowances patched, and return
+        the response and the three mocks."""
+        with patch.object(product, 'generate_cover_letter', return_value={'cover_letter': 'ok'}) as write, \
+                patch.object(product.ai_ratelimit, 'check_and_increment', return_value='use') as daily, \
+                patch.object(product.bundle_credits, 'use_credit', return_value={'ok': False}) as credit:
+            resp = self.client.post('/api/generate/cover-letter', json={
+                'resume_text': resume_text, 'job_description': job_description, 'bundle_token': 'token'})
+        return resp, write, daily, credit
+
+    def _assert_refused(self, result, message):
+        resp, *mocks = result
+        self.assertEqual(resp.status_code, 400)
+        self.assertEqual(resp.get_json()['error'], message)
+        for mock in mocks:
+            mock.assert_not_called()
+
+    def test_one_character_over_the_job_limit_is_refused(self):
+        jd = (JD * 100)[:product.MAX_JOB_DESCRIPTION_CHARS].strip().ljust(product.MAX_JOB_DESCRIPTION_CHARS + 1, 'x')
+        self._assert_refused(self._post(CV, jd), product.JOB_DESCRIPTION_TOO_LONG_MESSAGE)
+
+    def test_one_character_over_the_cv_limit_is_refused(self):
+        cv = (CV * 200)[:product.MAX_RESUME_CHARS].strip().ljust(product.MAX_RESUME_CHARS + 1, 'x')
+        self._assert_refused(self._post(cv, JD), product.RESUME_TEXT_TOO_LONG_MESSAGE)
+
+    def test_text_at_both_limits_still_gets_a_letter(self):
+        jd = (JD * 100)[:product.MAX_JOB_DESCRIPTION_CHARS].strip().ljust(product.MAX_JOB_DESCRIPTION_CHARS, 'x')
+        cv = (CV * 200)[:product.MAX_RESUME_CHARS].strip().ljust(product.MAX_RESUME_CHARS, 'x')
+        resp, write, _, _ = self._post(cv, jd)
+        self.assertEqual(resp.status_code, 200, resp.get_data(as_text=True)[:300])
+        write.assert_called_once_with(cv, jd)
 
 
 if __name__ == '__main__':
