@@ -167,8 +167,8 @@ const ACTIONS: Record<string, Action> = {
   newsletter: {
     calls: ['/api/subscribe'],
     progress: /(Subscribing|Signing|Joining|Sending|Unlocking)[^\n]*(…|\.\.\.)/i,
-    success: /Subscribed/i,
-    failure: '#toast.toast-error',
+    success: /Subscribed to|Sign-up received/i,
+    failure: '#inlineGateError',
     open: async (page) => {
       await scanPasted(page);
       await page.locator('#inlineGateFirstName').fill('Jordan');
@@ -319,6 +319,68 @@ test.describe('Progress and success messages tell the truth', () => {
       }
     });
   }
+
+  // The tests above fail the request in the browser. Here the app answers for
+  // itself while the service behind it is broken, so the app must not say it
+  // worked before the service has (#159). tests/test_outside_calls.py fails for
+  // a new call to an outside service that has no check like this.
+  const OUTSIDE: [string, string, string[]][] = [
+    ['newsletter', 'beehiiv', ['down', 'refuses', 'invalid']],
+    ['email the report', 'resend', ['down']],
+    ['email the report once the address is confirmed', 'resend', ['down']],
+    ['cover letter', 'ai', ['down']],
+  ];
+  for (const [name, service, modes] of OUTSIDE) {
+    test(`${name}: never says it worked when ${service} did not do it`, async ({ page, guard }) => {
+      guard.allowConsole.push(/./);
+      const action = ACTIONS[name];
+      await action.open(page);
+      for (const mode of modes) {
+        expect((await page.request.post(`/__user-check/${service}/${mode}`)).status()).toBe(200);
+        await action.start(page);
+        await expect(page.locator(action.failure), `failure message when ${service} is ${mode}`).toBeVisible();
+        expect(await visibleText(page), `success claimed when ${service} is ${mode}`).not.toMatch(action.success!);
+      }
+    });
+  }
+
+  test('newsletter: a refused sign-up can be tried again, and stays asked until it works', async ({ page, guard }) => {
+    guard.allowConsole.push(/./);
+    const mode = (name: string) => page.request.post(`/__user-check/beehiiv/${name}`);
+    const card = page.locator('#inlineGateCard');
+    const remembered = () => page.evaluate(() => localStorage.getItem('resumeradar_subscribed'));
+    await scanPasted(page);
+    await expect(page.locator('#scoreHeading')).toBeFocused(); // a new report takes focus a moment after it draws
+    await page.locator('#inlineGateFirstName').fill('Jordan');
+    await page.locator('#inlineGateEmail').fill('messages@example.com');
+    await mode('refuses');
+    await page.locator('.inline-gate-btn').focus();
+    await page.keyboard.press('Enter');
+    await expect(page.locator('#inlineGateError')).toHaveText('Your sign-up did not go through. Check your email address and try again.');
+    await expect(page.locator('.inline-gate-btn')).toBeFocused();
+    await expect(page.locator('#inlineGateEmail')).toHaveValue('messages@example.com');
+    expect(await remembered()).toBeNull();
+    await card.scrollIntoViewIfNeeded();
+    await checkPage(page, 'newsletter sign-up refused');
+
+    // Taken, but Beehiiv is still checking it or waits for a confirm click.
+    // Pressing again while it waits asks only once.
+    await mode('validating');
+    let asked = 0;
+    await page.route('**/api/subscribe', async (route) => {
+      asked += 1;
+      await page.waitForTimeout(500);
+      await route.continue();
+    });
+    await page.keyboard.press('Enter');
+    await expect(page.locator('.inline-gate-btn')).toContainText('Subscribing');
+    await page.keyboard.press('Enter');
+    await expect(page.locator('#toastMessage')).toHaveText('Sign-up received. Check your inbox for an email from Shola’s Tech Notes.');
+    await checkPage(page, 'newsletter sign-up received');
+    await expect(card).toBeHidden();
+    expect(asked).toBe(1);
+    expect(await remembered()).toBeNull();
+  });
 
   test('a failure message is not cut short by the message before it', async ({ page, guard }) => {
     guard.allowConsole.push(/./);

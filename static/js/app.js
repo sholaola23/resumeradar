@@ -89,6 +89,12 @@ document.addEventListener('DOMContentLoaded', () => {
         if (sessionStorage.getItem('resumeradar_subscribed') === 'true') markSubscribed();
     } catch (e) { /* storage blocked: nothing to move */ }
 
+    function skipGateThisVisit() {
+        try {
+            sessionStorage.setItem('resumeradar_gate_skipped', '1');
+        } catch (e) { /* not remembered; the card still goes from this report */ }
+    }
+
     function gateSkipped() {
         try {
             return sessionStorage.getItem('resumeradar_gate_skipped') === '1';
@@ -203,6 +209,9 @@ document.addEventListener('DOMContentLoaded', () => {
     if (inlineGateForm) {
         inlineGateForm.addEventListener('submit', async (e) => {
             e.preventDefault();
+            // Not the disabled property: that would drop keyboard focus from the button.
+            const submitBtn = inlineGateForm.querySelector('.inline-gate-btn');
+            if (submitBtn.getAttribute('aria-disabled') === 'true') return; // one sign-up at a time
 
             const firstName = document.getElementById('inlineGateFirstName').value.trim();
             const email = document.getElementById('inlineGateEmail').value.trim();
@@ -222,14 +231,18 @@ document.addEventListener('DOMContentLoaded', () => {
             document.getElementById('inlineGateFirstName').style.borderColor = '';
             document.getElementById('inlineGateEmail').style.borderColor = '';
 
-            const submitBtn = inlineGateForm.querySelector('.inline-gate-btn');
-            const btnText = submitBtn ? submitBtn.querySelector('.gate-btn-text') : null;
-            const btnLoading = submitBtn ? submitBtn.querySelector('.gate-btn-loading') : null;
+            const btnText = submitBtn.querySelector('.gate-btn-text');
+            const btnLoading = submitBtn.querySelector('.gate-btn-loading');
+            const signUpError = document.getElementById('inlineGateError');
+            const skipBtn = document.getElementById('inlineGateSkip');
+            signUpError.textContent = '';
+            btnText.style.display = 'none';
+            btnLoading.style.display = 'inline';
+            submitBtn.setAttribute('aria-disabled', 'true');
+            skipBtn.disabled = true; // or the card could go before a failure is said
 
-            if (btnText) btnText.style.display = 'none';
-            if (btnLoading) btnLoading.style.display = 'inline';
-            if (submitBtn) submitBtn.disabled = true;
-
+            let failure = '';
+            let accepted = false;
             try {
                 const incomingUtm = new URLSearchParams(window.location.search).get('utm_source') || 'resumeradar';
                 const response = await fetch('/api/subscribe', {
@@ -239,24 +252,29 @@ document.addEventListener('DOMContentLoaded', () => {
                 });
 
                 const result = await response.json();
-                if (!response.ok || result.error) {
-                    throw new Error(result.error || 'Subscription failed');
+                // The server answers only once Beehiiv has (#159), and records subscribe_completed.
+                if (response.ok && result.status === 'subscribed') {
+                    markSubscribed();
+                    showToast('Subscribed to Shola’s Tech Notes.');
+                } else if (response.ok && result.status === 'received') {
+                    // Not on the list yet, so the card goes for this visit only.
+                    skipGateThisVisit();
+                    showToast('Sign-up received. Check your inbox for an email from Shola’s Tech Notes.');
+                } else {
+                    failure = result.error;
+                    throw new Error(failure || 'Unexpected reply');
                 }
-
-                markSubscribed();
-                // subscribe_completed is recorded server-side in /api/subscribe
-                showToast('Subscribed! Your free report is ready below.');
-
-                if (lastScanData) renderDeepResults(lastScanData);
-
+                accepted = true;
             } catch (err) {
                 console.error('Inline gate signup error:', err);
-                showToast('Signup did not complete. You can retry; your full report is still available.', true);
+                signUpError.textContent = failure || 'We could not confirm your sign-up. Please try again in a few minutes.';
             } finally {
-                if (btnText) btnText.style.display = 'inline';
-                if (btnLoading) btnLoading.style.display = 'none';
-                if (submitBtn) submitBtn.disabled = false;
+                skipBtn.disabled = false;
+                btnText.style.display = 'inline';
+                btnLoading.style.display = 'none';
+                submitBtn.removeAttribute('aria-disabled');
             }
+            if (accepted && lastScanData) renderDeepResults(lastScanData);
         });
     }
 
@@ -266,9 +284,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const inlineGateSkip = document.getElementById('inlineGateSkip');
     if (inlineGateSkip) {
         inlineGateSkip.addEventListener('click', () => {
-            try {
-                sessionStorage.setItem('resumeradar_gate_skipped', '1');
-            } catch (e) { /* private mode — unlock still works this render */ }
+            skipGateThisVisit();
             trackOncePerScan('gate_skipped');
             if (lastScanData) renderDeepResults(lastScanData);
         });

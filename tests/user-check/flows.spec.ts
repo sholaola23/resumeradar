@@ -465,10 +465,10 @@ test.describe('Newsletter sign-up', () => {
     const call = page.waitForResponse(isApi('/api/subscribe'));
     await card.locator('.inline-gate-btn').click();
     expect((await call).status()).toBe(200);
-    await expect(page.locator('#toastMessage')).toContainText('Subscribed');
-    await expect
-      .poll(async () => (await (await page.request.get('/__user-check/beehiiv')).json()).map((c: any) => c.email))
-      .toContain(address);
+    await expect(page.locator('#toastMessage')).toHaveText('Subscribed to Shola’s Tech Notes.');
+    await expect(card).toBeHidden();
+    expect((await (await page.request.get('/__user-check/beehiiv')).json()).map((c: any) => c.email)).toEqual([address]);
+    expect(await page.evaluate(() => localStorage.getItem('resumeradar_subscribed'))).toBe('true');
   });
 });
 

@@ -53,6 +53,9 @@ PORT = int(sys.argv[1]) if len(sys.argv) > 1 else int(os.getenv('USER_CHECK_PORT
 
 OUTBOX = []
 BEEHIIV = []
+# How the fake senders answer: 'ok', or a way they fail. Set through
+# /__user-check/beehiiv/<mode> and /__user-check/resend/<mode>; reset puts 'ok' back.
+SENDERS = {'beehiiv': 'ok', 'resend': 'ok'}
 BLOCKED = []
 _lock = threading.Lock()
 
@@ -230,6 +233,8 @@ import resend  # noqa: E402
 
 
 def _fake_resend_send(params, *_, **__):
+    if SENDERS['resend'] != 'ok':
+        raise ConnectionError('user check: fake Resend is down')
     with _lock:
         OUTBOX.append({
             'to': list(params.get('to') or []),
@@ -253,9 +258,16 @@ _real_post = requests.post
 
 def _fake_post(url, *args, **kwargs):
     if 'api.beehiiv.com' in str(url):
+        mode = SENDERS['beehiiv']
+        if mode == 'down':
+            raise ConnectionError('user check: fake Beehiiv is down')
+        if mode == 'refuses':
+            return types.SimpleNamespace(status_code=400, json=lambda: {'status': 400, 'errors': []})
         with _lock:
             BEEHIIV.append({'url': url, 'email': (kwargs.get('json') or {}).get('email')})
-        return types.SimpleNamespace(status_code=201, text='{}', json=lambda: {})
+        # 'ok' adds the address; any other mode is the status Beehiiv gives it.
+        status = 'active' if mode == 'ok' else mode
+        return types.SimpleNamespace(status_code=201, json=lambda: {'data': {'status': status}})
     return _real_post(url, *args, **kwargs)
 
 
@@ -307,7 +319,16 @@ def _reset():
         BEEHIIV.clear()
         BLOCKED.clear()
     AI_STATE['mode'] = 'ok'
+    SENDERS.update(beehiiv='ok', resend='ok')
     return jsonify({'reset': True})
+
+
+@flask_app.post('/__user-check/<sender>/<mode>')
+def _sender_mode(sender, mode):
+    if sender not in SENDERS:
+        return jsonify({'error': 'unknown sender'}), 400
+    SENDERS[sender] = mode
+    return jsonify({sender: mode})
 
 
 @flask_app.post('/__user-check/ai/<mode>')
@@ -345,7 +366,7 @@ def _sample_docx():
 
 
 # The user check's own routes skip the app's rate limits.
-for _name in ('_outbox', '_beehiiv', '_blocked', '_reset', '_sample_docx', '_ai_mode'):
+for _name in ('_outbox', '_beehiiv', '_blocked', '_reset', '_sample_docx', '_ai_mode', '_sender_mode'):
     resumeradar.limiter.exempt(flask_app.view_functions[_name])
 
 

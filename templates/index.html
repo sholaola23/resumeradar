@@ -420,7 +420,7 @@ Include the job title, requirements, responsibilities, qualifications and everyt
                     <form class="inline-gate-form" id="inlineGateForm">
                         <div class="inline-gate-fields">
                             <input type="text" id="inlineGateFirstName" placeholder="First name" required autocomplete="given-name">
-                            <input type="email" id="inlineGateEmail" placeholder="Email address" required autocomplete="email">
+                            <input type="email" id="inlineGateEmail" aria-describedby="inlineGateError" placeholder="Email address" required autocomplete="email">
                         </div>
                         <button type="submit" class="inline-gate-btn">
                             <span class="gate-btn-text">Subscribe to free tips</span>
@@ -428,6 +428,7 @@ Include the job title, requirements, responsibilities, qualifications and everyt
                                 <span class="spinner spinner-sm"></span> Subscribing...
                             </span>
                         </button>
+                        <p class="field-error" id="inlineGateError" role="alert"></p>
                     </form>
                     <p class="inline-gate-trust">Join Shola's Tech Notes: free, 3 min a week. Unsubscribe anytime.</p>
                     <button type="button" class="inline-gate-skip" id="inlineGateSkip">No thanks</button>
@@ -851,7 +852,7 @@ Include the job title, requirements, responsibilities, qualifications and everyt
     </div>
 
     <script src="/static/js/scan-utils.js?v=7"></script>
-    <script src="/static/js/app.js?v=32"></script>
+    <script src="/static/js/app.js?v=34"></script>
     <script src="/static/js/share.js?v=3"></script>
     <script src="/static/js/feedback.js?v=2"></script>
 </body>
