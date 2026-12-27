@@ -484,27 +484,50 @@ test.describe('"This job" is the job on screen', () => {
     });
   }
 
-  // The letter says "written for this job", so it goes when another job is scanned.
-  const scanAnother = async (page: Page, job: string) => {
-    await page.locator('#scanAgainBtn').click();
+  // How the next scan is started. The form stays above the report, so it can be used directly.
+  type Next = 'Rescan my updated CV' | 'Start a different job scan' | 'the form';
+  const scanNext = async (page: Page, how: Next, job: string, cv: string = fixtures.cv_text) => {
+    if (how === 'Rescan my updated CV') await page.locator('#rescanUpdatedBtn').click();
+    if (how === 'Start a different job scan') await page.locator('#scanAgainBtn').click();
     await page.locator('.tab-btn[data-tab="paste"]').click();
-    await page.locator('#resumeText').fill(fixtures.cv_text);
+    await page.locator('#resumeText').fill(cv);
     await page.locator('#jobDescription').fill(job);
+    const scanned = page.waitForResponse(isApi('/api/scan'));
     await page.locator('#scanBtn').click();
+    await (await scanned).finished();
+    await expect(page.locator('#scanBtn')).toBeEnabled();
     await expectScanResults(page);
   };
-
-  test('a cover letter goes when another job is scanned, and stays for the same job', async ({ page }) => {
-    await pasteAndScan(page, ANALYST);
+  const editedLetter = async (page: Page) => {
     await page.locator('#generateCoverLetterBtn').click();
     await expect(page.locator('#coverLetterOutput')).toBeVisible();
     await page.locator('#coverLetterBody').fill('My own edited draft');
-    await scanAnother(page, ANALYST);
-    await expect(page.locator('#coverLetterBody')).toHaveText('My own edited draft');
-    await scanAnother(page, NURSE);
+  };
+  const expectNoLetter = async (page: Page) => {
     await expect(page.locator('#coverLetterOutput')).toBeHidden();
     await expect(page.locator('#coverLetterBody')).toBeEmpty();
+  };
+
+  test('a cover letter stays only for "Rescan my updated CV" and the same job', async ({ page }) => {
+    await pasteAndScan(page, ANALYST);
+    await editedLetter(page);
+    await scanNext(page, 'Rescan my updated CV', ANALYST);
+    await expect(page.locator('#coverLetterOutput')).toBeVisible();
+    await expect(page.locator('#coverLetterBody')).toHaveText('My own edited draft');
+    await scanNext(page, 'Rescan my updated CV', NURSE);
+    await expectNoLetter(page);
   });
+
+  // An adviser may check several people against one job.
+  for (const how of ['Start a different job scan', 'the form'] as const) {
+    test(`a cover letter does not show in another person's report for the same job, scanned from: ${how}`, async ({ page }) => {
+      await pasteAndScan(page, ANALYST);
+      await editedLetter(page);
+      await scanNext(page, 'Rescan my updated CV', ANALYST); // one kept letter must not mean kept for good
+      await scanNext(page, how, ANALYST, `Robin Other\nrobin.other@example.com\n${fixtures.cv_text}`);
+      await expectNoLetter(page);
+    });
+  }
 
   test('a cover letter error goes on the next scan, even of the same job', async ({ page, guard }) => {
     guard.allowConsole.push(/status of 500/);
@@ -512,12 +535,15 @@ test.describe('"This job" is the job on screen', () => {
     await page.route('**/api/generate/cover-letter', (route) => route.fulfill({ status: 500, json: { error: 'Try again.' } }), { times: 1 });
     await page.locator('#generateCoverLetterBtn').click();
     await expect(page.locator('#coverLetterError')).toBeVisible();
-    await scanAnother(page, ANALYST);
+    await scanNext(page, 'Rescan my updated CV', ANALYST);
     await expect(page.locator('#coverLetterError')).toBeHidden();
   });
 
-  for (const [how, fails] of [['arrives', false], ['fails', true]] as const) {
-    test(`a slow cover letter that ${how} after another job is scanned does not show`, async ({ page, guard }) => {
+  for (const [how, fails, next, job] of [
+    ['arrives', false, 'another job', NURSE], ['fails', true, 'another job', NURSE],
+    ['arrives', false, 'another CV for the same job', ANALYST],
+  ] as const) {
+    test(`a slow cover letter that ${how} after ${next} is scanned does not show`, async ({ page, guard }) => {
       if (fails) guard.allowConsole.push(/status of 500/);
       await pasteAndScan(page, ANALYST);
       let release = () => {};
@@ -530,7 +556,7 @@ test.describe('"This job" is the job on screen', () => {
       const late = page.waitForResponse(isApi('/api/generate/cover-letter'));
       await page.locator('#generateCoverLetterBtn').click();
       await expect(page.locator('#coverLetterLoading')).toBeVisible();
-      await scanAnother(page, NURSE);
+      await scanNext(page, 'Start a different job scan', job);
       await expect(page.locator('#coverLetterLoading')).toBeHidden();
       await expect(page.locator('#generateCoverLetterBtn')).toBeEnabled();
       release();

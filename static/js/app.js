@@ -138,6 +138,7 @@ document.addEventListener('DOMContentLoaded', () => {
     // Store the last scan data for report generation
     let lastScanData = null;
     let comparisonBaseline = null;
+    let rescanningSameCv = false; // from "Rescan my updated CV" until the next report
     // Job description segments for "View in job description". Kept apart from
     // lastScanData so the job text is never posted back with a report request.
     let lastJobView = [];
@@ -547,6 +548,7 @@ document.addEventListener('DOMContentLoaded', () => {
     // Scan Again button — clear everything so user starts fresh
     scanAgainBtn.addEventListener('click', () => {
         comparisonBaseline = null;
+        rescanningSameCv = false;
         document.getElementById('rescanHint').hidden = true;
         resultsSection.style.display = 'none';
 
@@ -581,6 +583,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     function rescanUpdatedCV() {
         if (lastScanData) comparisonBaseline = scanSnapshot(lastScanData);
+        rescanningSameCv = true;
         // Keep the target job and pasted text available for editing; replace an uploaded file.
         resultsSection.style.display = 'none';
         if (resumeFile) resumeFile.value = '';
@@ -2057,8 +2060,9 @@ Nice to Have
         const btn = document.getElementById('generateCoverLetterBtn');
         if (!btn) return;
 
-        // A letter is "written for this job", so it goes when a different job is scanned, even
-        // if it is still being written. After a rescan of the same job it stays: it may be edited.
+        // A letter goes with the next scan, even if it is still being written: that scan may be
+        // another job or another person's CV. It stays, with any edits, only after "Rescan my
+        // updated CV" for the same job.
         let letterJobKey = '';
         let run = 0; // goes up when a letter being written is no longer wanted
 
@@ -2071,7 +2075,9 @@ Nice to Have
         document.addEventListener('rr:results-rendered', () => {
             const output = document.getElementById('coverLetterOutput');
             const hasLetter = btn.disabled || output.style.display === 'block'; // being written, or shown
-            if (hasLetter && letterJobKey && letterJobKey === activeJobKey) return;
+            const sameCv = rescanningSameCv;
+            rescanningSameCv = false;
+            if (sameCv && hasLetter && letterJobKey && letterJobKey === activeJobKey) return;
             run += 1;
             output.style.display = 'none';
             document.getElementById('coverLetterBody').textContent = '';
