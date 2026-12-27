@@ -2387,10 +2387,14 @@ Nice to Have
 
     // Put text into a live region a moment after it is shown, so screen readers
     // notice the change even when the region has just been unhidden.
+    // The newest text wins: without the clearTimeout, a quick failure was followed by
+    // "Generating PDF..." for a moment.
+    const announceTimers = new Map();
     function announce(region, msg) {
         if (!region) return;
         region.textContent = '';
-        setTimeout(() => { region.textContent = msg; }, 50);
+        clearTimeout(announceTimers.get(region));
+        announceTimers.set(region, setTimeout(() => { region.textContent = msg; }, 50));
     }
 
     // focusEl: the field the error is about. Without one, focus moves to the message

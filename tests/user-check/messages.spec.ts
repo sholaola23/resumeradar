@@ -331,6 +331,22 @@ test.describe('Progress and success messages tell the truth', () => {
     await expect(page.locator('#toast .toast-icon')).toHaveText('!');
   });
 
+  test('screen readers never hear "Generating PDF" after it has failed', async ({ page, guard }) => {
+    guard.allowConsole.push(/./);
+    await scanPasted(page);
+    // Fail at once, inside the short wait before screen reader text is filled in.
+    const heard = await page.evaluate(async () => {
+      window.fetch = () => Promise.reject(new TypeError('Failed to fetch'));
+      const live = document.getElementById('toastLive')!;
+      const said: string[] = [];
+      new MutationObserver(() => live.textContent && said.push(live.textContent)).observe(live, { childList: true });
+      document.getElementById('downloadReportBtn')!.click();
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      return said;
+    });
+    expect(heard).toEqual(['Failed to generate PDF. Downloading text version...']);
+  });
+
   for (const [name, start] of [
     ['scan', (page: Page) => page.locator('#scanBtn').click()],
     ['Canva-ready version', (page: Page) => page.locator('#rewriteBtn').click()],
