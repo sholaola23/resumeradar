@@ -23,6 +23,7 @@ import time
 import unittest
 import urllib.error
 import urllib.request
+import uuid
 import zipfile
 from unittest.mock import patch
 
@@ -32,7 +33,8 @@ with patch.dict(os.environ, {}, clear=True), patch('dotenv.load_dotenv'):
     import app as product
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-MARKER = 'made-up-cv-marker-7f3a'
+# Random per run, so only a saved upload can hold it, never this file or its .pyc.
+MARKER = f'made-up-cv-{uuid.uuid4().hex}'
 JD = 'We need Python AWS Docker Kubernetes experience, required for this role. ' * 3
 
 # View name -> path, for every view that reads request.files.
@@ -252,7 +254,7 @@ class KilledWorkerTests(unittest.TestCase):
                     if os.path.getmtime(path) < since:
                         continue
                     with open(path, 'rb') as fh:
-                        if MARKER.encode() in fh.read() and path != os.path.abspath(__file__):
+                        if MARKER.encode() in fh.read():
                             found.append(path)
         return found
 
