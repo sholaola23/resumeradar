@@ -81,10 +81,13 @@
         const source = document.getElementById(button.dataset.copyTarget);
         if (!source) return;
         track('share_clicked');
+        const status = document.getElementById('copyStatus');
+        status.textContent = '';
         const copied = await utils.copyText(source.value || source.textContent);
         button.dataset.label = button.dataset.label || button.textContent;
         clearTimeout(Number(button.dataset.timer));
         button.textContent = copied ? 'Copied' : 'Could not copy. Select the text';
+        status.textContent = button.textContent; // a new button name on its own is not read out
         if (copied) button.dataset.timer = setTimeout(() => { button.textContent = button.dataset.label; }, 2000);
     }
 

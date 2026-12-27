@@ -78,7 +78,7 @@ test.describe('Copy buttons tell the truth', () => {
       await open(page);
       const ids = await page.evaluate(() =>
         [...document.querySelectorAll<HTMLElement>('button')]
-          .filter((b) => b.offsetParent && (/copy/i.test(`${b.textContent} ${b.id} ${b.className}`)))
+          .filter((b) => b.offsetParent && /copy/i.test(`${b.textContent} ${b.id} ${b.className} ${b.ariaLabel} ${b.title}`))
           .map((b, i) => (b.dataset.copyCheck = String(i))),
       );
       expect(ids.length, 'copy buttons found').toBeGreaterThanOrEqual(atLeast);
@@ -99,6 +99,10 @@ test.describe('Copy buttons tell the truth', () => {
           const worked = async () => page.evaluate(() => (window as any).copiedText as string | null);
           await expect.poll(async () => (await said(/copied/)) > 0 || (await said(/could not copy/)) > 0 || name.includes('Could not copy'),
             { message: `${name} says nothing` }).toBe(true);
+          // A button's new name is not read out, so a live region has to say it too.
+          await expect.poll(() => page.evaluate(() =>
+            [...document.querySelectorAll('[role=status], [role=alert], [aria-live]')].map((el) => el.textContent).join(' ')),
+            { message: `${name} is not announced` }).toMatch((await worked()) ? /copied/i : /could not copy/i);
           if (await worked()) {
             await expect.poll(() => said(/copied/), { message: `${name} copied but does not say so` }).toBeGreaterThan(0);
           } else {
@@ -279,9 +283,10 @@ const FAILURES: [string, (route: Route) => Promise<void>][] = [
 test.describe('Progress and success messages tell the truth', () => {
   test('every server call the page makes is checked here', () => {
     const folder = fileURLToPath(new URL('../../static/js/', import.meta.url));
-    const called = readdirSync(folder)
-      .filter((name) => name.endsWith('.js') && name !== 'builder.js') // the builder is off (404)
-      .flatMap((name) => readFileSync(folder + name, 'utf8').match(/\/api\/[\w/-]+/g) ?? []);
+    const pages = fileURLToPath(new URL('../../templates/', import.meta.url));
+    const called = [folder, pages].flatMap((dir) => readdirSync(dir)
+      .filter((name) => /\.(js|html)$/.test(name) && !['builder.js', 'build.html'].includes(name)) // the builder is off (404)
+      .flatMap((name) => readFileSync(dir + name, 'utf8').match(/\/api\/[\w/-]+/g) ?? []));
     const checked = [...Object.values(ACTIONS).flatMap((a) => a.calls), ...SILENT_CALLS];
     expect([...new Set(called)].sort()).toEqual([...new Set(checked)].sort());
   });
@@ -476,6 +481,65 @@ test.describe('"This job" is the job on screen', () => {
       await expect(title(page)).toHaveText('This job: Data Analyst');
       await page.locator('#scanHistoryCard').scrollIntoViewIfNeeded();
       await checkPage(page, `this job after ${how}`);
+    });
+  }
+
+  // The letter says "written for this job", so it goes when another job is scanned.
+  const scanAnother = async (page: Page, job: string) => {
+    await page.locator('#scanAgainBtn').click();
+    await page.locator('.tab-btn[data-tab="paste"]').click();
+    await page.locator('#resumeText').fill(fixtures.cv_text);
+    await page.locator('#jobDescription').fill(job);
+    await page.locator('#scanBtn').click();
+    await expectScanResults(page);
+  };
+
+  test('a cover letter goes when another job is scanned, and stays for the same job', async ({ page }) => {
+    await pasteAndScan(page, ANALYST);
+    await page.locator('#generateCoverLetterBtn').click();
+    await expect(page.locator('#coverLetterOutput')).toBeVisible();
+    await page.locator('#coverLetterBody').fill('My own edited draft');
+    await scanAnother(page, ANALYST);
+    await expect(page.locator('#coverLetterBody')).toHaveText('My own edited draft');
+    await scanAnother(page, NURSE);
+    await expect(page.locator('#coverLetterOutput')).toBeHidden();
+    await expect(page.locator('#coverLetterBody')).toBeEmpty();
+  });
+
+  test('a cover letter error goes on the next scan, even of the same job', async ({ page, guard }) => {
+    guard.allowConsole.push(/status of 500/);
+    await pasteAndScan(page, ANALYST);
+    await page.route('**/api/generate/cover-letter', (route) => route.fulfill({ status: 500, json: { error: 'Try again.' } }), { times: 1 });
+    await page.locator('#generateCoverLetterBtn').click();
+    await expect(page.locator('#coverLetterError')).toBeVisible();
+    await scanAnother(page, ANALYST);
+    await expect(page.locator('#coverLetterError')).toBeHidden();
+  });
+
+  for (const [how, fails] of [['arrives', false], ['fails', true]] as const) {
+    test(`a slow cover letter that ${how} after another job is scanned does not show`, async ({ page, guard }) => {
+      if (fails) guard.allowConsole.push(/status of 500/);
+      await pasteAndScan(page, ANALYST);
+      let release = () => {};
+      const held = new Promise<void>((resolve) => (release = resolve));
+      await page.route('**/api/generate/cover-letter', async (route) => {
+        await held;
+        if (fails) await route.fulfill({ status: 500, json: { error: 'Something went wrong. Please try again.' } });
+        else await route.continue();
+      }, { times: 1 });
+      const late = page.waitForResponse(isApi('/api/generate/cover-letter'));
+      await page.locator('#generateCoverLetterBtn').click();
+      await expect(page.locator('#coverLetterLoading')).toBeVisible();
+      await scanAnother(page, NURSE);
+      await expect(page.locator('#coverLetterLoading')).toBeHidden();
+      await expect(page.locator('#generateCoverLetterBtn')).toBeEnabled();
+      release();
+      await (await late).finished();
+      await page.waitForTimeout(300);
+      await expect(page.locator('#coverLetterOutput')).toBeHidden();
+      await expect(page.locator('#coverLetterError')).toBeHidden();
+      await page.locator('#generateCoverLetterBtn').click(); // and a new one can be written
+      await expect(page.locator('#coverLetterOutput')).toBeVisible();
     });
   }
 

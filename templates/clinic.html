@@ -7,7 +7,7 @@
     <meta name="referrer" content="no-referrer">
     <title>CV clinic | ResumeRadar</title>
     <link rel="icon" href="/static/favicon.ico" sizes="any">
-    <link rel="stylesheet" href="/static/css/clinic.css?v=2">
+    <link rel="stylesheet" href="/static/css/clinic.css?v=3">
 </head>
 <body>
 <header class="top">
@@ -95,6 +95,7 @@
                 <p class="hint">We lay your CV out in sections for this job, using only what your CV says. Up to {{ daily_rewrites }} a day.</p>
                 <button type="button" id="rewriteBtn" class="primary">Make a Canva-ready version</button>
                 <p id="rewriteStatus" role="status" aria-live="polite"></p>
+                <p class="sr-only" id="copyStatus" role="status"></p>
                 <div id="rewrite" hidden></div>
             </div>
             <button type="button" id="againBtn">Check another job</button>
@@ -142,6 +143,6 @@ JOB ADVERT:
     </details>
     <p class="hint foot">The score is a keyword match estimate against this advert, not an employer's score. It can't promise an interview.</p>
 </main>
-<script src="/static/js/clinic.js?v=5"></script>
+<script src="/static/js/clinic.js?v=6"></script>
 </body>
 </html>

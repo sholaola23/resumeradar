@@ -215,9 +215,11 @@
         text(b, 'Copy ' + label);
         var timer = null;
         b.addEventListener('click', function () {
+            text($('copyStatus'), '');
             copyText(getText()).then(function (copied) {
                 clearTimeout(timer);
                 text(b, copied ? 'Copied' : 'Could not copy. Select the text');
+                text($('copyStatus'), b.textContent); // a new button name on its own is not read out
                 if (copied) timer = setTimeout(function () { text(b, 'Copy ' + label); }, 2000);
             });
         });

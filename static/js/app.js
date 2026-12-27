@@ -2057,9 +2057,30 @@ Nice to Have
         const btn = document.getElementById('generateCoverLetterBtn');
         if (!btn) return;
 
+        // A letter is "written for this job", so it goes when a different job is scanned, even
+        // if it is still being written. After a rescan of the same job it stays: it may be edited.
+        let letterJobKey = '';
+        let run = 0; // goes up when a letter being written is no longer wanted
+
+        function showWriting(on) {
+            document.getElementById('coverLetterLoading').style.display = on ? 'flex' : 'none';
+            btn.disabled = on;
+            btn.querySelector('.cl-btn-text').textContent = on ? 'Writing...' : 'Write a first draft';
+        }
+
+        document.addEventListener('rr:results-rendered', () => {
+            const output = document.getElementById('coverLetterOutput');
+            const hasLetter = btn.disabled || output.style.display === 'block'; // being written, or shown
+            if (hasLetter && letterJobKey && letterJobKey === activeJobKey) return;
+            run += 1;
+            output.style.display = 'none';
+            document.getElementById('coverLetterBody').textContent = '';
+            document.getElementById('coverLetterError').style.display = 'none';
+            showWriting(false);
+        });
+
         btn.addEventListener('click', async () => {
             const output = document.getElementById('coverLetterOutput');
-            const loading = document.getElementById('coverLetterLoading');
             const errorDiv = document.getElementById('coverLetterError');
             const body = document.getElementById('coverLetterBody');
 
@@ -2074,14 +2095,17 @@ Nice to Have
             }
 
             // Show loading, hide others
-            btn.disabled = true;
-            btn.querySelector('.cl-btn-text').textContent = 'Writing...';
-            loading.style.display = 'flex';
+            const thisRun = run += 1;
+            letterJobKey = '';
+            showWriting(true);
             output.style.display = 'none';
             errorDiv.style.display = 'none';
             trackEvent('cover_letter_started');
 
             try {
+                const key = await ResumeRadarScan.jobKey(jobDesc).catch(() => '');
+                if (thisRun !== run) return;
+                letterJobKey = key;
                 const resp = await fetch('/api/generate/cover-letter', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
@@ -2089,6 +2113,7 @@ Nice to Have
                 });
 
                 const data = await resp.json();
+                if (thisRun !== run) return;
 
                 if (!resp.ok || data.error) {
                     // Show the server's own text: a 429 can be the daily cap or
@@ -2137,12 +2162,11 @@ Nice to Have
                     showToast('Cover letter downloaded!');
                 };
             } catch (err) {
+                if (thisRun !== run) return;
                 errorDiv.textContent = 'Network error. Please check your connection and try again.';
                 errorDiv.style.display = 'block';
             } finally {
-                loading.style.display = 'none';
-                btn.disabled = false;
-                btn.querySelector('.cl-btn-text').textContent = 'Write a first draft';
+                if (thisRun === run) showWriting(false);
             }
         });
     })();
