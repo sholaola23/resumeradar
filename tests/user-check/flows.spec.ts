@@ -151,13 +151,30 @@ test.describe('CV file too large', () => {
     }
   }
 
+  for (const path of ['/', '/clinic']) {
+    test(`${path}: a job advert just under the limit, with line breaks, is scanned`, async ({ page }) => {
+      await page.goto(path);
+      if (path === '/clinic') {
+        await page.locator('#clinicCode').fill(fixtures.clinic_code);
+        await page.locator('#codeBtn').click();
+      } else {
+        await page.locator('.tab-btn[data-tab="paste"]').click();
+      }
+      const advert = `${fixtures.job_description}\n`.repeat(100).replace(/(.{60}) /g, '$1\n').slice(0, 19_990);
+      await page.locator('#jobDescription').fill(advert);
+      await page.locator('#resumeText').fill(fixtures.cv_text);
+      await page.locator('#scanBtn').click();
+      await expect(page.locator('#results')).toBeVisible({ timeout: 30_000 });
+    });
+  }
+
   test('clinic page: a problem with the job advert keeps the chosen file', async ({ page, guard }) => {
     guard.allowConsole.push(/status of 400/);
     await page.goto('/clinic');
     await page.locator('#clinicCode').fill(fixtures.clinic_code);
     await page.locator('#codeBtn').click();
-    // Sent line breaks count as two characters, so this passes the page's own limit.
-    await page.locator('#jobDescription').fill(('word word word wor\n').repeat(1050));
+    await page.locator('#jobDescription').evaluate((el) => el.removeAttribute('maxlength'));
+    await page.locator('#jobDescription').fill('word '.repeat(4100));
     await page.locator('#resumeFile').setInputFiles(pdf(1000));
     await page.locator('#scanBtn').click();
     await expect(page.locator('#scanErrorText')).toContainText('job advert is too long');
