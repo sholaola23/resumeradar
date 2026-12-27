@@ -137,6 +137,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // Store the last scan data for report generation
     let lastScanData = null;
+    let lastJobText = ''; // the job description the report on screen is about
     let comparisonBaseline = null;
     let rescanningSameCv = false; // from "Rescan my updated CV" until the next report
     // Job description segments for "View in job description". Kept apart from
@@ -524,6 +525,7 @@ document.addEventListener('DOMContentLoaded', () => {
             lastJobView = data.job_description_view || [];
             delete data.job_description_view;
             lastScanData = data;
+            lastJobText = jobDescription;
             try { activeJobKey = await ResumeRadarScan.jobKey(jobDescription); } catch (e) { activeJobKey = ''; }
 
             // Set scan ID for event deduplication
@@ -2063,7 +2065,7 @@ Nice to Have
         // A letter goes with the next scan, even if it is still being written: that scan may be
         // another job or another person's CV. It stays, with any edits, only after "Rescan my
         // updated CV" for the same job.
-        let letterJobKey = '';
+        let letterJob = '';
         let run = 0; // goes up when a letter being written is no longer wanted
 
         function showWriting(on) {
@@ -2077,7 +2079,7 @@ Nice to Have
             const hasLetter = btn.disabled || output.style.display === 'block'; // being written, or shown
             const sameCv = rescanningSameCv;
             rescanningSameCv = false;
-            if (sameCv && hasLetter && letterJobKey && letterJobKey === activeJobKey) return;
+            if (sameCv && hasLetter && letterJob === lastJobText) return;
             run += 1;
             output.style.display = 'none';
             document.getElementById('coverLetterBody').textContent = '';
@@ -2090,9 +2092,9 @@ Nice to Have
             const errorDiv = document.getElementById('coverLetterError');
             const body = document.getElementById('coverLetterBody');
 
-            // Get CV text from last scan data, job description from form
+            // The CV and job description of the report on screen
             const resumeText = lastScanData && lastScanData.resume_text;
-            const jobDesc = document.getElementById('jobDescription') && document.getElementById('jobDescription').value.trim();
+            const jobDesc = lastJobText;
 
             if (!resumeText || !jobDesc) {
                 errorDiv.textContent = 'Please complete a scan first so we have your CV and job description.';
@@ -2102,16 +2104,13 @@ Nice to Have
 
             // Show loading, hide others
             const thisRun = run += 1;
-            letterJobKey = '';
+            letterJob = jobDesc;
             showWriting(true);
             output.style.display = 'none';
             errorDiv.style.display = 'none';
             trackEvent('cover_letter_started');
 
             try {
-                const key = await ResumeRadarScan.jobKey(jobDesc).catch(() => '');
-                if (thisRun !== run) return;
-                letterJobKey = key;
                 const resp = await fetch('/api/generate/cover-letter', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
@@ -2256,8 +2255,7 @@ Nice to Have
             if (history.some(entry => entry.id === currentScanId)) return;
 
             // Label the entry with the job title: the first line of the job description.
-            const jdEl = document.getElementById('jobDescription');
-            const jdSnippet = ResumeRadarScan.jobTitle(jdEl ? jdEl.value : '');
+            const jdSnippet = ResumeRadarScan.jobTitle(lastJobText);
 
             const entry = {
                 id: currentScanId,

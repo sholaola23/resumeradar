@@ -44,7 +44,7 @@
     });
 
     // ---- Progress ----
-    // held: waiting in the queue, so no step is under way and none ticks off.
+    // held: waiting in the queue, so no step is under way and none is marked.
     var QUEUED = "The clinic is busy. You're in the queue; trying again in a moment.";
     var RETRYING = 'Trying again now. This can take up to a minute.';
     var VERY_BUSY = 'The clinic is very busy. Wait a minute, then try again.';
@@ -55,7 +55,7 @@
         if (!on) return;
         text($('progressText'), message || 'Working on it…');
         var steps = document.querySelectorAll('.steps li');
-        var i = 0;
+        var i = held ? -1 : 0;
         function mark() {
             for (var k = 0; k < steps.length; k++) {
                 steps[k].className = k < i ? 'done' : (k === i ? 'now' : '');
@@ -144,7 +144,7 @@
         $('scanBtn').disabled = true;
         progress(true, 'Checking your CV…');
         send('/api/clinic/scan', { method: 'POST', body: form },
-            { queued: function () { progress(true, QUEUED, true); }, retrying: function () { progress(true, RETRYING, true); } })
+            { queued: function () { progress(true, QUEUED, true); }, retrying: function () { progress(true, RETRYING); } })
             .then(function (res) {
                 progress(false);
                 if (!res.ok) { handleProblem(res); return; }

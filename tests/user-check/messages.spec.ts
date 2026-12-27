@@ -419,6 +419,29 @@ test.describe('Progress and success messages tell the truth', () => {
     await expect(page.locator('#rewriteStatus')).toBeEmpty();
     await page.unroute('**/api/clinic/rewrite');
 
+    // The scan's step list: no step is marked while queued, and they move again during the retry.
+    const step = page.locator('.steps li.now');
+    calls = 0;
+    const heldScan = new Promise<void>((resolve) => (release = resolve));
+    await page.route('**/api/clinic/scan', async (route) => {
+      calls += 1;
+      if (calls === 1) return route.fulfill(busy);
+      await heldScan;
+      await route.continue();
+    });
+    await page.locator('#scanBtn').click();
+    await expect(page.locator('#progressText')).toContainText('in the queue');
+    await expect(page.locator('.steps li[class]:not([class=""])')).toHaveCount(0);
+    await page.clock.runFor(10_000);
+    await expect.poll(() => calls).toBe(2);
+    await expect(page.locator('#progressText')).toHaveText('Trying again now. This can take up to a minute.');
+    await expect(step).toHaveCount(1);
+    await page.clock.runFor(15_000);
+    await expect(step).toHaveText('Writing suggestions');
+    release();
+    await expect(page.locator('#results')).toBeVisible();
+    await page.unroute('**/api/clinic/scan');
+
     // Always busy: after the last try nothing is queued any more.
     for (const [path, button, message] of [
       ['rewrite', '#rewriteBtn', '#rewriteStatus'],

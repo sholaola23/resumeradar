@@ -268,21 +268,15 @@ test.describe('Cover letter', () => {
     await checkPage(page, 'cover letter daily limit');
   });
 
-  test('a job description made too long after the scan gets a clear message', async ({ page, guard }) => {
-    guard.allowConsole.push(/status of 400/);
+  test('editing the job box after the scan does not change the job the letter is for', async ({ page }) => {
     await scanPasted(page);
-    await page.evaluate((text) => {
-      (document.getElementById('jobDescription') as HTMLTextAreaElement).value = text;
-    }, 'Python and SQL required. '.repeat(1000));
-    const button = page.locator('#generateCoverLetterBtn');
-    await button.scrollIntoViewIfNeeded();
+    await page.locator('#jobDescription').fill('Staff Nurse. Python and SQL required. '.repeat(1000)); // and too long to scan
     const call = page.waitForResponse(isApi('/api/generate/cover-letter'));
-    await button.click();
-    expect((await call).status()).toBe(400);
-    await expect(page.locator('#coverLetterError'))
-      .toHaveText('The job description is too long. Please paste just the job advert (up to 20,000 characters).');
-    await expect(button).toBeEnabled();
-    await checkPage(page, 'cover letter text too long');
+    await page.locator('#generateCoverLetterBtn').click();
+    const reply = await call;
+    expect(reply.request().postDataJSON().job_description).toBe(fixtures.job_description.trim());
+    expect(reply.status()).toBe(200);
+    await expect(page.locator('#coverLetterOutput')).toBeVisible();
   });
 });
 
