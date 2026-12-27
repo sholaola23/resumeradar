@@ -451,16 +451,21 @@ class TextToolTests(Base):
     def test_a_code_fence_never_replaces_the_answer(self):
         letter = 'I build weekly dashboards for sales teams.'
         for name, key in self.TOOLS.items():
-            for reply in (f'{letter}\n```', f'{letter}\n```\nNote: 320 words.\n```', f'```\n{letter}\n```\nHope it helps.',
-                          f'Here is your letter:\n```text\n{letter}\n```', f'```{letter}```', f'```\n{letter}'):
+            for reply in (f'{letter}\n```', f'```\n{letter}\n```\n' + 'Note: I left out figures the CV does not give. ' * 8,
+                          f'Here is a stronger version of what you asked me to write for you:\n```text\n{letter}\n```',
+                          f'```{letter}```', f'```\n{letter}', f'```plain-text\n{letter}\n```'):
                 result = self.ask(name, reply)
                 self.assertEqual(result.get(key), letter, (name, reply))
                 self.assertNotIn('note', result)
-        # A fence through the middle: either half could be the answer, so it is not passed off as whole.
-        cached = len(self.cached)
-        half = 'One more full sentence of the letter. ' * 8
-        self.assertIn('note', self.ask('generate_cover_letter', f'{half}\n```\n{half}Best wishes.'))
-        self.assertEqual(len(self.cached), cached)
+            # Any other fence: nothing that may be part of the answer is dropped.
+            for reply, shown in ((f'{letter}\n```\nNote: 320 words.\n```', f'{letter}\n\nNote: 320 words.'),
+                                 (f'{letter}\n```\nBest wishes.', f'{letter}\n\nBest wishes.'),
+                                 (f'{letter} I bring:\n```\n- SQL\n```\n{letter}', None)):
+                result = self.ask(name, reply)
+                self.assertTrue(result[key].startswith(letter), reply)
+                self.assertEqual(result[key], shown or f'{letter} I bring:\n\n- SQL\n\n{letter}')
+        cut = self.ask('generate_cover_letter', message(f'{letter} I also bring the following:', 'max_tokens'))
+        self.assertEqual(cut['cover_letter'], letter)
 
     def test_a_cut_off_cover_letter_ends_on_a_sentence_and_says_so(self):
         result = self.ask('generate_cover_letter', message('First point made. Second point was ab', 'max_tokens'))

@@ -34,8 +34,7 @@ _CODE = re.compile(r"""
 # What follows a finished string when only a comma is missing: a space, then
 # another whole string.
 _NEXT_STRING = re.compile(r'\s+"(?:[^"\\]|\\.)*"\s*[,:\]}]')
-_FENCE = re.compile(r"```(?:\w*[ \t]*(?:\n|\Z))?")
-_MAX_ASIDE = 200
+_FENCE = re.compile(r"```(?:[\w.+#-]*[ \t]*(?:\n|\Z))?")  # with its label, such as ```plain-text
 _CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
 
 
@@ -54,6 +53,11 @@ def _reply_text(message):
 def _looks_like_code(text):
     """True for JSON, a code block or bare symbols where a sentence should be."""
     return bool(_CODE.search(text)) or (bool(text.strip()) and not any(c.isalnum() for c in text))
+
+
+def _is_introduction(text):
+    """True for one short sentence such as "Here is your letter:"."""
+    return text.endswith(":") and not re.search(r"\n|\.\s", text) and len(text) <= 100
 
 
 def blank(spec):
@@ -176,14 +180,16 @@ def read_text(message):
     and whole is False. Empty text means there was nothing usable.
     """
     text = _CONTROL.sub("", _reply_text(message)).encode("utf-8", "ignore").decode("utf-8")
-    # With code fences, the answer is the longest piece: it can sit inside the
-    # fence, before a stray one, or before a fenced footnote.
+    # A fence around the answer is taken off. Any other fence is stray: only its
+    # marks go, because the text on both sides may be part of the answer.
     pieces = [piece.strip() for piece in _FENCE.split(text)]
-    text = max(pieces, key=len)
-    if _looks_like_code(text) or text.endswith(":"):  # "Here is your letter:" and nothing after it
+    if len(pieces) > 1 and (not pieces[0] or _is_introduction(pieces[0])):
+        text = pieces[1]
+    else:
+        text = "\n\n".join(filter(None, pieces))
+    if _looks_like_code(text) or _is_introduction(text):
         return "", False
     if getattr(message, "stop_reason", None) != "max_tokens":
-        # An introduction or footnote is short. More than that may be part of the answer.
-        return text, bool(text) and sum(map(len, pieces)) - len(text) <= _MAX_ASIDE
+        return text, bool(text)
     ends = [m.end() for m in re.finditer(r"[.!?][\"'”’)]*(?=\s|\Z)", text)]
     return (text[:ends[-1]] if ends else ""), False
