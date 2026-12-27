@@ -515,14 +515,18 @@ class TextToolTests(Base):
     def test_a_sentence_after_any_greeting_is_kept_whole(self):
         greetings = ('Dear Hiring Manager,', 'Dear Sir or Madam,', 'Dear Dr. Okafor,', 'Dear Acme, Inc. Hiring Team,', 'Dear team:',
                      'DEAR TEAM!', 'Dear Hiring Manager -', 'Dear Hiring Manager.', 'Dear Hiring Manager', '**Dear Hiring Manager,**',
-                     'Dear [Name],', 'Dear all \u2013', 'Dear Hiring Manager\u2014')
+                     'Dear [Name],', 'Dear all \u2013', 'Dear Hiring Manager\u2014', 'Dear Ms. Okafor,', 'Dear Ms. Okafor', 'Dear Acme Ltd.')
         sentences = ('I cut costs.', 'As a team lead,\nI cut costs.', 'Leading a team:\n- I hired four.', 'Python, SQL and people,\nin that order.',
                      'London, Leeds and York,\nfor years.', 'SQL is my trade: I use it daily.', 'Team lead, manager,\nand mentor.',
                      'I am the lead for Acme Inc. and Boots,\nLeeds.', 'Yours is a team I admire.', 'Sincerely, I believe this fits.',
                      'Best regards from customers led me here.', 'Hiring managers, recruiters and teams,\nall trust me.',
-                     '2,000 people, one team,\nand me.', 'Data teams\nneed care.')
+                     '2,000 people, one team,\nand me.', 'Data teams\nneed care.', 'MS Excel, SQL and Python are my tools.',
+                     "St. Mary's Hospital, London, is where I trained.", 'Dr. Patel, Head of Surgery, taught me.',
+                     'Prof. Lee\ntaught me to test.', '3 teams, 2 offices and one goal.')
         for greeting in greetings:
-            for gap in (' ', '\n', '\n\n') + (('',) if greeting[-1] != 'r' else ()):
+            for gap in (' ', '\n', '\n\n') + (('',) if not greeting[-1].isalpha() else ()):
+                if greeting + gap in ('Dear Ms. Okafor ', 'Dear Acme Ltd. '):
+                    continue  # no telling where the name ends: "Dear Ms. Okafor London, Leeds"
                 for sentence in sentences:
                     shown = ai_analyzer._letter_body(f'{greeting}{gap}{sentence}\n\nThe end.')
                     self.assertIn(f'{sentence}\n\nThe end.', shown, (greeting, gap))

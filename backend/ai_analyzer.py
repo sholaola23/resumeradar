@@ -387,7 +387,8 @@ def _names_only(words):
 _ROLES = set("all colleagues committee department everyone folks friends hr lead leader madam manager managers member "
              "members panel people recruiter recruiters sir sirs team teams".split())
 _GREETING_WORDS = _ROLES | set("a acquisition and at for head hiring of or recruiting recruitment selection talent the".split())
-_SHORTENED = set("mr mrs ms mx dr prof st inc ltd co corp jr sr".split())
+_COMPANY = {"inc", "ltd", "llc", "plc"}
+_SHORTENED = _COMPANY | set("mr mrs ms mx dr prof st co corp jr sr".split())
 
 
 def _greets(words):
@@ -399,9 +400,9 @@ def _greets(words):
         known = plain in _GREETING_WORDS
         if word.endswith(".") and len(plain) > 1 and plain not in _SHORTENED:
             return False  # a full stop: the next sentence has started
-        if not known and (word[:1].islower() or after_role or re.search(r"\w\w\.[A-Z0-9]", word)):
+        if not known and (word[:1].islower() or word[:1].isdigit() or after_role or re.search(r"\w\w\.[A-Z0-9]", word)):
             return False
-        after_role = plain in _ROLES
+        after_role = plain in _ROLES or plain in _COMPANY
     return 0 < len(words) <= 12
 
 
@@ -414,7 +415,7 @@ def _without_greeting(line):
         rest = line[mark.end():].strip()
         if "*" in start[0] or "_" in start[0]:
             rest = rest.lstrip("*_ ")
-        if mark[0] == "," and rest.split(" ")[0].lower().rstrip(".,") in _SHORTENED:
+        if mark[0] == "," and rest.split(" ", 1)[0].lower().rstrip(".,") in _COMPANY:
             continue  # "Acme, Inc. Hiring Team,"
         greeted = _greets(line[start.end():mark.start()].split())
         return rest if greeted and not rest[:1].islower() else line
