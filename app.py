@@ -339,12 +339,14 @@ def _get_base_url():
     return request.host_url.rstrip('/')
 
 
-# Input size ceilings for /api/scan. The keyword engine's cost grows with
+# Input size ceilings for /api/scan, the cover letter and the clinic. The keyword engine's cost grows with
 # text length (measured ~18s of CPU per MB), and the 5MB body cap alone let
 # one request hold a worker for ~90s. Real CVs and job adverts are a small
 # fraction of these limits: a long six-page CV is about 25,000 characters.
 MAX_JOB_DESCRIPTION_CHARS = 20_000
 MAX_RESUME_CHARS = 50_000
+JOB_DESCRIPTION_TOO_LONG_MESSAGE = f"The job description is too long. Please paste just the job advert (up to {MAX_JOB_DESCRIPTION_CHARS:,} characters)."
+RESUME_TEXT_TOO_LONG_MESSAGE = f"Your CV text is too long. Please paste just your CV (up to {MAX_RESUME_CHARS:,} characters)."
 
 
 def allowed_file(filename):
@@ -384,10 +386,14 @@ def _site_copy():
     return {"strapline": STRAPLINE, "privacy_line": PRIVACY_LINE}
 
 
-@app.route('/')
+@app.route('/', methods=['GET', 'POST'])
 @limiter.exempt
 def index():
-    """Serve the main application page with dynamic OG image based on score tier."""
+    """Serve the main application page with dynamic OG image based on score tier.
+
+    A POST only comes from a scan form whose script did not run. Its fields have
+    no names, so it carries no text; the page then says why nothing happened.
+    """
     score_tier = request.args.get('score_tier', '')
     og_images = {
         'low': 'og-score-low.png',
@@ -395,7 +401,8 @@ def index():
         'high': 'og-score-high.png',
     }
     og_image = og_images.get(score_tier, 'og-image.png')
-    return render_template('index.html', og_image=og_image, role=None, role_slug=None)
+    return render_template('index.html', og_image=og_image, role=None, role_slug=None,
+                           not_sent=request.method == 'POST')
 
 
 # ── Programmatic SEO: role-specific landing pages ──────────────────
@@ -632,14 +639,14 @@ def scan_resume():
             return jsonify({"error": "The job description seems too short. Please paste the full job description."}), 400
 
         if len(job_description) > MAX_JOB_DESCRIPTION_CHARS:
-            return jsonify({"error": f"The job description is too long. Please paste just the job advert (up to {MAX_JOB_DESCRIPTION_CHARS:,} characters)."}), 400
+            return jsonify({"error": JOB_DESCRIPTION_TOO_LONG_MESSAGE}), 400
 
         # 2. Get the resume (file upload or pasted text)
         resume_text = request.form.get('resume_text', '').strip()
         resume_file = request.files.get('resume_file')
 
         if not (resume_file and resume_file.filename) and len(resume_text) > MAX_RESUME_CHARS:
-            return jsonify({"error": f"Your CV text is too long. Please paste just your CV (up to {MAX_RESUME_CHARS:,} characters)."}), 400
+            return jsonify({"error": RESUME_TEXT_TOO_LONG_MESSAGE}), 400
 
         file_path = None
         file_type = None
@@ -713,7 +720,8 @@ def scan_resume():
         ai_suggestions = get_ai_suggestions(
             extracted_resume_text,
             job_description,
-            match_results
+            match_results,
+            visitor=_client_ip(),
         )
 
         # 8. Increment scan counter + funnel analytics
@@ -803,6 +811,14 @@ def generate_cover_letter_endpoint():
 
         if not job_description or len(job_description.split()) < 10:
             return jsonify({"error": "Please provide a full job description."}), 400
+
+        # Same limits as /api/scan. Checked before the bundle credit and the
+        # daily allowance, so a refused request uses up neither.
+        if len(job_description) > MAX_JOB_DESCRIPTION_CHARS:
+            return jsonify({"error": JOB_DESCRIPTION_TOO_LONG_MESSAGE}), 400
+
+        if len(resume_text) > MAX_RESUME_CHARS:
+            return jsonify({"error": RESUME_TEXT_TOO_LONG_MESSAGE}), 400
 
         # In-handler daily rate limit with bundle override (H6, H7)
         bundle_token = (data.get('bundle_token') or '').strip()
@@ -3555,7 +3571,10 @@ def _origin_allowed(origin_or_referer):
 # time. Not linked, not in the sitemap or robots.txt, noindex. Keeps less than
 # the public site: no AI cache, no email, no history; limits are per device.
 
-CLINIC_REENTER_MESSAGE = "Please enter the clinic code again."
+CLINIC_NOT_SENT_MESSAGE = ("Part of this page didn't load, so nothing you typed was sent. "
+                           "Check that JavaScript is on, then try again.")
+CLINIC_REENTER_MESSAGE = ("Please enter the clinic code again. "
+                          "If this keeps happening, allow cookies for this site.")
 CLINIC_BUSY_MESSAGE = "The clinic is busy. You're in the queue; trying again in a moment."
 
 
@@ -3581,7 +3600,7 @@ def _clinic_json(payload, status=200):
     return _clinic_private(make_response(jsonify(payload), status))
 
 
-@app.route('/clinic')
+@app.route('/clinic', methods=['GET', 'POST'])
 @limiter.exempt
 def clinic_page():
     if not clinic.is_open():
@@ -3595,6 +3614,8 @@ def clinic_page():
         daily_rewrites=clinic.DAILY_LIMITS["rewrite"],
         max_jd=MAX_JOB_DESCRIPTION_CHARS,
         max_cv=MAX_RESUME_CHARS,
+        # A POST only comes from a form whose script did not run (see index()).
+        not_sent=CLINIC_NOT_SENT_MESSAGE if request.method == 'POST' else None,
     )
     return _clinic_private(make_response(page))
 
@@ -3867,7 +3888,7 @@ def admin_ai_metrics():
 
     ai_metrics has been recording requests, claude_calls, cache_hits,
     rate_rejects, budget_rejects and errors all along with nothing reading
-    them. This exposes them, so rate_rejects on the cover_letter /
+    them. This exposes them, so rate_rejects on the scan / cover_letter /
     enhance_bullet / generate_summary per-visitor daily caps can be watched.
 
     Usage:

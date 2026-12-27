@@ -1,5 +1,6 @@
 // Each test.describe block matches a row in docs/feature-map.md.
 import { test, expect, fixtures, checkPage, scanPasted, expectScanResults, isApi } from './helpers';
+import type { Page } from '@playwright/test';
 
 test.describe('Scan with a CV and a job description', () => {
   test('home page loads and passes axe', async ({ page }) => {
@@ -165,6 +166,31 @@ for (const [state, label] of [
   });
 }
 
+test.describe('Daily scan limit', () => {
+  test('past 50 AI scans the report is whole and says why there is no AI advice', async ({ page }) => {
+    for (let i = 0; i < 50; i++) {
+      const r = await page.request.post('/api/scan', {
+        multipart: { resume_text: fixtures.cv_text + ' v' + i, job_description: fixtures.job_description },
+      });
+      expect((await r.json()).ai_suggestions.ai_powered, `scan ${i + 1}`).toBe(true);
+    }
+    await scanPasted(page);
+    await expect(page.locator('#aiRestNote')).toBeVisible();
+    await expect(page.locator('#aiRestNote')).toContainText('50 scans a day from one internet connection');
+    await expect(page.locator('#aiRestNote')).toContainText('Everything else in this report works without AI');
+    await expect(page.locator('#scoreNumber')).toHaveText(/\d+%/);
+    await expect(page.locator('#missingKeywords')).not.toBeEmpty();
+    await expect(page.locator('#aiCard')).toBeHidden();
+    await page.locator('#aiRestNote').scrollIntoViewIfNeeded();
+    await checkPage(page, 'results past the daily scan limit');
+    // Cover letters have their own limit, so the writer still works.
+    await expect(page.locator('#coverLetterAiNote')).toBeHidden();
+    const call = page.waitForResponse(isApi('/api/generate/cover-letter'));
+    await page.locator('#generateCoverLetterBtn').click();
+    expect((await call).status()).toBe(200);
+  });
+});
+
 test.describe('Cover letter', () => {
   test('writes a cover letter from the scan', async ({ page }) => {
     await scanPasted(page);
@@ -195,6 +221,23 @@ test.describe('Cover letter', () => {
     await expect(page.locator('#coverLetterError'))
       .toHaveText('Daily limit reached (5 per day). Try again tomorrow.');
     await checkPage(page, 'cover letter daily limit');
+  });
+
+  test('a job description made too long after the scan gets a clear message', async ({ page, guard }) => {
+    guard.allowConsole.push(/status of 400/);
+    await scanPasted(page);
+    await page.evaluate((text) => {
+      (document.getElementById('jobDescription') as HTMLTextAreaElement).value = text;
+    }, 'Python and SQL required. '.repeat(1000));
+    const button = page.locator('#generateCoverLetterBtn');
+    await button.scrollIntoViewIfNeeded();
+    const call = page.waitForResponse(isApi('/api/generate/cover-letter'));
+    await button.click();
+    expect((await call).status()).toBe(400);
+    await expect(page.locator('#coverLetterError'))
+      .toHaveText('The job description is too long. Please paste just the job advert (up to 20,000 characters).');
+    await expect(button).toBeEnabled();
+    await checkPage(page, 'cover letter text too long');
   });
 });
 
@@ -257,6 +300,38 @@ test.describe('Report: download and email', () => {
   });
 });
 
+test.describe('Copy report and rescan', () => {
+  test('copy the report as text', async ({ page }) => {
+    await scanPasted(page);
+    await page.locator('#copyReportBtn').click();
+    await expect(page.locator('#toastMessage')).toContainText('Report copied');
+    const text = await page.evaluate(() => navigator.clipboard.readText());
+    const score = /MATCH ESTIMATE: (\d+%)/.exec(text)?.[1];
+    expect(score, 'score in the copied report').toBeTruthy();
+    await expect(page.locator('#scoreNumber')).toHaveText(score!); // the page counts up to it
+  });
+
+  test('rescan compares with the last scan, and history can be cleared', async ({ page }) => {
+    await scanPasted(page);
+    await expect(page.locator('#historyList .history-entry')).toHaveCount(1);
+    await expect(page.locator('#historyChart .history-bars')).toHaveCount(0); // one scan: nothing to compare yet
+    await expect(page.locator('#rescanComparison')).toBeHidden();
+    await page.locator('#rescanUpdatedBtn').click();
+    await expect(page.locator('#rescanHint')).toBeVisible();
+    await expect(page.locator('#jobDescription')).toHaveValue(fixtures.job_description);
+    // A CV with the keywords gone must score lower for the same job.
+    await page.locator('#resumeText').fill('Jordan Example\njordan@example.com\nExperience\nShop assistant, 2020 to 2024\n- Served customers at the till and kept the shop floor tidy every day');
+    await page.locator('#scanBtn').click();
+    await expect(page.locator('#rescanComparison')).toBeVisible();
+    await expect(page.locator('#rescanComparison')).toContainText('Keyword coverage decreased by');
+    await expect(page.locator('#historyList .history-entry')).toHaveCount(2);
+    await checkPage(page, 'rescan comparison');
+    await page.locator('#clearHistoryBtn').click();
+    await expect(page.locator('#scanHistoryCard')).toBeHidden();
+    expect(await page.evaluate(() => JSON.stringify(localStorage))).not.toContain('jdSnippet');
+  });
+});
+
 test.describe('Share link', () => {
   test('share this job description opens with it filled in', async ({ page }) => {
     await scanPasted(page);
@@ -296,6 +371,90 @@ test.describe('Newsletter sign-up', () => {
       .poll(async () => (await (await page.request.get('/__user-check/beehiiv')).json()).map((c: any) => c.email))
       .toContain(address);
   });
+});
+
+test.describe('Clear scan history', () => {
+  for (const [name, job, score, advice] of [
+    ['one saved scan can be cleared', fixtures.job_description, /^\d+%/, 'Scan a revision against the same job'],
+    ['a scan with no score can be cleared', 'Come and join us. We are a friendly bunch and we would love to hear from you, whoever you are. Tell us a little about yourself.', /^Not scored/, ''],
+  ] as const) {
+    test(name, async ({ page }) => {
+      await page.goto('/');
+      await page.locator('.tab-btn[data-tab="paste"]').click();
+      await page.locator('#resumeText').fill(fixtures.cv_text);
+      await page.locator('#jobDescription').fill(job);
+      await page.locator('#scanBtn').click();
+      await expect(page.locator('#historyList .history-entry')).toHaveCount(1);
+      await expect(page.locator('#historyList .history-entry-score')).toHaveText(score);
+      await expect(page.locator('#historyChart .history-bars')).toHaveCount(0); // a chart needs two scans
+      // With no score, a rescan has nothing to compare, so the card does not suggest one.
+      await expect(page.locator('#historyChart .history-trend')).toHaveCount(advice ? 1 : 0);
+      if (advice) await expect(page.locator('#historyChart .history-trend')).toContainText(advice);
+      await page.locator('#scanHistoryCard').scrollIntoViewIfNeeded();
+      await checkPage(page, name);
+      await page.locator('#clearHistoryBtn').click();
+      await expect(page.locator('#scanHistoryCard')).toBeHidden();
+      expect(await page.evaluate(() => localStorage.getItem('resumeradar_scan_history'))).toBeNull();
+    });
+  }
+
+  test('a report that fails to draw is not saved', async ({ page, guard }) => {
+    guard.allowConsole.push(/Scan error/);
+    const saved = () => page.evaluate(() => JSON.parse(localStorage.getItem('resumeradar_scan_history') ?? '[]').length);
+    let odd: Record<string, unknown> = {};
+    await page.route('**/api/scan', async (route) => {
+      const response = await route.fetch();
+      const json = await response.json();
+      await route.fulfill({ response, json: { ...json, ai_suggestions: { ...json.ai_suggestions, ...odd } } });
+    });
+    const scanFails = async () => {
+      await page.goto('/');
+      await page.locator('.tab-btn[data-tab="paste"]').click();
+      await page.locator('#resumeText').fill(fixtures.cv_text);
+      await page.locator('#jobDescription').fill(fixtures.job_description);
+      await page.locator('#scanBtn').click();
+      await expect(page.locator('#errorMessage')).toContainText('We could not reach ResumeRadar');
+    };
+    // Replies with one field in the wrong shape, each of which stops the report part-way.
+    for (odd of [{ strengths: 'Good with data' }, { keyword_suggestions: [null] }, { cover_letter_points: 'Knows SQL' }, { quick_wins: [null] }]) {
+      await scanFails();
+      expect(await saved(), `scans saved after ${JSON.stringify(odd)}`).toBe(0);
+      await expect(page.locator('#scanHistoryCard')).toBeHidden();
+    }
+    // A failed scan leaves the scan saved before it alone.
+    odd = {};
+    await scanPasted(page);
+    expect(await saved()).toBe(1);
+    odd = { strengths: 'Good with data' };
+    await scanFails();
+    expect(await saved()).toBe(1);
+  });
+
+  // Issue #121: both buttons redraw the results, which used to save the scan again.
+  for (const [label, dismiss] of [
+    ['"No thanks"', (page: Page) => page.locator('#inlineGateSkip').click()],
+    ['signing up', async (page: Page) => {
+      await page.locator('#inlineGateFirstName').fill('Jordan');
+      await page.locator('#inlineGateEmail').fill(`cleared.${test.info().project.name}@example.com`);
+      await page.locator('#inlineGateCard .inline-gate-btn').click();
+    }],
+  ] as const) {
+    test(`a cleared scan history stays cleared after ${label}`, async ({ page }) => {
+      const saved = () => page.evaluate(() => JSON.parse(localStorage.getItem('resumeradar_scan_history') ?? '[]').length);
+      await scanPasted(page);
+      await page.locator('#rescanUpdatedBtn').click();
+      await page.locator('#scanBtn').click();
+      await expect(page.locator('#historyList .history-entry')).toHaveCount(2);
+      await expect(page.locator('#historyChart .history-bar')).toHaveCount(2);
+      expect(await saved()).toBe(2);
+      await page.locator('#clearHistoryBtn').click();
+      expect(await saved()).toBe(0);
+      await dismiss(page);
+      await expect(page.locator('#inlineGateCard')).toBeHidden();
+      expect(await saved(), 'scans saved after clearing').toBe(0);
+      await expect(page.locator('#scanHistoryCard')).toBeHidden();
+    });
+  }
 });
 
 test.describe('Was this useful?', () => {
@@ -479,5 +638,118 @@ test.describe('Clinic mode', () => {
     }
     const res = await page.request.get('/clinic');
     expect(res.headers()['x-robots-tag']).toBe('noindex, nofollow');
+  });
+});
+
+// A browser that blocks all site data throws on any use of localStorage or
+// sessionStorage, and anything can stop a script loading. Neither may put
+// what someone typed into a web address, which request logs keep (#139).
+test.describe('Private when the browser blocks things', () => {
+  const MARKER = 'PRIVATE-MARKER-139';
+
+  // Press a submit button and wait for the browser's own page load.
+  async function submitWithoutScript(page: import('@playwright/test').Page, button: string) {
+    const load = page.waitForRequest((r) => r.isNavigationRequest());
+    await page.locator(button).click();
+    await load;
+    await page.waitForLoadState();
+  }
+
+  // Everything a request can carry: address, referring address and body.
+  function recordRequests(page: import('@playwright/test').Page) {
+    const seen: string[] = [];
+    page.on('request', (r) => seen.push(`${r.method()} ${r.url()} ${r.headers()['referer'] ?? ''} ${r.postData() ?? ''}`));
+    return seen;
+  }
+
+  test('with site data blocked, a scan works and saves no history', async ({ page }) => {
+    await page.addInitScript(() => {
+      for (const name of ['localStorage', 'sessionStorage']) {
+        Object.defineProperty(window, name, {
+          get() {
+            throw new DOMException(`Failed to read the '${name}' property from 'Window'`, 'SecurityError');
+          },
+        });
+      }
+    });
+    await scanPasted(page);
+    expect(new URL(page.url()).search).toBe('');
+    // The career-changer tick box and newsletter sign-up use storage too.
+    await page.locator('#careerMode').check();
+    await expect(page.locator('#careerStatus')).not.toBeEmpty();
+    await expect(page.locator('#careerMode')).toBeChecked();
+    await page.locator('#inlineGateFirstName').fill('Sam');
+    await page.locator('#inlineGateEmail').fill('blocked.storage@example.com');
+    await page.locator('.inline-gate-btn').click();
+    await expect(page.locator('#toastMessage')).toContainText('Subscribed');
+    // A second scan: still nothing saved, so no history card.
+    await page.locator('#rescanUpdatedBtn').click();
+    await page.locator('#scanBtn').click();
+    await expectScanResults(page);
+    await expect(page.locator('#scanHistoryCard')).toBeHidden();
+    await checkPage(page, 'results with site data blocked');
+  });
+
+  for (const path of ['/', '/ats-resume-checker/data-analyst']) {
+    test(`with the script stopped, ${path} sends nothing typed and says why`, async ({ page, guard }) => {
+      guard.allowConsole.push(/ERR_FAILED/);
+      await page.route('**/static/js/app.js*', (route) => route.abort());
+      await page.goto(path);
+      const seen = recordRequests(page);
+      await page.locator('#jobDescription').fill(`${MARKER} job`);
+      // The paste tab can't open without the script; fill its box anyway.
+      await page.locator('#resumeText').evaluate((el, text) => ((el as HTMLTextAreaElement).value = text), `${MARKER} cv`);
+      await submitWithoutScript(page, '#scanBtn');
+      expect(seen.join('\n')).not.toContain(MARKER);
+      expect(new URL(page.url()).search).toBe('');
+      await expect(page.locator('#errorMessage')).toBeInViewport();
+      await expect(page.locator('#errorMessage')).toContainText("Your scan didn't start");
+      await checkPage(page, `script stopped ${path}`);
+    });
+  }
+
+  test('with the script stopped, the clinic sends nothing typed and says why', async ({ page, guard }) => {
+    guard.allowConsole.push(/ERR_FAILED/);
+    await page.route('**/static/js/clinic.js*', (route) => route.abort());
+    await page.goto('/clinic');
+    const seen = recordRequests(page);
+    await page.locator('#clinicCode').fill(MARKER);
+    await submitWithoutScript(page, '#codeBtn');
+    expect(seen.join('\n')).not.toContain(MARKER);
+    await expect(page.locator('#codeError')).toContainText("didn't load");
+    await checkPage(page, 'clinic code, script stopped');
+    // Once the script loads and the code is accepted, that message is gone.
+    await page.unroute('**/static/js/clinic.js*');
+    await page.locator('#codeBtn').evaluate((b) => (b as HTMLButtonElement).form!.submit());
+    await page.waitForLoadState();
+    await page.locator('#clinicCode').fill(fixtures.clinic_code);
+    await page.locator('#codeBtn').click();
+    await expect(page.locator('#scanForm')).toBeVisible();
+    await expect(page.locator('#scanError')).toBeHidden();
+    await page.route('**/static/js/clinic.js*', (route) => route.abort());
+    // A device that already entered the code lands straight on the scan form.
+    await page.goto('/clinic');
+    await page.locator('#jobDescription').fill(`${MARKER} job`);
+    await page.locator('#resumeText').fill(`${MARKER} cv`);
+    await submitWithoutScript(page, '#scanBtn');
+    expect(seen.join('\n')).not.toContain(MARKER);
+    expect(new URL(page.url()).search).toBe('');
+    await expect(page.locator('#scanErrorText')).toContainText("didn't load");
+    await expect(page.locator('#scanError')).toBeInViewport();
+    await checkPage(page, 'clinic scan, script stopped');
+  });
+
+  test('with cookies blocked, the clinic says to allow them', async ({ page, context, guard }) => {
+    guard.allowConsole.push(/status of 401/);
+    await page.goto('/clinic');
+    await page.locator('#clinicCode').fill(fixtures.clinic_code);
+    await page.locator('#codeBtn').click();
+    await expect(page.locator('#scanForm')).toBeVisible();
+    await context.clearCookies();
+    await page.locator('#jobDescription').fill(fixtures.job_description);
+    await page.locator('#resumeText').fill(fixtures.cv_text);
+    await page.locator('#scanBtn').click();
+    await expect(page.locator('#codeError')).toContainText('allow cookies');
+    await checkPage(page, 'clinic with cookies blocked');
   });
 });

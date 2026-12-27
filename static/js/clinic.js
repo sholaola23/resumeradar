@@ -102,7 +102,12 @@
 
     function handleProblem(res) {
         var d = res.d || {};
-        if (d.reenter) { show($('scanStep'), false); show($('codeStep'), true); $('clinicCode').focus(); return; }
+        if (d.reenter) {
+            show($('scanStep'), false); show($('codeStep'), true);
+            text($('codeError'), d.error); show($('codeError'), true);
+            $('clinicCode').focus();
+            return;
+        }
         if (d.limit) { openFallback(); fail(d.error, false); return; }
         if (d.busy) { openFallback(); fail('The clinic is very busy. Wait a minute, then try again.', true); return; }
         fail(d.error || 'Something went wrong. Please try again.', res.status >= 500);

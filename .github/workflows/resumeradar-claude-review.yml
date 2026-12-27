@@ -1,8 +1,10 @@
 name: Claude review
 
 # A final, read-only Claude review of a ResumeRadar pull request (Shola, 19 Nov
-# 2026, first copied from the D-Care and Bachel review workflows). Each review
-# costs about $1 to $3, so it is kept for level 2 and 3 pull requests.
+# 2026, first copied from the D-Care and Bachel review workflows). The
+# script holds each review to about $0.60 of API credit (Shola, 24 Nov 2026), so
+# one on a large change can stop early and say what it did not check. It is kept
+# for level 2 and 3 pull requests.
 #
 # It calls the Claude API directly (.github/scripts/claude_review.py) rather
 # than the Claude Code GitHub Action, because the Max plan's monthly API credit
