@@ -240,7 +240,7 @@ document.addEventListener('DOMContentLoaded', () => {
             btnLoading.style.display = 'inline';
             submitBtn.setAttribute('aria-disabled', 'true');
             skipBtn.disabled = true; // or the card could go before a failure is said
-            // The button's new name is not read out, and the wait can be about 10 seconds.
+            // The button's new name is not read out, and the wait can be about 7 seconds.
             announce(document.getElementById('toastLive'), 'Subscribing...');
 
             let failure = '';
@@ -270,7 +270,11 @@ document.addEventListener('DOMContentLoaded', () => {
             } catch (err) {
                 console.error('Inline gate signup error:', err);
                 announce(document.getElementById('toastLive'), '');
-                signUpError.textContent = failure || 'We could not confirm your sign-up. Please try again in a few minutes.';
+                const message = failure || 'We could not confirm your sign-up. Please try again in a few minutes.';
+                signUpError.textContent = message;
+                // They may have scrolled away or gone back to the form (a hidden box measures 0).
+                const box = signUpError.getBoundingClientRect();
+                if (box.bottom <= 0 || box.top >= window.innerHeight) showToast(message, true);
             } finally {
                 skipBtn.disabled = false;
                 btnText.style.display = 'inline';

@@ -387,6 +387,33 @@ test.describe('Progress and success messages tell the truth', () => {
     expect(await remembered()).toBeNull();
   });
 
+  // The card is hidden, or off the screen, by the time the sign-up fails.
+  for (const leave of ['#rescanUpdatedBtn', '#stickyRescanBtn', '#scanAgainBtn', 'scrolling away']) {
+    test(`newsletter: a visitor who left the card by ${leave} still hears that it failed`, async ({ page, guard }) => {
+      test.skip(leave === '#stickyRescanBtn' && (page.viewportSize()?.width ?? 0) > 600, 'phones only');
+      guard.allowConsole.push(/./);
+      let release = () => {};
+      const held = new Promise<void>((resolve) => (release = resolve));
+      await page.route('**/api/subscribe', async (route) => {
+        await held;
+        await route.fulfill({ status: 503, json: { error: 'Your sign-up did not go through.' } });
+      });
+      await scanPasted(page);
+      await expect(page.locator('#scoreHeading')).toBeFocused();
+      await page.locator('#inlineGateFirstName').fill('Jordan');
+      await page.locator('#inlineGateEmail').fill('messages@example.com');
+      await page.locator('.inline-gate-btn').click();
+      if (leave.startsWith('#')) await page.locator(leave).click();
+      else await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
+      await expect(page.locator('#inlineGateError')).not.toBeInViewport();
+      release();
+      await expect(page.locator('#toast')).toHaveClass(/toast-error/);
+      await expect(page.locator('#toastMessage')).toBeVisible();
+      await expect(page.locator('#toastMessage')).toHaveText('Your sign-up did not go through.');
+      await expect(page.locator('#toastLive')).toHaveText('Your sign-up did not go through.');
+    });
+  }
+
   test('a failure message is not cut short by the message before it', async ({ page, guard }) => {
     guard.allowConsole.push(/./);
     await scanPasted(page);

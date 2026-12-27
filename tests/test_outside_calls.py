@@ -163,7 +163,7 @@ class OutsideCallTests(unittest.TestCase):
                 response = self.sign_up()
                 self.assertEqual(response.status_code, code)
                 self.assertEqual(post.call_count, 1)
-                self.assertLessEqual(sum(post.call_args.kwargs['timeout']), 10)
+                self.assertLessEqual(sum(post.call_args.kwargs['timeout']), 6)
                 self.assertNotIn('me@example.com', str(log.call_args_list))
                 if said:
                     self.assertEqual(response.get_json(), {'success': True, 'status': said})
@@ -172,7 +172,7 @@ class OutsideCallTests(unittest.TestCase):
                     self.assert_says_it_failed(response, case)
                     record.assert_not_called()
 
-    def test_a_slow_beehiiv_holds_only_two_visitors_and_the_next_is_told(self):
+    def test_a_slow_beehiiv_holds_only_one_visitor_and_the_next_is_told(self):
         asked, answer = threading.Semaphore(0), threading.Event()
 
         def slow(*_, **__):
@@ -184,21 +184,21 @@ class OutsideCallTests(unittest.TestCase):
         with patch('requests.post', side_effect=slow) as post:
             threads = [threading.Thread(target=lambda: waiting.append(
                 app_module.app.test_client().post('/api/subscribe', json={'email': 'a@example.com', 'first_name': 'A'}).status_code
-            )) for _ in range(2)]
+            )) for _ in range(1)]
             for thread in threads:
                 thread.start()
             try:
                 for _ in threads:
                     self.assertTrue(asked.acquire(timeout=5))
                 started = time.monotonic()
-                self.assert_says_it_failed(self.sign_up(), 'both places taken')
+                self.assert_says_it_failed(self.sign_up(), 'the place is taken')
                 self.assertLess(time.monotonic() - started, 2)
-                self.assertEqual(post.call_count, 2)
+                self.assertEqual(post.call_count, 1)
             finally:
                 answer.set()
                 for thread in threads:
                     thread.join()
-            self.assertEqual(waiting, [200, 200])
+            self.assertEqual(waiting, [200])
 
     def test_people_signing_up_together_all_get_in(self):
         def quick(*_, **__):

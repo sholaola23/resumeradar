@@ -216,11 +216,11 @@ app.config['MAX_CONTENT_LENGTH'] = MAX_CONTENT_LENGTH
 os.makedirs(UPLOAD_FOLDER, exist_ok=True)
 
 # The visitor waits for Beehiiv's answer, so the page can say what really
-# happened (#159). At most this many wait at once per Gunicorn worker (4 to 6
-# threads each), so a slow Beehiiv can't stop the worker serving other pages.
-_beehiiv_slots = threading.BoundedSemaphore(2)
-_BEEHIIV_SLOT_WAIT = 1  # seconds for a place, so people signing up together all get in
-_BEEHIIV_TIMEOUT = (3, 6)  # seconds to connect, then to answer
+# happened (#159). Only one per Gunicorn worker waits on Beehiiv at a time, so a
+# slow Beehiiv holds one of its 4 to 6 threads, and another for a moment.
+_beehiiv_slots = threading.BoundedSemaphore(1)
+_BEEHIIV_SLOT_WAIT = 1  # seconds for the place, so people signing up together get in
+_BEEHIIV_TIMEOUT = (2, 4)  # seconds to connect, then to answer
 
 # ============================================================
 # SCAN COUNTER (Redis-backed, persistent across deploys)
