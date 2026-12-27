@@ -128,39 +128,31 @@ def _parse(text):
     return None, None
 
 
-def _texts(value):
-    """Every text and number inside value, as plain words with a space each side."""
-    waiting, found = [value], []
+def _has_extras(value, spec):
+    """True when a field we did not ask for holds anything but blanks."""
+    waiting = [extra for key, extra in value.items() if key not in spec]
     while waiting:
         item = waiting.pop()
         if isinstance(item, (dict, list)):
             waiting.extend(item.values() if isinstance(item, dict) else item)
-        elif item is not None and not isinstance(item, bool):
-            found.append(" " + " ".join(re.findall(r"\w+", str(item).lower())) + " ")
-    return [text for text in found if text.strip()]
+        elif item not in (None, False) and str(item).strip():
+            return True
+    return False
 
 
-def _loses_text(value, spec, may_drop):
-    """True when a field we did not ask for, and may not drop, holds text that
-    the fields we keep don't."""
-    kept = " ".join(_texts([value.get(key) for key in spec]))
-    return any(text not in kept for key, extra in value.items()
-               if key not in spec and key.lower() not in may_drop for text in _texts(extra))
-
-
-def _clean(value, spec, may_drop=None):
+def _clean(value, spec, exact=False):
     """(value in the shape of spec, or None if it can't be; nothing was lost)."""
     if isinstance(spec, list):
         if not isinstance(value, list):
             return None, False
-        cleaned = [_clean(item, spec[0], may_drop) for item in value]
+        cleaned = [_clean(item, spec[0], exact) for item in value]
         return [item for item, _ in cleaned if item is not None], all(ok for _, ok in cleaned)
     if isinstance(spec, dict):
         if not isinstance(value, dict):
             return None, False
-        out, whole = {}, may_drop is None or not _loses_text(value, spec, may_drop)
+        out, whole = {}, not (exact and _has_extras(value, spec))
         for key, part in spec.items():
-            cleaned, ok = _clean(value.get(key), part, may_drop)
+            cleaned, ok = _clean(value.get(key), part, exact)
             whole = whole and ok
             if cleaned is None:
                 if part == REQUIRED:
@@ -179,24 +171,24 @@ def _clean(value, spec, may_drop=None):
     return text, True
 
 
-def read_json(message, schema, may_drop=None):
+def read_json(message, schema, exact=False):
     """Read a JSON reply.
 
     schema maps each field to REQUIRED, OPTIONAL, [spec] or {name: spec}.
     Returns (data, missing): data holds every schema field and nothing else,
     None where the reply had nothing usable. missing lists, in schema order,
     the fields that were absent, wrong or cut short, even if part was kept.
-    With may_drop (field names), text in any other field we did not ask for
-    also counts as lost. Beside the schema's own fields it is reported as OTHER.
+    With exact, a filled-in field we did not ask for also counts as lost, and
+    one beside the schema's own fields is reported as OTHER.
     """
     parsed, unfinished = _parse(_reply_text(message))
     parsed = parsed or {}
     data, missing = {}, []
     for field, spec in schema.items():
-        data[field], whole = _clean(parsed.get(field), spec, may_drop) if field in parsed else (None, False)
+        data[field], whole = _clean(parsed.get(field), spec, exact) if field in parsed else (None, False)
         if not whole or field == unfinished:
             missing.append(field)
-    if may_drop is not None and _loses_text(parsed, schema, may_drop):
+    if exact and (_has_extras(parsed, schema) or unfinished not in (None, *schema)):
         missing.append(OTHER)
     return data, missing
 

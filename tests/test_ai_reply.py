@@ -581,13 +581,12 @@ class RewriteTests(Base):
             for jobs in ([lost], [role, lost]):
                 note = self.ask('generate_clinic_rewrite', {**good, 'experience': jobs}).get('note', '')
                 self.assertIn('missing from this version: experience. Add it from your own CV, or try again.', note)
-        projects = self.ask('generate_clinic_rewrite', {**good, 'projects': ['Built a dashboard.']})
-        self.assertIn('missing from this version: other sections. Add it', projects['note'])
+        text = json.dumps({**good, 'projects': [{'name': 'Built a dashboard.'}]})
+        for more in ({**good, 'projects': ['Built a dashboard.']}, {**good, 'languages': {'French': True}}, text[:text.index(' dashboard.')]):
+            self.assertIn('missing from this version: other sections. Add it', self.ask('generate_clinic_rewrite', more)['note'])
         for whole in ({'experience': [{'heading': '', 'bullets': []}]}, {'experience': [{**role, 'company': '', 'dates': None}]}, {'projects': []},
-                      {'projects': [{'name': '', 'bullets': []}]}, {'languages': [' ', None]}, {'contact': {'email': 'a@example.com'}},
-                      {'notes': 'Contact details left out.'}, {'experience': [{**role, 'tags': [''], 'current': True}]},
-                      {'experience': [{'heading': 'Analyst, Example Ltd, 2020', 'company': 'Example Ltd', 'year': 2020,
-                                       'bullets': ['Did it.']}]}):
+                      {'projects': [{'name': '', 'bullets': []}]}, {'languages': [' ', None]},
+                      {'experience': [{**role, 'tags': [''], 'current': False}]}):
             self.assertNotIn('note', self.ask('generate_clinic_rewrite', {**good, **whole}))
         # The scan shows all its advice whatever else came, so an extra field is no loss.
         self.assertNotIn('partial_note', self.ask('get_ai_suggestions', {**SCAN, 'extra': 'x'}))
