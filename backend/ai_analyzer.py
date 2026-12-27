@@ -374,22 +374,48 @@ Limit: max 3 strengths, max 3 critical_improvements, max 4 keyword_suggestions, 
         return fallback
 
 
-# "Dear Hiring Manager," at the start, on a line of its own or before a sentence.
-_GREETING = re.compile(r"\s*dear(?:[ \t]+(?:(?:mr|mrs|ms|dr|prof)\.|[\w'\u2019&/()-]+)){1,5}"
-                       r"[ \t]*(?:[,:.!\u2013\u2014]|(?=\n|\Z))\s*", re.IGNORECASE)
-# A whole line such as "Yours sincerely," or "Best regards, Jordan Example".
-_SIGN_OFF = re.compile(r"(?i:yours(?: sincerely| faithfully| truly)?|sincerely(?: yours)?|best regards)"
-                       r"[,.!]?(?:[ \t]+[A-Z][\w.'\u2019-]*){0,4}")
-_HEADING = re.compile(r"#{1,2} [^.!?]{0,80}")
+_SIGN_OFF_START = re.compile(r"(?:yours|sincerely|best regards)\b", re.IGNORECASE)
+_SIGN_OFF_WORDS = re.compile(r"\b(?:yours|sincerely|faithfully|truly|respectfully|best regards)\b|\[[^\]]{0,60}\]", re.IGNORECASE)
+
+
+def _names_only(words):
+    """True when no word starts with a small letter, as in "Jordan Example"."""
+    return not any(word[0].islower() for word in words)
+
+
+def _without_greeting(line):
+    """The line without the "Dear Hiring Manager," it starts with."""
+    words = line.split()
+    if len(words) < 2 or words[0].strip("*_").lower() != "dear" or words[1].lower() == "to":
+        return line
+    for n, word in enumerate(words[1:12], 2):
+        if word.rstrip("*_")[-1:] not in tuple(",:!-\u2013\u2014"):
+            continue
+        rest = words[n:]
+        if not rest or (_names_only(rest) and rest[-1].rstrip("*_")[-1:] in (",", ":")):
+            return ""  # "Dear Acme, Inc. Hiring Team,"
+        return line if rest[0][0].islower() else line.split(None, n)[n]
+    return "" if len(words) <= 7 and words[-1][-1] not in ".?" else line
 
 
 def _letter_body(text):
-    """The letter without a greeting, sign-off or heading. Only those words go:
-    a sentence that shares a line with one, or starts like one, is kept."""
-    lines = [line for line in text.split("\n")
-             if not _SIGN_OFF.fullmatch(line.strip()) and not _HEADING.fullmatch(line.strip())]
-    body = "\n".join(re.sub(r"^\s*#{1,2} ", "", line) for line in lines)
-    return _GREETING.sub("", body, count=1).strip() if _GREETING.match(body) else body.strip()
+    """The letter without its greeting, sign-off and headings. Only those words
+    go: a sentence that shares a line with one, or starts like one, is kept."""
+    kept = []
+    for line in text.split("\n"):
+        words = line.split()
+        if _SIGN_OFF_START.match(line.strip()):
+            names = _SIGN_OFF_WORDS.sub(" ", line).split()
+            if len(names) <= 6 and _names_only(names):
+                continue
+        if words and words[0] in ("#", "##"):
+            if len(words) <= 13 and (words[-1][-1] not in ".!?" or "cover letter" in line.lower()):
+                continue
+            line = line.split(None, 1)[-1]
+        rest = _without_greeting(line)
+        if rest or not words:
+            kept.append(rest)
+    return re.sub(r"\n{3,}", "\n\n", "\n".join(kept)).strip()
 
 
 def generate_cover_letter(resume_text, job_description):
@@ -745,7 +771,7 @@ Respond with ONLY valid JSON, no other text:
         found, missing = ai_reply.read_json(message, _REWRITE_SCHEMA)
         sections, trimmed, left_out = _clean_rewrite(found)
         # Bullets without the job they belong to: the title and employer are lost.
-        if "experience" not in missing and any(not role["heading"] for role in found["experience"] or []):
+        if "experience" not in missing and any(role["bullets"] and not role["heading"] for role in found["experience"] or []):
             missing.append("experience")
         if missing:
             print(f"Clinic rewrite could not be parsed in full (missing or cut short: {', '.join(missing)})")

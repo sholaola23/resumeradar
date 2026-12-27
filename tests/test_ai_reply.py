@@ -468,6 +468,9 @@ class TextToolTests(Base):
                        ('I bring three things to this role:', '- SQL', two), ('', 'Good morning,', one + ' ' + two)):
             result = self.ask('generate_cover_letter', '\n```\n'.join(pieces))
             self.assertEqual(result['cover_letter'], '\n\n'.join(filter(None, pieces)))
+        long = ' '.join([one] * 20)
+        self.assertEqual(self.ask('generate_cover_letter', f'{two}\n```\n{long}')['cover_letter'], f'{two}\n\n{long}')
+        self.assertIn('Python', self.ask('generate_cover_letter', f'I know SQL and ``` Python\nand more. {two}')['cover_letter'])
         cut = self.ask('generate_cover_letter', message(f'{one} I also bring the following:', 'max_tokens'))
         self.assertEqual(cut['cover_letter'], one)
         self.assertIn('error', self.ask('generate_cover_letter', 'Here is your letter:'))
@@ -481,8 +484,19 @@ class TextToolTests(Base):
             (f'# Cover letter\n\nDEAR TEAM: {one}\nBest regards', one),
             (f'{one}\n\n{two}\nYours', f'{one}\n\n{two}'),
             (f'## {one} {two}', f'{one} {two}'),
+            ('# I write the newsletter at Acme.', 'I write the newsletter at Acme.'),
             (f'Dear Dr. Okafor \u2013 {one}', one),
-            (f'Dear team. {one}', one),
+            (f'Dear Hiring Manager - {one}', one),
+            (f'27 December 2026\n\nDear Hiring Manager,\n\n{one}', f'27 December 2026\n\n{one}'),
+            (f'# Cover Letter: Acme Inc.\n\n**Dear Hiring Manager,**\n\n{one}', one),
+            ('Dear Hiring Manager, I cut monthly reporting from five\ndays to one.', 'I cut monthly reporting from five\ndays to one.'),
+            *((f'{line}\n\n{one}', one) for line in (
+                'Dear J. Smith,', 'Dear Acme, Inc. Hiring Team,', 'Dear Amazon.com Hiring Team,', "Dear St. Mary's Recruitment Team,",
+                'Dear [Hiring Manager],', 'Dear Hiring Manager at Acme Widgets Ltd,', 'Dear Team!')),
+            *((f'{one}\n\n{line}', one) for line in (
+                'Sincerely, \u00c9lodie Martin', 'Best regards, \u015eola Ade', 'Sincerely, [your name]', 'Yours respectfully,',
+                'Yours sincerely, Jordan Example, MBA', 'Best regards \u2013 Jordan')),
+            (f'{one}\nDear customers write to me often, and I answer every one of them.',) * 2,
             (f'{one}\nDear to me is the idea that data should help people, not confuse them.',) * 2,
             ('Dear to me is the idea that data should help people, not confuse them.',) * 2,
             (f'{one}\nSincerely, I believe this role fits.\nBest regards from a happy customer led me here.',) * 2,
@@ -536,6 +550,7 @@ class RewriteTests(Base):
             for jobs in ([lost], [role, lost]):
                 note = self.ask('generate_clinic_rewrite', {**good, 'experience': jobs}).get('note', '')
                 self.assertIn('missing from this version: experience. Add it from your own CV, or try again.', note)
+        self.assertNotIn('note', self.ask('generate_clinic_rewrite', {**good, 'experience': [{'heading': '', 'bullets': []}]}))
         jobs = [{**role, 'heading': f'Job {n}'} for n in range(1, 11)]
         result = self.ask('generate_clinic_rewrite', {**good, 'experience': jobs})
         self.assertEqual(len(result['sections']['experience']), 8)

@@ -34,8 +34,10 @@ _CODE = re.compile(r"""
 # What follows a finished string when only a comma is missing: a space, then
 # another whole string.
 _NEXT_STRING = re.compile(r'\s+"(?:[^"\\]|\\.)*"\s*[,:\]}]')
-# One or more fence marks in a row, each with its label, such as ```plain-text
-_FENCE = re.compile(r"(?:`{3,}(?:[ \t]*[\w.+#-]*[ \t]*(?:\n|\Z))?\s*)+")
+# One or more fence marks in a row, each with its label, such as ```plain-text.
+# Only a fence that starts a line can have a space before the label.
+_FENCE = re.compile(r"(?:(?:^[ \t]*`{3,}(?:[ \t]*[\w.+#-]*[ \t]*(?:\n|\Z))?"
+                    r"|`{3,}(?:[\w.+#-]*[ \t]*(?:\n|\Z))?)\s*)+", re.MULTILINE)
 _CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
 
 
@@ -181,12 +183,12 @@ def read_text(message):
     and whole is False. Empty text means there was nothing usable.
     """
     text = _CONTROL.sub("", _reply_text(message)).encode("utf-8", "ignore").decode("utf-8")
-    # A fence wraps the answer when it holds nearly all of the reply, or all of
-    # it after an introduction. Any other fence is stray: only its marks go,
-    # because the text on both sides may be part of the answer.
+    # A fence wraps the answer when it is closed and holds nearly all of the
+    # reply, or holds all of it after an introduction. Any other fence is stray:
+    # only its marks go, because the text on both sides may be part of the answer.
     before, *rest = [piece.strip() for piece in _FENCE.split(text)]
     text = "\n\n".join(filter(None, [before, *rest]))
-    if rest and (len(rest[0]) >= 0.75 * len(text)
+    if rest and (len(rest) > 1 and len(rest[0]) >= 0.75 * len(text)
                  or (not before or _is_introduction(before)) and not any(rest[1:])):
         text = rest[0]
     if _looks_like_code(text) or _is_introduction(text):
