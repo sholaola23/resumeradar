@@ -76,7 +76,8 @@ def _parse(text):
 
     When the JSON breaks off or goes wrong part-way, everything finished
     before that point is kept and the open brackets are closed in the order
-    they were opened. `unfinished` is the top-level field it broke off in.
+    they were opened. `unfinished` is the top-level field it broke off in, or
+    "" when something was lost after the last field kept.
     """
     start = re.search(r'\{\s*["}]', text)
     if not start:
@@ -124,7 +125,9 @@ def _parse(text):
             continue  # ended on a field name with no value
         except RecursionError:
             break
-        return data, next(reversed(data), None) if len(closers) > 1 else None
+        if len(closers) > 1:
+            return data, next(reversed(data), None)
+        return data, "" if re.search(r"\w", text[end:]) else None
     return None, None
 
 
@@ -188,7 +191,8 @@ def read_json(message, schema, exact=False):
         data[field], whole = _clean(parsed.get(field), spec, exact) if field in parsed else (None, False)
         if not whole or field == unfinished:
             missing.append(field)
-    if exact and (_has_extras(parsed, schema) or unfinished not in (None, *schema)):
+    broke_off = unfinished not in (None, "", *schema) or (unfinished == "" and not missing)
+    if exact and (broke_off or _has_extras(parsed, schema)):
         missing.append(OTHER)
     return data, missing
 
