@@ -19,7 +19,7 @@ Each item has a **Trigger** you can see in the list of changed files or the diff
 
 Run only the items whose trigger matches the diff. Items marked **Always** run on every change. If a change clearly carries an item's risk but misses its trigger by wording, run it and say so under "Checked:".
 
-A kind of miss found on two PRs becomes a new item in its own small PR, with those PRs as its source. One miss on its own doesn't add an item.
+A kind of miss that no type, lint rule or test can catch becomes a new item in its own small PR, with the incident or PR behind it as its source. "Turn mistakes into checks" in shola-project-run-rules says when.
 
 ## Checklist
 
