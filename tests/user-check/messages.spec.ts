@@ -355,9 +355,11 @@ test.describe('Progress and success messages tell the truth', () => {
     await page.locator('#inlineGateEmail').fill('messages@example.com');
     await mode('refuses');
     await page.locator('.inline-gate-btn').focus();
+    await page.locator('.inline-gate-btn').evaluate((button) => button.scrollIntoView({ block: 'center', behavior: 'instant' }));
     await page.keyboard.press('Enter');
     await expect(page.locator('#inlineGateError')).toHaveText('Your sign-up did not go through. Check your email address and try again.');
     await expect(page.locator('#toastLive')).toBeEmpty(); // no "Subscribing..." left once it has failed
+    await expect(page.locator('#toast')).toBeHidden(); // the message is in sight, so it is said once
     await expect(page.locator('.inline-gate-btn')).toBeFocused();
     await expect(page.locator('#inlineGateEmail')).toHaveValue('messages@example.com');
     expect(await remembered()).toBeNull();
@@ -388,9 +390,10 @@ test.describe('Progress and success messages tell the truth', () => {
   });
 
   // The card is hidden, or off the screen, by the time the sign-up fails.
-  for (const leave of ['#rescanUpdatedBtn', '#stickyRescanBtn', '#scanAgainBtn', 'scrolling away']) {
+  const UNDER_THE_BAR = 'scrolling it under the bar';
+  for (const leave of ['#rescanUpdatedBtn', '#stickyRescanBtn', '#scanAgainBtn', 'scrolling away', UNDER_THE_BAR]) {
     test(`newsletter: a visitor who left the card by ${leave} still hears that it failed`, async ({ page, guard }) => {
-      test.skip(leave === '#stickyRescanBtn' && (page.viewportSize()?.width ?? 0) > 600, 'phones only');
+      test.skip(['#stickyRescanBtn', UNDER_THE_BAR].includes(leave) && (page.viewportSize()?.width ?? 0) > 600, 'phones only');
       guard.allowConsole.push(/./);
       let release = () => {};
       const held = new Promise<void>((resolve) => (release = resolve));
@@ -403,9 +406,19 @@ test.describe('Progress and success messages tell the truth', () => {
       await page.locator('#inlineGateFirstName').fill('Jordan');
       await page.locator('#inlineGateEmail').fill('messages@example.com');
       await page.locator('.inline-gate-btn').click();
-      if (leave.startsWith('#')) await page.locator(leave).click();
-      else await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
-      await expect(page.locator('#inlineGateError')).not.toBeInViewport();
+      if (leave === UNDER_THE_BAR) {
+        // The button stays in sight just above the bar, and the message lands behind it.
+        await expect(page.locator('#stickyCta')).toBeVisible();
+        await page.evaluate(() => {
+          const top = (selector: string) => document.querySelector(selector)!.getBoundingClientRect();
+          window.scrollBy({ top: top('.inline-gate-btn').bottom - top('#stickyCta').top + 1, behavior: 'instant' });
+        });
+        await expect(page.locator('#stickyCta')).toBeVisible();
+      } else {
+        if (leave.startsWith('#')) await page.locator(leave).click();
+        else await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
+        await expect(page.locator('#inlineGateError')).not.toBeInViewport();
+      }
       release();
       await expect(page.locator('#toast')).toHaveClass(/toast-error/);
       await expect(page.locator('#toastMessage')).toBeVisible();

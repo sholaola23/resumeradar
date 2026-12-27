@@ -272,9 +272,11 @@ document.addEventListener('DOMContentLoaded', () => {
                 announce(document.getElementById('toastLive'), '');
                 const message = failure || 'We could not confirm your sign-up. Please try again in a few minutes.';
                 signUpError.textContent = message;
-                // They may have scrolled away or gone back to the form (a hidden box measures 0).
+                // Not in sight: scrolled away, back at the form, or under the bar on phones.
                 const box = signUpError.getBoundingClientRect();
-                if (box.bottom <= 0 || box.top >= window.innerHeight) showToast(message, true);
+                const inSight = [box.top + 2, box.bottom - 2].every(
+                    (y) => document.elementFromPoint(box.left + box.width / 2, y) === signUpError);
+                if (!inSight) showToast(message, true);
             } finally {
                 skipBtn.disabled = false;
                 btnText.style.display = 'inline';
