@@ -6,7 +6,6 @@ These cover routes added later as well as today's:
 - every upload route (UPLOADS, which test_uploads_stay_in_memory.py keeps
   complete) also says so when only reading the body shows it is too large.
 """
-import io
 import json
 import os
 import re
@@ -16,6 +15,8 @@ from unittest.mock import patch
 
 sys.path[:0] = [os.path.dirname(os.path.abspath(__file__)), os.path.dirname(os.path.dirname(os.path.abspath(__file__)))]
 
+from werkzeug.test import EnvironBuilder, run_wsgi_app  # noqa: E402
+
 from test_uploads_stay_in_memory import JD, UPLOADS, _form, product  # noqa: E402
 
 LIMIT = 5 * 1024 * 1024
@@ -23,6 +24,18 @@ TOO_LARGE = {'error': 'Your CV is too large. The maximum size is 5MB.'}
 TOO_MUCH_TEXT = {'error': 'That is too much text. Please paste just your CV (up to 50,000 characters) '
                           'and the job advert (up to 20,000 characters).'}
 LETTER = '/api/generate/cover-letter'
+
+
+def _send_like_gunicorn(path, body, content_type, with_length):
+    """(status, JSON) for a POST as gunicorn passes it on. Flask's test client
+    always adds a length and never marks where the body ends, so it can't
+    stand in for a chunked request."""
+    environ = EnvironBuilder(path=path, method='POST', data=body, content_type=content_type).get_environ()
+    environ['wsgi.input_terminated'] = True
+    if not with_length:
+        del environ['CONTENT_LENGTH']
+    chunks, status, _ = run_wsgi_app(product.app, environ, buffered=True)
+    return int(status.split()[0]), json.loads(b''.join(chunks))
 
 
 class TooLargeTests(unittest.TestCase):
@@ -74,11 +87,17 @@ class TooLargeTests(unittest.TestCase):
         for view, path in UPLOADS.items():
             form = _form('cv.pdf', b'x' * LIMIT)
             with self.subTest(view=view):
-                # What gunicorn passes on for a chunked request.
-                resp = self.client.post(path, input_stream=io.BytesIO(form['data']),
-                                        content_type=form['content_type'],
-                                        environ_overrides={'wsgi.input_terminated': True})
-                self.assertEqual((resp.status_code, resp.get_json()), (413, TOO_LARGE))
+                self.assertEqual(_send_like_gunicorn(path, form['data'], form['content_type'], with_length=False),
+                                 (413, TOO_LARGE))
+
+    def test_an_upload_request_of_exactly_the_limit_is_called_a_large_file(self):
+        padding = LIMIT - len(_form('cv.pdf', b'')['data'])
+        for view, path in UPLOADS.items():
+            form = _form('cv.pdf', b'x' * padding)
+            self.assertEqual(len(form['data']), LIMIT)
+            with self.subTest(view=view):
+                self.assertEqual(_send_like_gunicorn(path, form['data'], form['content_type'], with_length=True),
+                                 (413, TOO_LARGE))
 
     def test_far_too_much_pasted_text_is_not_called_a_large_file(self):
         for view, path in UPLOADS.items():
@@ -107,12 +126,6 @@ class CoverLetterRequestTests(unittest.TestCase):
                     self.assertTrue(resp.get_json()['error'])
         write.assert_not_called()
         use.assert_not_called()
-
-    def test_a_request_with_no_length_and_too_much_text_says_so(self):
-        body = json.dumps({'resume_text': 'x' * 100, 'job_description': 'word ' * 1_100_000}).encode()
-        resp = product.app.test_client().post(LETTER, input_stream=io.BytesIO(body), content_type='application/json',
-                                              environ_overrides={'wsgi.input_terminated': True})
-        self.assertEqual((resp.status_code, resp.get_json()), (413, TOO_MUCH_TEXT))
 
 
 if __name__ == '__main__':

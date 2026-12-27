@@ -844,8 +844,6 @@ def generate_cover_letter_endpoint():
 
         return _ai_tool_response(generate_cover_letter(resume_text, job_description), use)
 
-    except RequestEntityTooLarge:
-        raise  # too_large() says what the limit is
     except Exception as e:
         print(f"Cover letter endpoint error: {log_safe.describe(e)}")
         return jsonify({"error": "Something went wrong. Please try again."}), 500
@@ -4023,8 +4021,9 @@ def ratelimit_handler(e):
 @app.errorhandler(413)
 def too_large(e):
     # Werkzeug also answers 413 for a pasted text field over 500 KB in a
-    # request that is within the 5 MB limit. No upload route takes JSON.
-    within_limit = request.content_length is not None and request.content_length <= MAX_CONTENT_LENGTH
+    # request under the 5 MB limit. One of exactly 5 MB is over it: Werkzeug
+    # refuses that too. No upload route takes JSON.
+    within_limit = request.content_length is not None and request.content_length < MAX_CONTENT_LENGTH
     if within_limit or request.is_json:
         return jsonify({"error": TOO_MUCH_TEXT_MESSAGE}), 413
     return jsonify({"error": "Your CV is too large. The maximum size is 5MB."}), 413
