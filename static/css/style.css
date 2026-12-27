@@ -500,7 +500,7 @@ button.keyword-tag:hover { text-decoration-style: solid; }
 
 .career-help, .career-status { color: var(--gray-600); font-size: var(--text-small); }
 .career-status { margin-top: var(--space-8); color: var(--primary-dark); }
-.career-status:empty, .share-status:empty, .feedback-status:empty, .field-error:empty { display: none; }
+.career-status:empty, .feedback-status:empty, .field-error:empty { display: none; }
 
 .top-missing-list { margin-top: var(--space-16); list-style: none; counter-reset: fix; }
 #moreFixesList { margin-top: 0; counter-reset: fix 3; }
@@ -534,6 +534,8 @@ ol.top-missing-list > .top-missing-item::before { content: counter(fix); positio
 .share-icon { width: 20px; height: 20px; flex-shrink: 0; }
 .share-job { margin-top: var(--space-24); padding-top: var(--space-24); border-top: 1px solid var(--gray-200); }
 .share-job h3 { margin-bottom: var(--space-8); }
+/* Not display: none when empty, so a screen reader knows the status is there before it speaks. */
+.share-status:empty { margin: 0; }
 .share-status { margin-top: var(--space-12); color: var(--primary-dark); font-weight: 600; overflow-wrap: anywhere; }
 .share-group-link { margin-top: var(--space-8); }
 .share-group-link a, .share-page-note a { display: inline-flex; align-items: center; min-height: var(--control); color: var(--primary); font-weight: 600; text-underline-offset: 3px; }
@@ -622,7 +624,8 @@ ol.top-missing-list > .top-missing-item::before { content: counter(fix); positio
 
 .history-bars { display: flex; align-items: flex-end; gap: var(--space-8); height: 120px; margin-bottom: var(--space-12); }
 .history-bar-wrap { position: relative; display: flex; flex: 1; flex-direction: column; align-items: center; justify-content: flex-end; gap: var(--space-4); min-width: 0; height: 100%; }
-.history-bar { width: 100%; min-height: 4px; border-radius: var(--radius-mark) var(--radius-mark) 0 0; }
+/* Every bar is a share of the height left under a label (its line and gap), so heights compare. */
+.history-bar { --score: 0; flex: none; width: 100%; height: calc((100% - 1.5 * var(--text-small) - var(--space-4)) * var(--score)); min-height: 4px; border-radius: var(--radius-mark) var(--radius-mark) 0 0; }
 .history-bar-score, .history-entry-time { color: var(--gray-500); font-size: var(--text-small); }
 .history-bar-wrap.latest .history-bar-score { color: var(--ink); font-weight: 600; }
 /* Ten labels don't fit on a phone, so past six bars only the first and latest keep theirs.
