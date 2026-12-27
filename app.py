@@ -22,7 +22,6 @@ from flask import Flask, request, jsonify, render_template, send_from_directory,
 from flask_cors import CORS
 from flask_limiter import Limiter
 from dotenv import load_dotenv
-from werkzeug.utils import secure_filename
 from werkzeug.middleware.proxy_fix import ProxyFix
 
 from backend import log_safe
@@ -65,14 +64,12 @@ from backend import clinic
 load_dotenv(override=True)
 
 class _Request(Flask.request_class):
-    """Clinic uploads stay in memory. Werkzeug's default spills an upload
-    over 500 KB to a temporary file on disk; MAX_CONTENT_LENGTH (5 MB)
-    bounds the memory this uses. Every other route keeps the default."""
+    """Uploads stay in memory on every route, so no CV can be left on disk if
+    the process dies. Werkzeug's default spills an upload over 500 KB to a
+    temporary file; MAX_CONTENT_LENGTH (5 MB) bounds the memory this uses."""
 
     def _get_file_stream(self, total_content_length, content_type, filename=None, content_length=None):
-        if self.path.startswith('/api/clinic/'):
-            return io.BytesIO()
-        return super()._get_file_stream(total_content_length, content_type, filename, content_length)
+        return io.BytesIO()
 
 
 # Initialize Flask app
@@ -206,15 +203,10 @@ def _exempt_static():
     return request.path.startswith('/static/')
 
 # File upload configuration
-UPLOAD_FOLDER = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'uploads')
 ALLOWED_EXTENSIONS = {'pdf', 'docx'}
 MAX_CONTENT_LENGTH = 5 * 1024 * 1024  # 5MB max file size
 
-app.config['UPLOAD_FOLDER'] = UPLOAD_FOLDER
 app.config['MAX_CONTENT_LENGTH'] = MAX_CONTENT_LENGTH
-
-# Ensure upload folder exists
-os.makedirs(UPLOAD_FOLDER, exist_ok=True)
 
 # Beehiiv async subscription pool — bounded to prevent thread explosion under spike load.
 # Each Gunicorn worker gets its own pool (3 workers × 3 threads = 9 Beehiiv threads total).
@@ -351,6 +343,17 @@ RESUME_TEXT_TOO_LONG_MESSAGE = f"Your CV text is too long. Please paste just you
 
 def allowed_file(filename):
     return '.' in filename and filename.rsplit('.', 1)[1].lower() in ALLOWED_EXTENSIONS
+
+
+def _parse_upload(resume_file):
+    """Read an uploaded CV that allowed_file() has accepted. Every upload route
+    uses this. The file is only ever in memory, and is dropped as soon as it is
+    read, not when the request ends."""
+    file_type = resume_file.filename.rsplit('.', 1)[1].lower()
+    try:
+        return parse_resume(file_path=resume_file.stream, file_type=file_type)
+    finally:
+        resume_file.close()
 
 
 # ============================================================
@@ -648,38 +651,15 @@ def scan_resume():
         if not (resume_file and resume_file.filename) and len(resume_text) > MAX_RESUME_CHARS:
             return jsonify({"error": RESUME_TEXT_TOO_LONG_MESSAGE}), 400
 
-        file_path = None
-        file_type = None
-
+        # 3. Parse the resume
         if resume_file and resume_file.filename:
-            # Handle file upload
             if not allowed_file(resume_file.filename):
                 return jsonify({"error": "Please upload a PDF or DOCX file."}), 400
-
-            # Save with unique filename to prevent collisions
-            filename = secure_filename(resume_file.filename)
-            unique_filename = f"{uuid.uuid4().hex}_{filename}"
-            file_path = os.path.join(app.config['UPLOAD_FOLDER'], unique_filename)
-            resume_file.save(file_path)
-            # Derive the type from the ORIGINAL filename, which allowed_file()
-            # has already validated. secure_filename() strips non-ASCII, so a
-            # resume named e.g. 简历.pdf collapses to "pdf" and this rsplit
-            # would raise IndexError.
-            file_type = resume_file.filename.rsplit('.', 1)[1].lower()
-
-        elif not resume_text:
+            parse_result = _parse_upload(resume_file)
+        elif resume_text:
+            parse_result = parse_resume(pasted_text=resume_text)
+        else:
             return jsonify({"error": "Please upload your CV or paste your CV text."}), 400
-
-        # 3. Parse the resume
-        parse_result = parse_resume(
-            file_path=file_path,
-            pasted_text=resume_text if not file_path else None,
-            file_type=file_type
-        )
-
-        # Clean up uploaded file immediately after parsing
-        if file_path and os.path.exists(file_path):
-            os.remove(file_path)
 
         if parse_result["error"]:
             return jsonify({"error": parse_result["error"]}), 400
@@ -767,10 +747,6 @@ def scan_resume():
         return jsonify(response)
 
     except Exception as e:
-        # Clean up file on error
-        if 'file_path' in locals() and file_path and os.path.exists(file_path):
-            os.remove(file_path)
-
         print(f"Scan error: {log_safe.describe(e)}")
         return jsonify({"error": "Something went wrong during the analysis. Please try again."}), 500
 
@@ -1680,7 +1656,6 @@ def build_generate_from_upload():
     Returns:
         JSON with polished CV data and a token for payment/download.
     """
-    file_path = None
     try:
         job_description = request.form.get('job_description', '').strip()
         if not job_description:
@@ -1696,26 +1671,7 @@ def build_generate_from_upload():
         if not allowed_file(resume_file.filename):
             return jsonify({"error": "Please upload a PDF or DOCX file."}), 400
 
-        # Save file temporarily
-        filename = secure_filename(resume_file.filename)
-        unique_filename = f"{uuid.uuid4().hex}_{filename}"
-        file_path = os.path.join(app.config['UPLOAD_FOLDER'], unique_filename)
-
-        # Ensure uploads directory exists
-        os.makedirs(app.config['UPLOAD_FOLDER'], exist_ok=True)
-        resume_file.save(file_path)
-        # Derive the type from the ORIGINAL filename, which allowed_file() has
-        # already validated. secure_filename() strips non-ASCII, so a resume
-        # named e.g. 简历.pdf collapses to "pdf" and this rsplit would IndexError.
-        file_type = resume_file.filename.rsplit('.', 1)[1].lower()
-
-        # Parse the resume file — try/finally guarantees cleanup
-        try:
-            parse_result = parse_resume(file_path=file_path, file_type=file_type)
-        finally:
-            if file_path and os.path.exists(file_path):
-                os.remove(file_path)
-                file_path = None  # Prevent double-delete in outer except
+        parse_result = _parse_upload(resume_file)
 
         if parse_result.get("error"):
             return jsonify({"error": parse_result["error"]}), 400
@@ -1768,9 +1724,6 @@ def build_generate_from_upload():
         })
 
     except Exception as e:
-        # Clean up file on unexpected error
-        if file_path and os.path.exists(file_path):
-            os.remove(file_path)
         print(f"CV Builder upload-generate error: {log_safe.describe(e)}")
         return jsonify({"error": "Something went wrong. Please try again."}), 500
 
@@ -3672,10 +3625,7 @@ def clinic_scan():
         if resume_file and resume_file.filename:
             if not allowed_file(resume_file.filename):
                 return _clinic_json({"error": "Please upload a PDF or DOCX file."}, 400)
-            # Read into memory: clinic mode never writes a CV to disk.
-            # MAX_CONTENT_LENGTH (5 MB) bounds the size.
-            file_type = resume_file.filename.rsplit('.', 1)[1].lower()
-            parse_result = parse_resume(file_path=io.BytesIO(resume_file.read()), file_type=file_type)
+            parse_result = _parse_upload(resume_file)
         elif resume_text:
             if len(resume_text) > MAX_RESUME_CHARS:
                 return _clinic_json({"error": f"Your CV text is too long (up to {MAX_RESUME_CHARS:,} characters)."}, 400)
