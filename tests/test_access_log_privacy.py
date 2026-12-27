@@ -39,6 +39,19 @@ def app(environ, start_response):
     raise ValueError(query)
 '''
 
+# The real app, plus one page that fails in the same way.
+CRASHING_PAGE = '''
+from flask import request
+from app import app
+
+@app.route('/crash/<path:rest>')
+def crash(rest):
+    try:
+        raise KeyError(rest)
+    except KeyError as e:
+        raise ValueError(request.args.get('cv')) from e
+'''
+
 
 def _start_command():
     with open(os.path.join(REPO, 'Procfile'), encoding='utf-8') as fh:
@@ -124,6 +137,9 @@ class AccessLogPrivacyTest(unittest.TestCase):
                 'User-Agent: log-test/1.0'))
             server.send(_request(f'/no-such-page?{MARKER}?{MARKER}'))
             server.send(_request(f'/api/scan?cv={MARKER}', 'Content-Length: 0', method='POST'))
+            # Links pasted through other apps can arrive with the "?" encoded.
+            server.send(_request(f'/twice%253Fcv={MARKER}', f'Referer: https://example.com/a%3fcv={MARKER}'))
+            server.send(_request(f'/hash#cv={MARKER}', f'Referer: https://example.com/b#cv={MARKER}'))
         self.assertIn('200 OK', reply.splitlines()[0])
         self.assertNotIn(MARKER, server.log)
         # Address, time, method, path, status, size, referring page, browser.
@@ -132,6 +148,8 @@ class AccessLogPrivacyTest(unittest.TestCase):
             r'"GET /privacy HTTP/1\.1" 200 [1-9]\d* "https://example\.com/jobs" "log-test/1\.0"$', re.M))
         self.assertRegex(server.log, r'"GET /no-such-page HTTP/1\.1" 404 ')
         self.assertRegex(server.log, r'"POST /api/scan HTTP/1\.1" 400 ')
+        self.assertRegex(server.log, r'"GET /twice HTTP/1\.1" 404 \d+ "https://example\.com/a"')
+        self.assertRegex(server.log, r'"GET /hash HTTP/1\.1" 404 \d+ "https://example\.com/b"')
 
     def test_no_log_format_can_bring_the_query_back(self):
         fields = ['r', 'q', 'f', '{referer}i', '{raw_uri}e', '{query_string}e', '{http_referer}e']
@@ -162,17 +180,26 @@ class AccessLogPrivacyTest(unittest.TestCase):
             self.assertIn(f'Invalid request from ip=127.0.0.1: {name}\n', server.log)
         self.assertIn('Ignored premature client disconnection. NoMoreData', server.log)
 
-    def test_a_crash_is_logged_without_the_error_message(self):
+    def crash_log(self, module, *targets):
         with tempfile.TemporaryDirectory() as folder:
             with open(os.path.join(folder, 'crashing.py'), 'w', encoding='utf-8') as fh:
-                fh.write(CRASHING_APP)
+                fh.write(module)
             with Server(app='crashing:app', pythonpath=folder) as server:
-                for path in ('/early', '/late', '/chained'):
-                    server.send(_request(f'{path}?cv={MARKER}'))
+                for target in targets:
+                    server.send(_request(target))
         self.assertNotIn(MARKER, server.log)
-        self.assertIn('Error handling request /early\n', server.log)
+        return server.log
+
+    def test_a_crash_in_a_page_is_logged_without_the_error_message(self):
+        log = self.crash_log(CRASHING_PAGE, f'/crash/x%3F{MARKER}?cv={MARKER}')
+        self.assertRegex(log, r'Exception on /crash/x \[GET\]\n(.*\n)+.*crashing\.py", line \d+, in crash\n.*\nValueError\n')
+        self.assertIn('"GET /crash/x HTTP/1.1" 500 ', log)
+
+    def test_a_crash_outside_flask_is_logged_without_the_error_message(self):
+        log = self.crash_log(CRASHING_APP, *(f'{path}?cv={MARKER}' for path in ('/early', '/late', '/chained')))
+        self.assertIn('Error handling request /early\n', log)
         # The error type and the place in the code are still there.
-        self.assertEqual(len(re.findall(r'crashing\.py", line \d+.*\n.*\nValueError\n', server.log)), 3, server.log)
+        self.assertEqual(len(re.findall(r'crashing\.py", line \d+.*\n.*\nValueError\n', log)), 3, log)
 
 
 if __name__ == '__main__':

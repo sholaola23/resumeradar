@@ -102,6 +102,15 @@ CORS(
 # bypass per-IP rate limits.
 app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1)
 
+
+def _log_crash(exc_info):
+    """Log an uncaught error without its message, which can quote the request."""
+    app.logger.error("Exception on %s [%s]\n%s", log_safe.address(request.path),
+                     request.method, log_safe.where(exc_info))
+
+
+app.log_exception = _log_crash
+
 # Cloudflare's published edge ranges. Only a request whose TCP peer is in one
 # of these came through Cloudflare, so only then is CF-Connecting-IP real.
 # Source: https://www.cloudflare.com/ips-v4 and https://www.cloudflare.com/ips-v6
