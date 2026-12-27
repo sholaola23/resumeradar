@@ -448,24 +448,29 @@ class TextToolTests(Base):
         for name, key in self.TOOLS.items():
             self.assertEqual(self.ask(name, '```\nPlain words here.\n```')[key], 'Plain words here.')
 
-    def test_a_code_fence_never_replaces_the_answer(self):
-        letter = 'I build weekly dashboards for sales teams.'
-        for name, key in self.TOOLS.items():
-            for reply in (f'{letter}\n```', f'```\n{letter}\n```\n' + 'Note: I left out figures the CV does not give. ' * 8,
-                          f'Here is a stronger version of what you asked me to write for you:\n```text\n{letter}\n```',
-                          f'```{letter}```', f'```\n{letter}', f'```plain-text\n{letter}\n```'):
-                result = self.ask(name, reply)
-                self.assertEqual(result.get(key), letter, (name, reply))
-                self.assertNotIn('note', result)
-            # Any other fence: nothing that may be part of the answer is dropped.
-            for reply, shown in ((f'{letter}\n```\nNote: 320 words.\n```', f'{letter}\n\nNote: 320 words.'),
-                                 (f'{letter}\n```\nBest wishes.', f'{letter}\n\nBest wishes.'),
-                                 (f'{letter} I bring:\n```\n- SQL\n```\n{letter}', None)):
-                result = self.ask(name, reply)
-                self.assertTrue(result[key].startswith(letter), reply)
-                self.assertEqual(result[key], shown or f'{letter} I bring:\n\n- SQL\n\n{letter}')
-        cut = self.ask('generate_cover_letter', message(f'{letter} I also bring the following:', 'max_tokens'))
-        self.assertEqual(cut['cover_letter'], letter)
+    def test_a_fence_around_the_answer_is_taken_off(self):
+        for letter in ('I build weekly dashboards for sales teams.', 'I build weekly dashboards. ' * 40 + 'I would like to talk.'):
+            replies = [f'{letter}\n```', f'```\n{letter}', f'```{letter}```', f'```\n```\n{letter}']
+            replies += [f'```{label}\n{letter}\n```' for label in ('', 'text', 'plain-text', ' text', '`text')]
+            replies += [f'Here is a stronger version of what you asked me to write for you:\n```\n{letter}\n```']
+            if len(letter) > 500:  # the length of a real letter: chatter around it is dropped
+                replies += [f'{start}\n```\n{letter}\n```\n{end}' for start in ('', 'Here is your cover letter.', '**Cover letter:**')
+                            for end in ('', 'Let me know if you want changes.', 'Note: I left out figures the CV does not give. ' * 5)]
+            for name, key in self.TOOLS.items():
+                for reply in replies:
+                    result = self.ask(name, reply)
+                    self.assertEqual(result.get(key), letter, (name, reply))
+                    self.assertNotIn('note', result)
+
+    def test_no_text_is_lost_at_a_stray_fence(self):
+        one, two = 'I build weekly dashboards for sales teams.', 'I would like to do the same for yours.'
+        for pieces in ((one, 'Note: 320 words.', ''), (one, two), (one, two, ''), ('', one, two), ('', one, two, ''),
+                       ('I bring three things to this role:', '- SQL', two), ('', 'Good morning,', one + ' ' + two)):
+            result = self.ask('generate_cover_letter', '\n```\n'.join(pieces))
+            self.assertEqual(result['cover_letter'], '\n\n'.join(filter(None, pieces)))
+        cut = self.ask('generate_cover_letter', message(f'{one} I also bring the following:', 'max_tokens'))
+        self.assertEqual(cut['cover_letter'], one)
+        self.assertIn('error', self.ask('generate_cover_letter', 'Here is your letter:'))
 
     def test_a_cut_off_cover_letter_ends_on_a_sentence_and_says_so(self):
         result = self.ask('generate_cover_letter', message('First point made. Second point was ab', 'max_tokens'))
