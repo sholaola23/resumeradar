@@ -383,19 +383,41 @@ def _names_only(words):
     return not any(word[0].islower() for word in words)
 
 
+# Words a greeting can hold in small letters or before a full stop.
+_GREETED = set("a all and at colleagues committee department everyone folks for friends head hiring hr lead leader "
+               "madam manager managers member members of or panel people recruiter recruiters recruiting recruitment "
+               "selection sir sirs talent acquisition team the whoever".split())
+_SHORTENED = set("mr. mrs. ms. mx. dr. prof. st. inc. ltd. co. corp. jr. sr.".split())
+
+
+def _greets(words):
+    """True when these words, after "Dear", can only be who the letter is to."""
+    for word in (word.strip("*_[](),:!").lower() if word[0].islower() or "." in word else word for word in words):
+        if word.endswith(".") and len(word) > 2 and word not in _SHORTENED:
+            return False
+        if word[:1].islower() and word not in _GREETED and "." not in word:
+            return False
+        if re.search("\\w[\u2013\u2014]\\w", word) or word == "I":
+            return False
+    return True
+
+
 def _without_greeting(line):
     """The line without the "Dear Hiring Manager," it starts with."""
     words = line.split()
-    if len(words) < 2 or words[0].strip("*_").lower() != "dear" or words[1].lower() == "to":
+    if len(words) < 2 or words[0].strip("*_").lower() != "dear":
         return line
     for n, word in enumerate(words[1:12], 2):
         if word.rstrip("*_")[-1:] not in tuple(",:!-\u2013\u2014"):
             continue
         rest = words[n:]
-        if not rest or (_names_only(rest) and rest[-1].rstrip("*_")[-1:] in (",", ":")):
+        if not _greets(words[1:n]):
+            return line
+        if not rest or (_greets(rest) and rest[-1].rstrip("*_")[-1:] in (",", ":")
+                        and rest[-1].strip("*_,:").lower() in _GREETED | _SHORTENED):
             return ""  # "Dear Acme, Inc. Hiring Team,"
         return line if rest[0][0].islower() else line.split(None, n)[n]
-    return "" if len(words) <= 7 and words[-1][-1] not in ".?" else line
+    return "" if len(words) <= 7 and _greets(words[1:]) else line
 
 
 def _letter_body(text):

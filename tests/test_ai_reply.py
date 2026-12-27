@@ -496,7 +496,14 @@ class TextToolTests(Base):
             *((f'{one}\n\n{line}', one) for line in (
                 'Sincerely, \u00c9lodie Martin', 'Best regards, \u015eola Ade', 'Sincerely, [your name]', 'Yours respectfully,',
                 'Yours sincerely, Jordan Example, MBA', 'Best regards \u2013 Jordan')),
-            (f'{one}\nDear customers write to me often, and I answer every one of them.',) * 2,
+            ('Dear Hiring Manager, London, Leeds,\nand York are where I worked.', 'London, Leeds,\nand York are where I worked.'),
+            *((line, line) for line in (
+                'Dear Hiring Manager. I have led teams in London, Manchester and Leeds.',
+                'Dear Hiring Manager\u2014I cut reporting from five days to one, Python in hand.',
+                'Dear Hiring Manager I led teams in London, Manchester and Leeds.',
+                'Dear customers of Acme, Tesco and Boots taught me patience.',
+                'Dear customers write to me often,\nand I answer every one of them.',
+                'Dear customers write to me often, and I answer every one of them.')),
             (f'{one}\nDear to me is the idea that data should help people, not confuse them.',) * 2,
             ('Dear to me is the idea that data should help people, not confuse them.',) * 2,
             (f'{one}\nSincerely, I believe this role fits.\nBest regards from a happy customer led me here.',) * 2,
