@@ -14,6 +14,8 @@ from backend.keyword_engine import display_keyword
 from backend import ai_budget
 from backend import ai_metrics
 from backend import ai_ratelimit
+from backend import ai_reply
+from backend.ai_reply import OPTIONAL, REQUIRED
 from backend.score_format import whole_percent
 
 # Both gates run Sonnet 5 — cheaper AND stronger than Sonnet 4.6
@@ -38,14 +40,37 @@ NO_THINKING = {"thinking": {"type": "disabled"}}
 # includes analyze_requirements output (priorities, excluded terms) from
 # keyword_engine, so a change there needs a new suffix too.
 # v2: trustworthy score (PR 90); v3: "not required" terms left out; v4: prompt items kept short
-SCAN_CACHE_TOOL = "scan_suggestions:v4"
+# v5: only checked replies are stored (#143), so a badly shaped v4 answer is never reused
+SCAN_CACHE_TOOL = "scan_suggestions:v5"
 # Set on a writing tool's result when it came from the 1-hour cache, so the
 # route can hand back the visitor's daily go (no Claude call was made). The
 # route removes it before replying.
 FROM_CACHE = "_from_cache"
 
-_SCAN_KEYS = {"summary", "strengths", "critical_improvements", "keyword_suggestions",
-              "rewrite_suggestions", "quick_wins", "cover_letter_points"}
+# The shape each scan field must have before it is cached, signed or shown.
+_SCAN_SCHEMA = {
+    "summary": REQUIRED,
+    "strengths": [REQUIRED],
+    "critical_improvements": [{"section": REQUIRED, "issue": REQUIRED, "suggestion": REQUIRED, "priority": OPTIONAL}],
+    "keyword_suggestions": [{"keyword": REQUIRED, "where_to_add": REQUIRED, "how_to_add": REQUIRED}],
+    "rewrite_suggestions": [{"section": REQUIRED, "current_issue": REQUIRED, "suggested_approach": REQUIRED}],
+    "quick_wins": [REQUIRED],
+    "cover_letter_points": [REQUIRED],
+}
+_SCAN_KEYS = set(_SCAN_SCHEMA)
+# The lists shown as AI advice. The summary and cover letter points also have
+# rule-based versions, which carry no AI label.
+_ADVICE_LISTS = ("strengths", "critical_improvements", "keyword_suggestions", "rewrite_suggestions", "quick_wins")
+# What the note on the results page calls each part.
+_PART_NAMES = {
+    "summary": "summary",
+    "strengths": "strengths",
+    "critical_improvements": "key improvements",
+    "keyword_suggestions": "how to add keywords",
+    "rewrite_suggestions": "section rewrites",
+    "quick_wins": "improvements to start with",
+    "cover_letter_points": "cover letter points",
+}
 
 
 def _scan_cache_inputs(resume_text, job_description):
@@ -68,15 +93,6 @@ def make_client(api_key):
     No automatic retries: each retry would be another billed request that
     ai_budget.billed_create did not reserve for."""
     return Anthropic(api_key=api_key, timeout=60.0, max_retries=0)
-
-
-def first_text(message):
-    """Text of the first text block — content[0] is not guaranteed to be text
-    on models that can emit thinking blocks."""
-    for block in message.content:
-        if getattr(block, "type", None) == "text" and getattr(block, "text", None):
-            return block.text
-    return ""
 
 
 def _safe_truncate(text, max_chars):
@@ -136,6 +152,40 @@ def _scan_limit_note():
             "which everyone on the same network shares. Today's have been used, so this report has no AI rewrite "
             "advice. Everything else in this report works without AI and is complete. "
             "Scan again tomorrow if you want AI advice too.")
+
+
+def _partial_note(missing):
+    """Shown on the results page when part of the AI reply could not be used."""
+    names = [_PART_NAMES[field] for field in missing]
+    parts = names[0] if len(names) == 1 else f"{', '.join(names[:-1])} and {names[-1]}"
+    return (f"Some of the AI advice for this scan did not come through: {parts}. "
+            "The rest of this report is complete. Scan again if you want the full advice.")
+
+
+def _scan_suggestions(message, keyword_results):
+    """(suggestions, whole) from Claude's reply to a scan. Always a full set
+    of fields in the right shape. Without any usable advice list the visitor
+    gets the rule-based suggestions, and whole is False."""
+    found, missing = ai_reply.read_json(message, _SCAN_SCHEMA)
+    suggestions = _get_fallback_suggestions(keyword_results)
+    for field in ("summary", "cover_letter_points"):
+        if found[field]:
+            suggestions[field] = found[field]
+    if missing:
+        # Field names are ours. The reply is written from the user's CV, so
+        # its text must never reach the logs.
+        print(f"AI reply could not be parsed in full (missing or cut short: {', '.join(missing)})")
+        if not any(found[field] for field in _ADVICE_LISTS):
+            suggestions["api_error"] = "AI analysis temporarily unavailable. Showing rule-based suggestions."
+            return suggestions, False
+        suggestions["partial_note"] = _partial_note(missing)
+    for field in _ADVICE_LISTS:
+        suggestions[field] = found[field] or []
+    for item in suggestions["critical_improvements"]:
+        priority = item["priority"].lower()
+        item["priority"] = priority if priority in ("high", "medium", "low") else "medium"
+    suggestions["ai_powered"] = True
+    return suggestions, not missing
 
 
 def get_ai_suggestions(resume_text, job_description, keyword_results, clinic=False, role=None, visitor=None):
@@ -294,89 +344,11 @@ Limit: max 3 strengths, max 3 critical_improvements, max 4 keyword_suggestions, 
                 fallback["unbilled"] = True
             return fallback
 
-        # Parse the response
-        response_text = first_text(message)
-
-        # Try to extract JSON from the response
-        try:
-            clean_text = response_text.strip()
-
-            # Strip markdown code blocks (```json ... ``` or ``` ... ```)
-            if "```json" in clean_text:
-                json_start = clean_text.index("```json") + 7
-                # Find the closing ``` — if missing (truncated), take everything after opening
-                closing = clean_text.find("```", json_start)
-                if closing != -1:
-                    clean_text = clean_text[json_start:closing]
-                else:
-                    clean_text = clean_text[json_start:]
-            elif "```" in clean_text:
-                json_start = clean_text.index("```") + 3
-                closing = clean_text.find("```", json_start)
-                if closing != -1:
-                    clean_text = clean_text[json_start:closing]
-                else:
-                    clean_text = clean_text[json_start:]
-
-            clean_text = clean_text.strip()
-            repaired = False
-
-            # If JSON is truncated (no closing brace), try to repair it
-            if clean_text.startswith("{") and not clean_text.endswith("}"):
-                repaired = True
-                # Trim to last complete value (before any cut-off string)
-                last_quote = clean_text.rfind('"')
-                if last_quote > 0:
-                    # Check if we're mid-string — find a safe cut point
-                    last_complete = max(
-                        clean_text.rfind('}'),
-                        clean_text.rfind(']'),
-                        clean_text.rfind('"', 0, last_quote),
-                    )
-                    if last_complete > 0:
-                        clean_text = clean_text[:last_complete + 1]
-
-                # Close any open brackets/braces
-                clean_text += "]" * max(0, clean_text.count("[") - clean_text.count("]"))
-                clean_text += "}" * max(0, clean_text.count("{") - clean_text.count("}"))
-
-            suggestions = json.loads(clean_text)
-            suggestions["ai_powered"] = True
-            # Only a complete answer is reused; a cut-off one is retried next time.
-            if not clinic and not repaired and _SCAN_KEYS <= suggestions.keys():
-                ai_cache.cache_set(SCAN_CACHE_TOOL, suggestions, *cache_inputs)
-            return suggestions
-
-        except (json.JSONDecodeError, ValueError) as parse_error:
-            # Log only the error type and length: the reply is written from
-            # the user's CV, so its text must never reach the logs.
-            print(f"AI reply could not be parsed ({type(parse_error).__name__}, {len(response_text)} chars)")
-
-            # Last resort: try to extract just the summary from raw text
-            summary = response_text
-            # Strip any markdown/JSON artifacts for display
-            for prefix in ['```json', '```', '{', '"summary":', '"summary" :']:
-                summary = summary.replace(prefix, '')
-            summary = summary.replace('```', '').strip().strip('"').strip()
-            # Take first sentence or two as summary
-            if len(summary) > 300:
-                cut = summary.find('.', 150)
-                if cut != -1 and cut < 400:
-                    summary = summary[:cut + 1]
-                else:
-                    summary = summary[:300] + '...'
-
-            return {
-                "summary": summary,
-                "strengths": [],
-                "critical_improvements": [],
-                "keyword_suggestions": [],
-                "rewrite_suggestions": [],
-                "quick_wins": [],
-                "cover_letter_points": [],
-                "ai_powered": True,
-                "parse_note": "AI analysis completed but structured parsing had issues."
-            }
+        suggestions, whole = _scan_suggestions(message, keyword_results)
+        # Only a complete answer is reused; any other is retried next time.
+        if whole and not clinic:
+            ai_cache.cache_set(SCAN_CACHE_TOOL, suggestions, *cache_inputs)
+        return suggestions
 
     except Exception as e:
         print(f"Claude API error: {log_safe.describe(e)}")
@@ -462,7 +434,7 @@ Write the cover letter body now:"""
 
         ai_metrics.record_claude_call(tool)
 
-        cover_letter = first_text(message).strip()
+        cover_letter, whole = ai_reply.read_text(message)
 
         # Basic cleanup — remove any accidental salutation/sign-off/headers
         lines = cover_letter.split('\n')
@@ -476,10 +448,14 @@ Write the cover letter body now:"""
             cleaned.append(line)
         cover_letter = '\n'.join(cleaned).strip()
 
-        result = {"cover_letter": cover_letter}
+        if not cover_letter:
+            raise ValueError("no usable text in the reply")
 
-        # Cache the result
-        ai_cache.cache_set(tool, result, resume_text, job_description)
+        result = {"cover_letter": cover_letter}
+        if whole:
+            ai_cache.cache_set(tool, result, resume_text, job_description)
+        else:
+            result["note"] = "This draft was cut short, so its ending is missing. Finish it yourself or write a new one."
 
         return result
 
@@ -542,7 +518,9 @@ Rewritten bullet:"""
 
         ai_metrics.record_claude_call(tool)
 
-        enhanced = first_text(message).strip()
+        enhanced, whole = ai_reply.read_text(message)
+        if not whole:
+            raise ValueError("no usable text in the reply")
         if enhanced.startswith('- '):
             enhanced = enhanced[2:]
         if enhanced.startswith('• '):
@@ -616,7 +594,9 @@ Professional Summary:"""
 
         ai_metrics.record_claude_call(tool)
 
-        summary = first_text(message).strip()
+        summary, whole = ai_reply.read_text(message)
+        if not whole:
+            raise ValueError("no usable text in the reply")
         result = {"summary": summary}
         ai_cache.cache_set(tool, result, resume_text, job_description)
 
@@ -631,33 +611,29 @@ Professional Summary:"""
 CLINIC_REWRITE_UNAVAILABLE = "The Canva-ready version isn't available right now. Please try again in a few minutes."
 
 
-def _str_list(value, limit, max_chars=400):
-    if not isinstance(value, list):
-        return []
-    return [str(v).strip()[:max_chars] for v in value if str(v).strip()][:limit]
+_REWRITE_SCHEMA = {
+    "summary": REQUIRED,
+    "skills": [REQUIRED],
+    "experience": [{"heading": OPTIONAL, "bullets": [REQUIRED]}],
+    "education": [REQUIRED],
+}
+
+
+def _clip(items, limit, max_chars=400):
+    return [item[:max_chars] for item in items or []][:limit]
 
 
 def _clean_rewrite(data):
-    """Keep only the expected fields, as plain strings, within bounds."""
-    if not isinstance(data, dict):
-        return None
-    experience = []
-    for role in data.get("experience") or []:
-        if not isinstance(role, dict):
-            continue
-        bullets = _str_list(role.get("bullets"), 6)
-        heading = str(role.get("heading") or "").strip()[:200]
-        if heading or bullets:
-            experience.append({"heading": heading, "bullets": bullets})
+    """Keep each section within bounds. None if there is nothing to show."""
+    experience = [{"heading": role["heading"][:200], "bullets": _clip(role["bullets"], 6)}
+                  for role in data["experience"] or [] if role["heading"] or role["bullets"]]
     out = {
-        "summary": str(data.get("summary") or "").strip()[:1200],
-        "skills": _str_list(data.get("skills"), 15, 80),
+        "summary": (data["summary"] or "")[:1200],
+        "skills": _clip(data["skills"], 15, 80),
         "experience": experience[:8],
-        "education": _str_list(data.get("education"), 6, 300),
+        "education": _clip(data["education"], 6, 300),
     }
-    if not (out["summary"] or out["skills"] or out["experience"] or out["education"]):
-        return None
-    return out
+    return out if any(out.values()) else None
 
 
 def generate_clinic_rewrite(resume_text, job_description, role=None):
@@ -709,15 +685,15 @@ Respond with ONLY valid JSON, no other text:
         )
         if message is None:
             return {"error": ai_budget.BUDGET_EXCEEDED_MESSAGE, "unbilled": True}
-        text = first_text(message)
-        start, end = text.find("{"), text.rfind("}")
-        try:
-            sections = _clean_rewrite(json.loads(text[start:end + 1])) if start != -1 and end > start else None
-        except (json.JSONDecodeError, ValueError) as parse_error:
-            print(f"Clinic rewrite could not be parsed ({type(parse_error).__name__}, {len(text)} chars)")
-            sections = None
+        found, missing = ai_reply.read_json(message, _REWRITE_SCHEMA)
+        sections = _clean_rewrite(found)
+        if missing:
+            print(f"Clinic rewrite could not be parsed in full (missing or cut short: {', '.join(missing)})")
         if sections is None:
             return {"error": CLINIC_REWRITE_UNAVAILABLE}
+        if missing:
+            return {"sections": sections, "note": "Part of your CV is missing from this version: "
+                                                  f"{', '.join(missing)}. Add it from your own CV, or try again."}
         return {"sections": sections}
     except Exception as e:
         print(f"Clinic rewrite error: {log_safe.describe(e)}")

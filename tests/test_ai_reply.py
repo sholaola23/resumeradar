@@ -1,0 +1,344 @@
+"""Whatever Claude sends back, the visitor gets a whole report.
+
+Every function that calls Claude is fed broken replies: cut off at every
+point, each field in the wrong shape, missing and extra fields, plain text,
+nothing at all, and thousands of random mixes. Its answer must always be in
+the shape the page, the PDF and the email expect, with no raw JSON in it.
+Offline: Claude is a fake, so no AI call is paid for.
+
+A new function that calls Claude fails test_every_claude_call_is_covered
+until it is added to READERS.
+"""
+import ast
+import contextlib
+import copy
+import io
+import json
+import os
+import random
+import sys
+import types
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+
+from backend import ai_analyzer, ai_budget, ai_cache, cv_builder  # noqa: E402
+from backend.report_generator import generate_pdf_report  # noqa: E402
+
+FAKES = json.loads((ROOT / 'tests/user-check/fixtures.json').read_text())['fake_ai']
+SCAN = FAKES['scan']
+KEYWORDS = {'overall_score': 60, 'matched_keywords': {'technical_skills': ['sql']},
+            'missing_keywords': {'technical_skills': ['tableau']}}
+CV = {'personal': {'full_name': 'Sample Person'}, 'summary': 'Own summary', 'skills': ['SQL'],
+      'experience': [{'title': 'Analyst', 'company': 'Example Ltd', 'start_date': '2020', 'end_date': '2022',
+                      'bullets': ['Own bullet']}],
+      'education': [], 'projects': [], 'certifications': [], 'target_job_description': 'job'}
+POLISHED = {
+    'summary': 'Polished summary', 'skills': ['SQL'],
+    'experience': [{'title': 'Analyst', 'company': 'Example Ltd', 'start_date': '2020', 'end_date': '2022',
+                    'bullets': ['Polished bullet']}],
+    'education': [{'degree': 'BSc', 'institution': 'Example University', 'graduation_date': '2020', 'details': ''}],
+    'projects': [{'name': 'P', 'url': '', 'technologies': '', 'description': 'D'}],
+    'certifications': [{'name': 'C', 'issuer': '', 'date': ''}],
+    'smart_suggestions': ['Add a number'],
+}
+EXTRACTED = {**POLISHED, 'personal': {'full_name': 'Sample Person', 'email': '', 'phone': '', 'location': '',
+                                      'linkedin': ''},
+             'skills': {'matched': ['SQL'], 'missing': [], 'additional': ['Excel']}}
+
+# function name: (call it, a good reply)
+READERS = {
+    'get_ai_suggestions': (lambda: ai_analyzer.get_ai_suggestions('cv', 'job', KEYWORDS), SCAN),
+    'generate_clinic_rewrite': (lambda: ai_analyzer.generate_clinic_rewrite('cv', 'job'), FAKES['clinic_rewrite']),
+    'polish_cv_sections': (lambda: cv_builder.polish_cv_sections(copy.deepcopy(CV)), POLISHED),
+    'extract_and_polish': (lambda: cv_builder.extract_and_polish('cv', 'job'), EXTRACTED),
+    'generate_cover_letter': (lambda: ai_analyzer.generate_cover_letter('cv', 'job'), FAKES['cover_letter']),
+    'enhance_bullet_point': (lambda: ai_analyzer.enhance_bullet_point('bullet'), FAKES['bullet']),
+    'generate_resume_summary': (lambda: ai_analyzer.generate_resume_summary('cv', 'job'), FAKES['summary']),
+}
+JSON_READERS = {name: reader for name, reader in READERS.items() if isinstance(reader[1], dict)}
+WRONG = ['Good with data', '', None, 7, 1.5, True, {}, {'a': 1}, [None], [1], [[]], [{}], ['', None],
+         ['fine', {'text': 'odd'}], [{'section': 'X'}], '{"summary": "raw"}', ['```json'], '\ud800', float('nan')]
+NOT_JSON = ['', ' ', 'Sorry, I cannot help with that.', '{', '{"', '[', '[]', 'null', '7', '"text"', '{}', '}{', '```json',
+            '```json\n```', '[' * 5000, '{"summary": ' + '[' * 5000, '{"summary": "a" "b"}', '{summary: 1}']
+RAW = ('```', '{"', '":', '{\'', "': ")
+EXTRA = {'api_error': 'x', 'unbilled': True, 'limit_note': 'x', 'partial_note': 'x', 'ai_powered': False,
+         'error': 'x', '_from_cache': True, 'unknown': {'a': 1}}
+
+
+def message(text, stop_reason=None):
+    return types.SimpleNamespace(content=[types.SimpleNamespace(type='text', text=text)], stop_reason=stop_reason,
+                                 usage=types.SimpleNamespace(input_tokens=1, output_tokens=1))
+
+
+def strings(value):
+    if isinstance(value, str):
+        yield value
+    elif isinstance(value, (list, dict)):
+        for item in value.values() if isinstance(value, dict) else value:
+            yield from strings(item)
+
+
+def same_shape(value, good, path=''):
+    """Differences in type between an answer and a good one."""
+    if isinstance(good, list):
+        if not isinstance(value, list):
+            return [f'{path} is {type(value).__name__}']
+        return [e for i, item in enumerate(value) for e in (same_shape(item, good[0], f'{path}[{i}]') if good else [])]
+    if isinstance(good, dict):
+        if not isinstance(value, dict):
+            return [f'{path} is {type(value).__name__}']
+        return [e for key in good for e in same_shape(value.get(key), good[key], f'{path}.{key}')]
+    return [] if type(value) is type(good) else [f'{path} is {type(value).__name__}']
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        self.reply = message('')
+        client = types.SimpleNamespace(messages=types.SimpleNamespace(create=lambda **_: self.reply))
+        self.log = io.StringIO()
+        self.cached = []
+        for p in (patch.dict(os.environ, {'ANTHROPIC_API_KEY': 'test-key'}),
+                  patch.object(ai_analyzer, 'make_client', lambda _key: client),
+                  patch.object(cv_builder, 'make_client', lambda _key: client),
+                  patch.object(ai_budget, '_redis_expected', return_value=False),
+                  patch.object(ai_budget, 'spent_fraction', return_value=0),
+                  patch.object(ai_cache, 'cache_get', return_value=None),
+                  patch.object(ai_cache, 'cache_set', side_effect=lambda *a: self.cached.append(a)),
+                  contextlib.redirect_stdout(self.log)):
+            p.__enter__()
+            self.addCleanup(p.__exit__, None, None, None)
+
+    def ask(self, name, reply):
+        self.reply = reply if isinstance(reply, types.SimpleNamespace) else message(
+            reply if isinstance(reply, str) else json.dumps(reply))
+        return READERS[name][0]()
+
+    def check(self, name, result, reply):
+        """The promise, for any reply."""
+        shown = str(reply)[:300]
+        self.assertIsInstance(result, dict, shown)
+        for text in strings(result):
+            for raw in RAW:
+                self.assertNotIn(raw, text, f'{name} shows raw code for {shown}')
+        json.dumps(result, allow_nan=False).encode()  # can be sent, signed and stored
+        if name == 'get_ai_suggestions':
+            self.assertEqual(same_shape(result, SCAN), [], shown)
+            self.assertTrue(result['summary'] and result['cover_letter_points'], shown)
+            advice = any(result[f] for f in ai_analyzer._ADVICE_LISTS)
+            self.assertTrue(advice, shown)
+            self.assertIn(result['ai_powered'], (True, False))
+            for key in ('unbilled', 'limit_note', 'error'):
+                self.assertNotIn(key, result)
+        elif 'error' not in result:
+            good = READERS[name][1]
+            if name == 'generate_clinic_rewrite':
+                result = result['sections']
+            if isinstance(good, dict):
+                self.assertEqual(same_shape(result, good), [], shown)
+            else:
+                self.assertTrue(any(strings(result)), shown)
+
+
+class EveryReaderTests(Base):
+    def test_every_claude_call_is_covered(self):
+        callers = set()
+        for path in [ROOT / 'app.py', *sorted((ROOT / 'backend').glob('*.py'))]:
+            for node in ast.walk(ast.parse(path.read_text())):
+                if isinstance(node, ast.FunctionDef) and node.name != 'billed_create':
+                    if any(isinstance(n, ast.Call) and getattr(n.func, 'attr', getattr(n.func, 'id', '')) == 'billed_create'
+                           for n in ast.walk(node)):
+                        callers.add(node.name)
+        self.assertEqual(callers, set(READERS), 'add the new Claude call to READERS')
+
+    def test_a_good_reply_is_used_whole(self):
+        for name, (_, good) in JSON_READERS.items():
+            result = self.ask(name, good)
+            self.check(name, result, good)
+            for text in strings(good):
+                self.assertIn(text, list(strings(result)), name)
+            self.assertNotIn('partial_note', result)
+            self.assertNotIn('note', result)
+        self.assertEqual(self.log.getvalue(), '')
+
+    def test_replies_that_are_not_json(self):
+        for name in READERS:
+            for reply in NOT_JSON:
+                with self.subTest(name=name, reply=reply[:30]):
+                    self.check(name, self.ask(name, reply), reply)
+
+    def test_replies_with_no_text(self):
+        thinking = types.SimpleNamespace(type='thinking', thinking='x')
+        for name in READERS:
+            for content in (None, [], [thinking], [types.SimpleNamespace(type='text', text=None)]):
+                self.check(name, self.ask(name, types.SimpleNamespace(content=content, usage=None)), content)
+            result = self.ask(name, message(json.dumps(READERS[name][1]), 'refusal'))
+            self.check(name, result, 'refusal')
+
+    def test_each_field_in_each_wrong_shape(self):
+        for name, (_, good) in JSON_READERS.items():
+            for field in good:
+                for wrong in WRONG:
+                    reply = {**good, field: wrong}
+                    with self.subTest(name=name, field=field, wrong=repr(wrong)):
+                        self.check(name, self.ask(name, reply), reply)
+                reply = {k: v for k, v in good.items() if k != field}
+                self.check(name, self.ask(name, reply), reply)
+
+    def test_extra_fields_never_get_through(self):
+        for name, (_, good) in JSON_READERS.items():
+            result = self.ask(name, {**good, **EXTRA})
+            self.check(name, result, 'extra fields')
+            self.assertEqual(result, self.ask(name, good), name)
+
+    def test_cut_off_at_every_point(self):
+        for name, (_, good) in JSON_READERS.items():
+            for text in (json.dumps(good, indent=1), '```json\n' + json.dumps(good)):
+                for end in range(len(text)):
+                    self.check(name, self.ask(name, text[:end]), text[:end])
+
+    def test_thousands_of_random_replies(self):
+        rng = random.Random(143)
+
+        def damage(value):
+            if rng.random() < 0.15:
+                return copy.deepcopy(rng.choice(WRONG))
+            if isinstance(value, dict):
+                return {k: damage(v) for k, v in value.items() if rng.random() > 0.1}
+            if isinstance(value, list):
+                return [damage(v) for v in value for _ in range(rng.choice((0, 1, 1, 2)))]
+            return value
+
+        for name, (_, good) in JSON_READERS.items():
+            for _ in range(1000):
+                text = json.dumps(damage(good))
+                if rng.random() < 0.5:
+                    text = text[:rng.randrange(len(text) + 1)]
+                if rng.random() < 0.3 and text:
+                    at = rng.randrange(len(text))
+                    text = text[:at] + rng.choice('"{}[],:\\ x`\n') + text[at + 1:]
+                self.check(name, self.ask(name, text), text)
+
+    def test_reply_text_never_reaches_the_log(self):
+        for name, (_, good) in READERS.items():
+            text = json.dumps(good)
+            for reply in ('Secret Person at Secret Ltd', text[:len(text) * 2 // 3], '{"summary": "Secret Person'):
+                self.ask(name, reply)
+        for text in ('Secret', 'Sample', 'Northfield', 'Jordan', 'SQL'):
+            self.assertNotIn(text, self.log.getvalue())
+
+
+class ScanTests(Base):
+    def scan(self, reply):
+        return self.ask('get_ai_suggestions', reply)
+
+    def test_only_a_whole_reply_is_cached(self):
+        self.scan(SCAN)
+        self.assertEqual(len(self.cached), 1)
+        for field in SCAN:
+            for wrong in (7, [None], 'text' if isinstance(SCAN[field], list) else []):
+                self.scan({**SCAN, field: wrong})
+        text = json.dumps(SCAN)
+        for end in range(len(text) - 1):  # without only the last bracket, nothing is missing
+            self.scan(text[:end])
+        self.assertEqual(len(self.cached), 1)
+
+    def test_empty_lists_are_a_whole_answer(self):
+        reply = {**SCAN, 'keyword_suggestions': [], 'rewrite_suggestions': []}
+        result = self.scan(reply)
+        self.assertNotIn('partial_note', result)
+        self.assertEqual(len(self.cached), 1)
+
+    def test_a_bad_field_is_left_out_named_and_the_rest_kept(self):
+        for field, name in ai_analyzer._PART_NAMES.items():
+            result = self.scan({**SCAN, field: 7})
+            self.assertTrue(result['ai_powered'])
+            self.assertIn(f'come through: {name}. ', result['partial_note'])
+            for other in SCAN:
+                if other != field:
+                    self.assertEqual(result[other], SCAN[other], (field, other))
+
+    def test_a_cut_off_reply_keeps_every_finished_item(self):
+        """At every point, whatever Claude finished writing is still shown."""
+        text = json.dumps(SCAN)
+        for end in range(len(text) - 1):
+            result = self.scan(text[:end])
+            for field in ('strengths', 'quick_wins', 'cover_letter_points'):
+                finished = [s for s in SCAN[field] if json.dumps(s) in text[:end]]
+                if finished:
+                    self.assertEqual(result[field][:len(finished)], finished, text[:end][-60:])
+            if result['ai_powered']:
+                self.assertIn('partial_note', result)
+
+    def test_no_usable_advice_means_the_rule_based_report(self):
+        rule_based = ai_analyzer._get_fallback_suggestions(KEYWORDS)
+        for reply in NOT_JSON[:3]:
+            result = self.scan(reply)
+            self.assertFalse(result['ai_powered'])
+            self.assertIn('api_error', result)
+            self.assertEqual({k: result[k] for k in rule_based}, rule_based)
+        # A finished summary is still used, but nothing claims AI advice.
+        result = self.scan('{"summary": "Finished.", "strengths": ["cut o')
+        self.assertEqual(result['summary'], 'Finished.')
+        self.assertFalse(result['ai_powered'])
+
+    def test_priority_is_always_one_the_page_knows(self):
+        item = SCAN['critical_improvements'][0]
+        for given, shown in (('HIGH', 'high'), ('urgent', 'medium'), ('', 'medium'), ('low', 'low')):
+            result = self.scan({**SCAN, 'critical_improvements': [{**item, 'priority': given}]})
+            self.assertEqual(result['critical_improvements'][0]['priority'], shown)
+
+    def test_the_pdf_builds_from_every_broken_reply(self):
+        replies = [json.dumps({**SCAN, field: wrong}) for field in SCAN for wrong in WRONG[:14]]
+        text = json.dumps(SCAN)
+        replies += [text[:end] for end in range(0, len(text), 40)]
+        for reply in replies:
+            pdf = generate_pdf_report({'match_score': 60, 'ai_suggestions': self.scan(reply)})
+            self.assertEqual(bytes(pdf[:4]), b'%PDF', reply[:200])
+
+
+class TextToolTests(Base):
+    TOOLS = {'generate_cover_letter': 'cover_letter', 'enhance_bullet_point': 'enhanced',
+             'generate_resume_summary': 'summary'}
+
+    def test_an_unusable_reply_is_an_error_and_is_not_cached(self):
+        for name in self.TOOLS:
+            for reply in ('', '  \n', '{"text": "x"}', '```json\n{"a": 1}\n```'):
+                self.assertIn('error', self.ask(name, reply), (name, reply))
+        self.assertEqual(self.cached, [])
+
+    def test_a_code_fence_around_the_text_is_removed(self):
+        for name, key in self.TOOLS.items():
+            self.assertEqual(self.ask(name, '```\nPlain words here.\n```')[key], 'Plain words here.')
+
+    def test_a_cut_off_cover_letter_ends_on_a_sentence_and_says_so(self):
+        result = self.ask('generate_cover_letter', message('First point made. Second point was ab', 'max_tokens'))
+        self.assertEqual(result['cover_letter'], 'First point made.')
+        self.assertIn('cut short', result['note'])
+        self.assertIn('error', self.ask('generate_cover_letter', message('No sentence ends', 'max_tokens')))
+        self.assertEqual(self.cached, [])
+
+
+class RewriteTests(Base):
+    def test_clinic_names_the_missing_sections(self):
+        good = FAKES['clinic_rewrite']
+        result = self.ask('generate_clinic_rewrite', {**good, 'education': 7})
+        self.assertIn('missing from this version: education.', result['note'])
+        self.assertEqual(result['sections']['experience'], good['experience'])
+        text = json.dumps(good)
+        cut = self.ask('generate_clinic_rewrite', text[:text.index('Wrote SQL')])
+        self.assertEqual(cut['sections']['summary'], good['summary'])
+        self.assertIn('experience, education', cut['note'])
+
+    def test_builder_keeps_the_persons_own_words_for_a_broken_section(self):
+        for wrong in ([], [None], 'text', None):
+            result = self.ask('polish_cv_sections', {**POLISHED, 'experience': wrong})
+            self.assertEqual(result['experience'], CV['experience'])
+            self.assertEqual(result['summary'], 'Polished summary')
+
+
+if __name__ == '__main__':
+    unittest.main()

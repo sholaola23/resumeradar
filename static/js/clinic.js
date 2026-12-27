@@ -150,8 +150,8 @@
         text($('scoreNote'), d.score_explanation);
         var ai = d.ai_suggestions || {};
         text($('aiSummary'), ai.summary);
-        show($('aiNote'), !ai.ai_powered);
-        text($('aiNote'), ai.ai_powered ? '' : 'AI suggestions are not available right now, so these are rule-based tips.');
+        show($('aiNote'), !ai.ai_powered || !!ai.partial_note);
+        text($('aiNote'), ai.ai_powered ? ai.partial_note : 'AI suggestions are not available right now, so these are rule-based tips.');
 
         var fixes = $('fixList'); fixes.textContent = '';
         (d.ranked_fixes || []).forEach(function (f) {
@@ -236,7 +236,7 @@
                     }).join('\n\n'));
                 }
                 if (s.education && s.education.length) addSection(box, 'Education', s.education.join('\n'));
-                text($('rewriteStatus'), 'Check every line is true before you use it. Add your name and contact details in Canva.');
+                text($('rewriteStatus'), (res.d.note ? res.d.note + ' ' : '') + 'Check every line is true before you use it. Add your name and contact details in Canva.');
                 show(box, true);
             })
             .catch(function () { text($('rewriteStatus'), 'No connection. Please try again.'); })

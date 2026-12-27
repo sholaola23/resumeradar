@@ -166,6 +166,95 @@ for (const [state, label] of [
   });
 }
 
+// Issues #143 and #122: Claude can send a reply that is cut off, the wrong
+// shape, or not JSON at all. The visitor still gets a whole report.
+test.describe('Broken AI replies', () => {
+  const scan = fixtures.fake_ai.scan;
+  const whole = JSON.stringify(scan);
+  const reply = async (page: Page, text: string, stop_reason = 'end_turn') =>
+    expect((await page.request.post('/__user-check/ai-reply', { data: { text, stop_reason } })).status()).toBe(200);
+  const wholeReport = async (page: Page) => {
+    await expect(page.locator('#scoreNumber')).toHaveText(/\d+%/);
+    await expect(page.locator('#missingKeywords')).not.toBeEmpty();
+    await expect(page.locator('#matchedKeywords')).not.toBeEmpty();
+    await expect(page.locator('#coverLetterPoints .cover-point')).not.toHaveCount(0);
+    await expect(page.locator('#atsFormatting')).not.toBeEmpty();
+    await expect(page.locator('#historyList .history-entry')).toHaveCount(1); // saved last, so nothing stopped the page
+    await expect(page.locator('#results')).not.toContainText(/```|[{}]|"\w+":|undefined|\[object/);
+  };
+
+  test('a field in the wrong shape is left out and named', async ({ page }) => {
+    for (const [field, value, named] of [
+      ['strengths', 'Good with data', 'strengths'],
+      ['keyword_suggestions', [null], 'how to add keywords'],
+      ['cover_letter_points', 'Knows SQL', 'cover letter points'],
+      ['quick_wins', [null], 'improvements to start with'],
+    ] as const) {
+      await page.request.post('/__user-check/reset');
+      await reply(page, JSON.stringify({ ...scan, [field]: value }));
+      await page.goto('/');
+      await page.evaluate(() => localStorage.clear());
+      await scanPasted(page);
+      await wholeReport(page);
+      await expect(page.locator('#aiRestNote')).toContainText(`did not come through: ${named}.`);
+      await expect(page.locator('#aiSuggestions')).toContainText('Add a real figure to each bullet');
+      await expect(page.locator('#coverLetterAiNote')).toBeHidden();
+    }
+  });
+
+  test('a cut-off reply keeps the finished advice and says what is missing', async ({ page }) => {
+    await reply(page, whole.slice(0, whole.indexOf('Only if you have run')), 'max_tokens');
+    await scanPasted(page);
+    await wholeReport(page);
+    await expect(page.locator('#aiSuggestions')).toContainText('Clear SQL and Python work');
+    await expect(page.locator('#aiRestNote')).toContainText(
+      'did not come through: how to add keywords, section rewrites, improvements to start with and cover letter points.',
+    );
+    await page.locator('#aiRestNote').scrollIntoViewIfNeeded();
+    await checkPage(page, 'results part of the AI reply missing');
+    const download = page.waitForEvent('download');
+    await page.locator('#downloadReportBtn').click();
+    expect(await (await download).failure()).toBeNull();
+  });
+
+  test('a reply with nothing usable gives the report without AI', async ({ page }) => {
+    for (const text of ['Sorry, I cannot help with that.', '', '{"summary": "Cut o', '```json']) {
+      await page.request.post('/__user-check/reset');
+      await reply(page, text);
+      await page.goto('/');
+      await page.evaluate(() => localStorage.clear());
+      await scanPasted(page);
+      await wholeReport(page);
+      await expect(page.locator('#aiRestNote')).toContainText('AI suggestions are not available right now');
+      await expect(page.locator('#aiCard')).toBeHidden();
+    }
+  });
+
+  test('a cut-off cover letter says its ending is missing; an empty one is an error', async ({ page, guard }) => {
+    guard.allowConsole.push(/status of 500/);
+    await scanPasted(page);
+    await reply(page, 'I build weekly dashboards. I also wrote a rep', 'max_tokens');
+    await page.locator('#generateCoverLetterBtn').click();
+    await expect(page.locator('#coverLetterBody')).toHaveText('I build weekly dashboards.');
+    await expect(page.locator('#coverLetterError')).toContainText('its ending is missing');
+    await checkPage(page, 'cover letter cut short');
+    await reply(page, '');
+    await page.locator('#generateCoverLetterBtn').click();
+    await expect(page.locator('#coverLetterError')).toContainText('Could not generate cover letter');
+    await expect(page.locator('#coverLetterOutput')).toBeHidden();
+  });
+
+  test('a failed rescan shows nothing from the last report', async ({ page, guard }) => {
+    guard.allowConsole.push(/Failed to load resource|Scan error/);
+    await scanPasted(page);
+    // Offline, scanning again without pressing "rescan" first.
+    await page.route('**/api/scan', (route) => route.abort());
+    await page.locator('#scanBtn').click();
+    await expect(page.locator('#errorMessage')).toContainText('We could not reach ResumeRadar');
+    await expect(page.locator('#results')).toBeHidden();
+  });
+});
+
 test.describe('Daily scan limit', () => {
   test('past 50 AI scans the report is whole and says why there is no AI advice', async ({ page }) => {
     for (let i = 0; i < 50; i++) {
@@ -413,9 +502,13 @@ test.describe('Clear scan history', () => {
       await page.locator('#resumeText').fill(fixtures.cv_text);
       await page.locator('#jobDescription').fill(fixtures.job_description);
       await page.locator('#scanBtn').click();
-      await expect(page.locator('#errorMessage')).toContainText('We could not reach ResumeRadar');
+      // The scan came back, so the message must not blame the visitor's connection (#143).
+      await expect(page.locator('#errorMessage')).toContainText('this page could not show the report');
+      await expect(page.locator('#errorMessage')).not.toContainText('connection');
+      await expect(page.locator('#results')).toBeHidden();
     };
-    // Replies with one field in the wrong shape, each of which stops the report part-way.
+    // The server no longer sends these shapes (see "Broken AI replies"), so they are
+    // put into its answer here: each one stops the page drawing the report part-way.
     for (odd of [{ strengths: 'Good with data' }, { keyword_suggestions: [null] }, { cover_letter_points: 'Knows SQL' }, { quick_wins: [null] }]) {
       await scanFails();
       expect(await saved(), `scans saved after ${JSON.stringify(odd)}`).toBe(0);
@@ -629,6 +722,26 @@ test.describe('Clinic mode', () => {
     await expect(page.locator('#results')).toBeVisible();
     await expect(page.locator('#aiNote')).toContainText('rule-based');
     await expect(page.locator('#fixList li').first()).toBeVisible();
+  });
+
+  test('a cut-off AI reply: both steps show what came through and name the rest', async ({ page }) => {
+    const cutOff = async (reply: object, at: string) => {
+      const text = JSON.stringify(reply);
+      await page.request.post('/__user-check/ai-reply', { data: { text: text.slice(0, text.indexOf(at)), stop_reason: 'max_tokens' } });
+    };
+    await enterClinic(page);
+    await page.locator('#jobDescription').fill(fixtures.job_description);
+    await page.locator('#resumeText').fill(fixtures.cv_text);
+    await cutOff(fixtures.fake_ai.scan, 'Mention stakeholders');
+    await page.locator('#scanBtn').click();
+    await expect(page.locator('#winsList')).toHaveText('Add Tableau if you have used it');
+    await expect(page.locator('#aiNote')).toContainText('did not come through: improvements to start with and cover letter points.');
+    await cutOff(fixtures.fake_ai.clinic_rewrite, 'Wrote SQL');
+    await page.locator('#rewriteBtn').click();
+    await expect(page.locator('#rewrite')).toContainText('Built Power BI dashboards');
+    await expect(page.locator('#rewriteStatus')).toContainText('missing from this version: experience, education.');
+    await expect(page.locator('#rewriteStatus')).toContainText('Check every line is true');
+    await checkPage(page, 'clinic cut-off reply');
   });
 
   test('the clinic is not linked from the public site', async ({ page }) => {

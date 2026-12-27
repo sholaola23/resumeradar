@@ -3727,7 +3727,7 @@ def clinic_scan():
             "ranked_fixes": ranked_fixes[:6],
             "ai_suggestions": {k: ai.get(k) for k in (
                 "summary", "strengths", "critical_improvements", "keyword_suggestions",
-                "quick_wins", "ai_powered", "api_error")},
+                "quick_wins", "ai_powered", "api_error", "partial_note")},
             # The CV text with identifiers removed, for the Canva-ready step.
             "resume_text": cv_text,
         })

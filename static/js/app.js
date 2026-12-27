@@ -474,7 +474,8 @@ document.addEventListener('DOMContentLoaded', () => {
         firedEvents.clear();
         trackEvent('scan_started');
 
-        // Show loading state
+        // Show loading state. The last report goes first, so a failed scan leaves none of it on screen.
+        resultsSection.style.display = 'none';
         setLoading(true);
 
         try {
@@ -532,7 +533,16 @@ document.addEventListener('DOMContentLoaded', () => {
             refreshScanCount();
 
             // Every scan includes the complete free report; signup is optional.
-            renderResults(data);
+            try {
+                renderResults(data);
+            } catch (err) {
+                // Not a connection fault: the scan came back, but the page could not draw it.
+                console.error('Scan error:', err);
+                trackEvent('scan_failed');
+                resultsSection.style.display = 'none';
+                setLoading(false);
+                showError('Your scan finished, but this page could not show the report. Please try again. Your text is still here.');
+            }
 
         } catch (err) {
             console.error('Scan error:', err);
@@ -1453,10 +1463,12 @@ Nice to Have
         const restNote = document.getElementById('aiRestNote');
         // Past the visitor's daily scan limit the server sends its own note.
         const limitNote = (aiResting && suggestions.limit_note) || '';
+        // Part of the AI reply could not be used: the server names what is missing.
+        const partialNote = (suggestions && suggestions.partial_note) || '';
         if (restNote) {
             restNote.dataset.defaultText = restNote.dataset.defaultText || restNote.textContent;
-            restNote.textContent = limitNote || restNote.dataset.defaultText;
-            restNote.hidden = !aiResting;
+            restNote.textContent = limitNote || partialNote || restNote.dataset.defaultText;
+            restNote.hidden = !aiResting && !partialNote;
         }
         const letterNote = document.getElementById('coverLetterAiNote');
         // The letter writer has its own limit, so it still works then.
@@ -2096,6 +2108,10 @@ Nice to Have
                 body.innerHTML = escapeHtml(data.cover_letter).replace(/\n\n/g, '</p><p>').replace(/\n/g, '<br>');
                 body.innerHTML = '<p>' + body.innerHTML + '</p>';
                 output.style.display = 'block';
+                if (data.note) {
+                    errorDiv.textContent = data.note;
+                    errorDiv.style.display = 'block';
+                }
 
                 // Copy handler
                 document.getElementById('copyCoverLetterFull').onclick = () => {
