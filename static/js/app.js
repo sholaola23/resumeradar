@@ -1487,7 +1487,7 @@ Nice to Have
         // Extract quick wins from AI suggestions
         let wins = [];
         if (suggestions.quick_wins && Array.isArray(suggestions.quick_wins)) {
-            wins = suggestions.quick_wins.slice(0, 5);
+            wins = suggestions.quick_wins;
         } else if (suggestions.critical_improvements && Array.isArray(suggestions.critical_improvements)) {
             wins = suggestions.critical_improvements.slice(0, 3);
         } else if (typeof suggestions === 'string') {

@@ -164,7 +164,7 @@
             if (f.suggestion) { item.appendChild(document.createTextNode(': ' + f.suggestion)); }
             fixes.appendChild(item);
         });
-        (ai.critical_improvements || []).slice(0, 2).forEach(function (c) {
+        (ai.critical_improvements || []).forEach(function (c) {
             if (c && c.suggestion) li(fixes, (c.section ? c.section + ': ' : '') + c.suggestion);
         });
 

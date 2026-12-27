@@ -556,6 +556,21 @@ class PaidUnusableReplyTests(Base):
                 app_module._ai_tool_response({'error': 'Claude is down'}, use='go')
                 release.assert_called_once_with('go')
 
+    def test_a_failed_call_counts_as_it_does_for_a_scan(self):
+        """A timeout may still be billed, so it keeps the go. A call Claude turned away gives it back."""
+        import app as app_module
+        import httpx
+        from anthropic import APIStatusError, APITimeoutError
+        request = httpx.Request('POST', 'https://example.com')
+        refused = APIStatusError('no', response=httpx.Response(400, request=request), body=None)
+        for name in TextToolTests.TOOLS:
+            for error, given_back in ((APITimeoutError(request), 0), (ConnectionError(), 0), (refused, 1)):
+                with patch.object(app_module.ai_ratelimit, 'release') as release, app_module.app.app_context(), \
+                        patch.object(ai_budget, 'billed_create', side_effect=error):
+                    response, status = app_module._ai_tool_response(self.ask(name, ''), use='go')
+                self.assertEqual((status, list(response.get_json())), (500, ['error']))
+                self.assertEqual(release.call_count, given_back, (name, error))
+
 
 class RewriteTests(Base):
     def test_clinic_names_the_missing_sections(self):
@@ -607,7 +622,7 @@ class RewriteTests(Base):
         fits = cv + 'x' * (ai_analyzer._REWRITE_CV_CHARS - len(cv))
         self.assertNotIn('note', ai_analyzer.generate_clinic_rewrite(fits, 'job'))
         note = ai_analyzer.generate_clinic_rewrite(fits + 'x', 'job')['note']
-        self.assertIn('Led the last team that fits.\u201d was read. Add the rest from your own CV.', note)
+        self.assertIn('the AI read nothing after \u201ca CV. Led the last team that fits\u201d. Add the rest from your own CV.', note)
 
     def test_builder_keeps_the_persons_own_words_for_a_broken_section(self):
         for wrong in ([], [None], 'text', None):

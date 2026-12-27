@@ -15,6 +15,7 @@ from backend.keyword_engine import display_keyword
 from backend import ai_budget
 from backend import ai_metrics
 from backend import ai_ratelimit
+from backend import ai_input
 from backend import ai_reply
 from backend.ai_reply import OPTIONAL, REQUIRED
 from backend.score_format import whole_percent
@@ -102,19 +103,6 @@ def make_client(api_key):
     return Anthropic(api_key=api_key, timeout=60.0, max_retries=0)
 
 
-def _safe_truncate(text, max_chars):
-    """Truncate text at a sentence boundary to avoid mid-sentence cuts."""
-    if len(text) <= max_chars:
-        return text
-    # Look for last sentence-ending punctuation before the limit
-    truncated = text[:max_chars]
-    for end in ('.', '\n', ';', ')'):
-        pos = truncated.rfind(end)
-        if pos > max_chars * 0.7:  # don't cut too aggressively
-            return truncated[:pos + 1]
-    return truncated
-
-
 def _recommendation_context(results):
     missing = results.get('missing_keywords', {})
     if 'priority_recommendations' not in results:
@@ -161,34 +149,39 @@ def _scan_limit_note():
             "Scan again tomorrow if you want AI advice too.")
 
 
-def _partial_note(missing, part_names):
-    """Shown on the results page when part of the AI reply could not be used.
-    Empty when the page never shows the parts that are missing."""
+def _partial_note(missing, part_names, unread):
+    """Shown on the results page when part of the AI reply could not be used,
+    or Claude was not sent all of the text (unread says what). Empty when the
+    page never shows the parts that are missing."""
     names = [part_names[field] for field in missing if field in part_names]
     if not names:
-        return ""
+        return unread
     parts = names[0] if len(names) == 1 else f"{', '.join(names[:-1])} and {names[-1]}"
-    return (f"Some of the AI advice for this scan did not come through: {parts}. "
-            "Everything else in this report is complete. For the full advice, scan your CV again.")
+    rest = unread or "Everything else in this report is complete."
+    return f"Some of the AI advice for this scan did not come through: {parts}. {rest} For the full advice, scan your CV again."
 
 
-def _scan_suggestions(message, keyword_results, clinic=False):
+def _scan_suggestions(message, keyword_results, clinic, sent):
     """(suggestions, whole) from Claude's reply to a scan. Always a full set
     of fields in the right shape. Without any usable advice list the visitor
-    gets the rule-based suggestions, and whole is False."""
+    gets the rule-based suggestions, and whole is False. sent: the
+    ai_input.PromptText Claude was given."""
     found, missing = ai_reply.read_json(message, _SCAN_SCHEMA)
+    has_advice = any(found[field] for field in _ADVICE_LISTS)
+    unread = sent.note("The keyword results cover all of it.")
     suggestions = _get_fallback_suggestions(keyword_results)
     for field in ("summary", "cover_letter_points"):
-        if found[field]:
+        # The rule-based report has no place for the note on what was not read.
+        if found[field] and (has_advice or not unread):
             suggestions[field] = found[field]
     if missing:
         # Field names are ours. The reply is written from the user's CV, so
         # its text must never reach the logs.
         print(f"AI reply could not be parsed in full (missing or cut short: {', '.join(missing)})")
-    if not any(found[field] for field in _ADVICE_LISTS):
+    if not has_advice:
         suggestions["api_error"] = "AI analysis temporarily unavailable. Showing rule-based suggestions."
         return suggestions, False
-    note = _partial_note(missing, _CLINIC_PART_NAMES if clinic else _PART_NAMES)
+    note = _partial_note(missing, _CLINIC_PART_NAMES if clinic else _PART_NAMES, unread)
     if note:
         suggestions["partial_note"] = note
     for field in _ADVICE_LISTS:
@@ -272,27 +265,28 @@ def get_ai_suggestions(resume_text, job_description, keyword_results, clinic=Fal
         from datetime import datetime
         today = datetime.now().strftime('%B %Y')
 
+        sent = ai_input.PromptText()
         prompt = f"""You are an expert career coach and ATS (Applicant Tracking System) optimization specialist.
 Today's date is {today}. Any dates from 2025 or earlier are in the PAST, not the future. Do NOT flag past dates as fake or future-dated.
 
 Analyze this resume against the job description and provide specific, actionable suggestions.
 
 RESUME:
-{_safe_truncate(resume_text, 6000)}
+{sent.cv(resume_text, 6000)}
 
 JOB DESCRIPTION:
-{_safe_truncate(job_description, 3000)}
+{sent.job(job_description, 3000)}
 
 KEYWORD ANALYSIS RESULTS:
 - Custom keyword coverage estimate: {match_score}
-- Missing Technical Skills: {', '.join(missing_technical[:15]) if missing_technical else 'None'}
-- Missing Soft Skills: {', '.join(missing_soft[:10]) if missing_soft else 'None'}
-- Missing Certifications: {', '.join(missing_certs[:5]) if missing_certs else 'None'}
+- Missing Technical Skills: {', '.join(ai_input.first(missing_technical, 15)) if missing_technical else 'None'}
+- Missing Soft Skills: {', '.join(ai_input.first(missing_soft, 10)) if missing_soft else 'None'}
+- Missing Certifications: {', '.join(ai_input.first(missing_certs, 5)) if missing_certs else 'None'}
 
 SCORE RULE: {score_rule} This is not an employer score or a prediction of suitability, ranking, or interviews. Never infer missing experience from missing wording alone.
 PRIORITIZED REQUIREMENTS: {json.dumps(_prompt_priorities(priorities))}
 Use these source-grounded priorities instead of alphabetically choosing tools. Respect required versus preferred criteria and alternative tools. Do not recommend a missing alternative when an accepted tool is already demonstrated.
-EXCLUDED TERMS: {json.dumps(excluded_terms[:_PROMPT_EXCLUDED_TERMS])}. These are satisfied alternatives or lack actionable requirement evidence. Do not describe them as required gaps anywhere, including the summary, quick wins, or keyword suggestions.
+EXCLUDED TERMS: {json.dumps(ai_input.first(excluded_terms, _PROMPT_EXCLUDED_TERMS))}. These are satisfied alternatives or lack actionable requirement evidence. Do not describe them as required gaps anywhere, including the summary, quick wins, or keyword suggestions.
 WORDING: Call the document a "CV", not a "resume", and use UK spelling. Write tool and product names with their usual capitalisation (CDN, PostgreSQL).
 TRUTHFULNESS: Never add skills, metrics, or years of experience. Ask the user to supply real evidence; any suggested claim must be conditional on their actual experience. Do not suggest "seniority framing" to conceal an experience shortfall.{role_line}
 
@@ -356,7 +350,7 @@ Limit: max 3 strengths, max 3 critical_improvements, max 4 keyword_suggestions, 
                 fallback["unbilled"] = True
             return fallback
 
-        suggestions, whole = _scan_suggestions(message, keyword_results, clinic)
+        suggestions, whole = _scan_suggestions(message, keyword_results, clinic, sent)
         # Only a complete answer is reused; any other is retried next time.
         if whole and not clinic:
             ai_cache.cache_set(SCAN_CACHE_TOOL, suggestions, *cache_inputs)
@@ -442,6 +436,12 @@ def _letter_body(text):
     return re.sub(r"\n{3,}", "\n\n", "\n".join(kept)).strip()
 
 
+def _failed_call(message, error):
+    """The answer when a request to Claude failed. A timeout or dropped
+    connection may still be billed, so it keeps the visitor's daily go."""
+    return {"error": message} if ai_budget.turned_away_unbilled(error) else {"error": message, BILLED: True}
+
+
 def generate_cover_letter(resume_text, job_description):
     """
     Generate a tailored cover letter using resume + job description.
@@ -471,6 +471,7 @@ def generate_cover_letter(resume_text, job_description):
         from datetime import datetime
         today = datetime.now().strftime('%B %d, %Y')
 
+        sent = ai_input.PromptText()
         prompt = f"""You are an expert career coach writing a professional cover letter.
 
 Using the resume and job description below, write a compelling 3-4 paragraph cover letter that:
@@ -481,10 +482,10 @@ Using the resume and job description below, write a compelling 3-4 paragraph cov
 5. Uses a professional but warm tone
 
 RESUME:
-{_safe_truncate(resume_text, 6000)}
+{sent.cv(resume_text, 6000)}
 
 JOB DESCRIPTION:
-{_safe_truncate(job_description, 3000)}
+{sent.job(job_description, 3000)}
 
 Today's date: {today}
 
@@ -522,18 +523,21 @@ Write the cover letter body now:"""
             ai_metrics.record_error(tool)
             return {"error": "Could not generate cover letter. Please try again.", BILLED: True}
 
+        notes = [sent.note("Add anything important that the letter leaves out.")]
+        if not whole:
+            notes.insert(0, "This draft was cut short, so its ending is missing. Finish it yourself or write a new one.")
         result = {"cover_letter": cover_letter}
+        if any(notes):
+            result["note"] = " ".join(filter(None, notes))
         if whole:
             ai_cache.cache_set(tool, result, resume_text, job_description)
-        else:
-            result["note"] = "This draft was cut short, so its ending is missing. Finish it yourself or write a new one."
 
         return result
 
     except Exception as e:
         ai_metrics.record_error(tool)
         print(f"Cover letter generation error: {log_safe.describe(e)}")
-        return {"error": "Could not generate cover letter. Please try again."}
+        return _failed_call("Could not generate cover letter. Please try again.", e)
 
 
 def enhance_bullet_point(bullet_text, job_context=None):
@@ -606,7 +610,7 @@ Rewritten bullet:"""
     except Exception as e:
         ai_metrics.record_error(tool)
         print(f"Bullet enhance error: {log_safe.describe(e)}")
-        return {"error": "Could not enhance bullet point. Please try again."}
+        return _failed_call("Could not enhance bullet point. Please try again.", e)
 
 
 def generate_resume_summary(resume_text, job_description):
@@ -633,13 +637,14 @@ def generate_resume_summary(resume_text, job_description):
     try:
         client = make_client(api_key)
 
+        sent = ai_input.PromptText()
         prompt = f"""You are a resume writing expert. Write a professional summary paragraph for the top of a resume.
 
 RESUME CONTENT:
-{_safe_truncate(resume_text, 4000)}
+{sent.cv(resume_text, 4000)}
 
 TARGET JOB:
-{_safe_truncate(job_description, 2000)}
+{sent.job(job_description, 2000)}
 
 Rules:
 - Write 3-4 sentences (50-80 words)
@@ -671,6 +676,8 @@ Professional Summary:"""
             ai_metrics.record_error(tool)
             return {"error": "Could not generate summary. Please try again.", BILLED: True}
         result = {"summary": summary}
+        if sent.note():
+            result["note"] = sent.note()
         ai_cache.cache_set(tool, result, resume_text, job_description)
 
         return result
@@ -678,7 +685,7 @@ Professional Summary:"""
     except Exception as e:
         ai_metrics.record_error(tool)
         print(f"Summary generation error: {log_safe.describe(e)}")
-        return {"error": "Could not generate summary. Please try again."}
+        return _failed_call("Could not generate summary. Please try again.", e)
 
 
 CLINIC_REWRITE_UNAVAILABLE = "The Canva-ready version isn't available right now. Please try again in a few minutes."
@@ -722,11 +729,11 @@ def _clean_rewrite(data):
     return (out if any(out.values()) else None), [name for name in out if out[name] != full[name]], left_out
 
 
-def _rewrite_note(missing, trimmed, left_out, last_read):
+def _rewrite_note(missing, trimmed, left_out, sent):
     """What a Canva-ready version leaves out, or "" when it is complete.
 
-    left_out: headings of jobs past the limit. last_read: where Claude's copy
-    of a long CV stopped, or "" when it was sent whole.
+    left_out: headings of jobs past the limit. sent: the ai_input.PromptText
+    Claude was given.
     """
     notes = []
     names = [name for name in (*_REWRITE_SCHEMA, ai_reply.OTHER) if name in missing or name in trimmed]
@@ -736,10 +743,8 @@ def _rewrite_note(missing, trimmed, left_out, last_read):
                      f"Add it from your own CV{'' if trimmed else ', or try again'}.")
     if left_out:
         notes.append(f"There was no room for: {'; '.join(left_out)}. Add this from your own CV.")
-    if last_read:
-        notes.append(f"Your CV is long, so nothing after \u201c{last_read}\u201d was read. "
-                     "Add the rest from your own CV.")
-    return " ".join(notes)
+    notes.append(sent.note("Add the rest from your own CV." if "Your CV" in sent.left_out else ""))
+    return " ".join(filter(None, notes))
 
 
 def generate_clinic_rewrite(resume_text, job_description, role=None):
@@ -760,14 +765,14 @@ def generate_clinic_rewrite(resume_text, job_description, role=None):
         model = MODEL_FREE_ECONOMY
     role_line = f"The user is aiming for this kind of role: {role}.\n" if role else ""
 
-    cv_sent = _safe_truncate(resume_text, _REWRITE_CV_CHARS)
+    sent = ai_input.PromptText()
     prompt = f"""You are helping a job seeker lay out their CV for one job, so they can paste each section into a CV design template.
 
 CV:
-{cv_sent}
+{sent.cv(resume_text, _REWRITE_CV_CHARS)}
 
 JOB ADVERT:
-{_safe_truncate(job_description, 3000)}
+{sent.job(job_description, 3000)}
 
 {role_line}RULES:
 - Use ONLY facts that are in the CV. Never add experience, employers, dates, qualifications, skills, tools, numbers or results that the CV does not state.
@@ -801,8 +806,7 @@ Respond with ONLY valid JSON, no other text:
             print(f"Clinic rewrite could not be parsed in full (missing or cut short: {', '.join(missing)})")
         if sections is None:
             return {"error": CLINIC_REWRITE_UNAVAILABLE}
-        last_read = "" if cv_sent == resume_text else " ".join(cv_sent.split()[-8:])[-80:]
-        note = _rewrite_note(missing, trimmed, left_out, last_read)
+        note = _rewrite_note(missing, trimmed, left_out, sent)
         return {"sections": sections, "note": note} if note else {"sections": sections}
     except Exception as e:
         print(f"Clinic rewrite error: {log_safe.describe(e)}")

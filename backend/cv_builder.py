@@ -5,10 +5,10 @@ Follows same pattern as ai_analyzer.py.
 """
 
 import os
-import json
 import re
 from difflib import SequenceMatcher
 
+from backend import ai_input
 from backend import ai_budget
 from backend import ai_metrics
 from backend import ai_reply
@@ -499,21 +499,22 @@ def polish_cv_sections(cv_data, tier="standard"):
         from datetime import datetime
         today = datetime.now().strftime('%B %Y')
 
+        sent = ai_input.PromptText()
         prompt = f"""You are an expert ATS resume writer. Today's date is {today}.
 
 Polish and optimize this CV for ATS systems, tailored to the target job description.
 
 TARGET JOB DESCRIPTION:
-{target_jd[:3000]}
+{sent.job(target_jd, 3000)}
 
 CURRENT CV DATA:
 Name: {personal.get('full_name', '')}
 Summary: {summary}
-Experience: {json.dumps(experience[:5], indent=2)[:3500]}
-Education: {json.dumps(education[:3], indent=2)[:500]}
-Skills: {', '.join(skills[:30])}
-Projects: {json.dumps(projects[:5], indent=2)[:1000]}
-Certifications: {json.dumps(certifications[:5], indent=2)[:500]}
+Experience: {sent.section("experience", experience, 5, 3500)}
+Education: {sent.section("education", education, 3, 500)}
+Skills: {sent.section("skills", skills, 30)}
+Projects: {sent.section("projects", projects, 5, 1000)}
+Certifications: {sent.section("certifications", certifications, 5, 500)}
 
 STRICT RULES — YOU MUST FOLLOW ALL OF THESE:
 1. NEVER add skills the person did not list. Only return the skills they provided. Do not insert generic claims such as leadership, communication, or problem-solving without explicit support in their input.
@@ -624,7 +625,7 @@ CRITICAL: Same number of experience and education entries as input. Do NOT inven
             "skills": polished_or_original("skills", skills),
             "projects": polished_or_original("projects", projects),
             "certifications": polished_or_original("certifications", certifications),
-            "smart_suggestions": polished["smart_suggestions"] or [],
+            "smart_suggestions": [*filter(None, [sent.note()]), *(polished["smart_suggestions"] or [])],
             # Keep backward compat: the frontend checks both fields
             "suggested_additions": [],
             "ai_polished": True,
@@ -672,12 +673,13 @@ def extract_and_polish(resume_text, job_description, scan_keywords=None, tier="s
             matched = scan_keywords.get("matched", [])
             missing = scan_keywords.get("missing", [])
             if matched:
-                keyword_context += f"\nKEYWORDS ALREADY IN RESUME: {', '.join(matched[:20])}"
+                keyword_context += f"\nKEYWORDS ALREADY IN RESUME: {', '.join(ai_input.first(matched, 20))}"
             if missing:
-                keyword_context += f"\nKEYWORDS MISSING FROM RESUME (weave these in naturally where truthful): {', '.join(missing[:20])}"
+                keyword_context += f"\nKEYWORDS MISSING FROM RESUME (weave these in naturally where truthful): {', '.join(ai_input.first(missing, 20))}"
 
         # Smart truncation: preserves education/cert sections even in long resumes
-        truncated_resume = _smart_truncate_resume(resume_text)
+        sent = ai_input.PromptText()
+        truncated_resume = sent.cv_without_middle(resume_text, _smart_truncate_resume(resume_text))
 
         prompt = f"""You are an expert ATS resume writer. Today is {today}.
 
@@ -687,7 +689,7 @@ I will give you a raw resume text and a target job description. Your job is to:
 3. Return clean, structured JSON
 
 TARGET JOB DESCRIPTION:
-{job_description[:3000]}
+{sent.job(job_description, 3000)}
 {keyword_context}
 
 IMPORTANT — SECTION HEADING RECOGNITION:
@@ -803,7 +805,8 @@ Respond with ONLY valid JSON:
             if result[field] is None:
                 result[field] = ai_reply.blank(spec)
         result["ai_polished"] = True
-        result["smart_suggestions"] = _canonicalize_suggestion_terms(result["smart_suggestions"], job_description)
+        result["smart_suggestions"] = [*filter(None, [sent.note()]),
+                                       *_canonicalize_suggestion_terms(result["smart_suggestions"], job_description)]
 
         # --- Post-extraction safety net ---
         # 1. Deterministic fallback: merge missing education/certs

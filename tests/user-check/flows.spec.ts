@@ -220,6 +220,28 @@ test.describe('Broken AI replies', () => {
     expect(await (await download).failure()).toBeNull();
   });
 
+  test('a long CV and job advert: the page, the copied report and the letter say where reading stopped', async ({ page }) => {
+    await page.goto('/');
+    await page.locator('#jobDescription').fill(fixtures.job_description + '\nYou will keep the stock records up to date.'.repeat(80));
+    await page.locator('.tab-btn[data-tab="paste"]').click();
+    await page.locator('#resumeText').fill(fixtures.cv_text + '\nKept weekly stock records for the shop.'.repeat(200));
+    await page.locator('#scanBtn').click();
+    await expectScanResults(page);
+    const cv = /Your CV is long, so the AI read nothing after “.+stock records for the shop”\./;
+    const job = /The job description is long, so the AI read nothing after “.+stock records up to date”\./;
+    for (const said of [cv, job, /The keyword results cover all of it\./]) await expect(page.locator('#aiRestNote')).toHaveText(said);
+    await expect(page.locator('#aiSuggestions')).toContainText('Clear SQL and Python work');
+    await page.locator('#aiRestNote').scrollIntoViewIfNeeded();
+    await checkPage(page, 'results long CV');
+    await page.locator('#copyReportBtn').click();
+    await expect(page.locator('#toastMessage')).toContainText('Report copied');
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toMatch(cv);
+    await page.locator('#generateCoverLetterBtn').click();
+    await expect(page.locator('#coverLetterBody')).not.toBeEmpty();
+    for (const said of [cv, job]) await expect(page.locator('#coverLetterError')).toHaveText(said);
+    await checkPage(page, 'cover letter long CV');
+  });
+
   test('a reply with nothing usable gives the report without AI', async ({ page }) => {
     for (const text of ['Sorry, I cannot help with that.', '', '{"summary": "Cut o', '```json']) {
       await page.request.post('/__user-check/reset');
@@ -769,12 +791,14 @@ test.describe('Clinic mode', () => {
     const [job] = fixtures.fake_ai.clinic_rewrite.experience;
     const experience = Array.from({ length: 10 }, (_, i) => ({ ...job, heading: `Analyst ${i + 1}, Example Ltd` }));
     await page.locator('#resumeText').fill(fixtures.cv_text + '\nKept weekly stock records for the shop.'.repeat(200));
+    await page.request.post('/__user-check/ai-reply', { data: { text: JSON.stringify(fixtures.fake_ai.scan), stop_reason: 'end_turn' } });
     await page.locator('#scanBtn').click();
     await expect(page.locator('#rewriteBtn')).toBeEnabled();
+    await expect(page.locator('#aiNote')).toHaveText(/Your CV is long, so the AI read nothing after “.+stock records for the shop”\./);
     await page.request.post('/__user-check/ai-reply', { data: { text: JSON.stringify({ ...fixtures.fake_ai.clinic_rewrite, experience }), stop_reason: 'end_turn' } });
     await page.locator('#rewriteBtn').click();
     await expect(page.locator('#rewriteStatus')).toContainText('There was no room for: Analyst 9, Example Ltd; Analyst 10, Example Ltd.');
-    await expect(page.locator('#rewriteStatus')).toContainText('stock records for the shop.” was read.');
+    await expect(page.locator('#rewriteStatus')).toContainText('stock records for the shop”.');
     await page.locator('#rewriteStatus').scrollIntoViewIfNeeded();
     await checkPage(page, 'clinic jobs left out');
   });
