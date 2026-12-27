@@ -421,11 +421,13 @@ document.addEventListener('DOMContentLoaded', () => {
         const ext = '.' + file.name.split('.').pop().toLowerCase();
 
         if (!allowedTypes.includes(file.type) && !allowedExtensions.includes(ext)) {
+            resumeFile.value = ''; // or the Scan button would still send it
             showUploadError('Please upload a PDF or DOCX file.');
             return;
         }
 
         if (file.size > 5 * 1024 * 1024) {
+            resumeFile.value = '';
             showUploadError('File too large. Maximum size is 5MB.');
             return;
         }

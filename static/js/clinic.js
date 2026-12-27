@@ -115,6 +115,14 @@
     }
 
     // ---- Scan ----
+    $('resumeFile').addEventListener('change', function () {
+        var file = this.files[0];
+        var tooLarge = !!file && file.size > 5 * 1024 * 1024;
+        if (tooLarge) this.value = '';
+        text($('fileError'), tooLarge ? 'File too large. Maximum size is 5MB.' : '');
+        show($('fileError'), tooLarge);
+    });
+
     var last = null;
     function scan() {
         var jd = $('jobDescription').value.trim();
@@ -128,7 +136,7 @@
         form.append('role', role ? role.value : '');
         if (file) form.append('resume_file', file); else form.append('resume_text', cv);
 
-        show($('scanError'), false); show($('results'), false);
+        show($('scanError'), false); show($('fileError'), false); show($('results'), false);
         $('scanBtn').disabled = true;
         progress(true, 'Checking your CV…');
         send('/api/clinic/scan', { method: 'POST', body: form },

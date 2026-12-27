@@ -57,6 +57,58 @@ test.describe('Scan with a CV and a job description', () => {
   });
 });
 
+test.describe('CV file too large', () => {
+  const pdf = (size: number) => ({ name: 'big_cv.pdf', mimeType: 'application/pdf', buffer: Buffer.alloc(size, 'x') });
+  const LIMIT = 5 * 1024 * 1024;
+
+  for (const [label, file, message] of [
+    ['a file over 5 MB', pdf(LIMIT + 1), 'File too large. Maximum size is 5MB.'],
+    ['a file of the wrong type', { ...pdf(10), name: 'cv.txt', mimeType: 'text/plain' }, 'Please upload a PDF or DOCX file.'],
+  ] as const) {
+    test(`home page: ${label} is refused and never sent`, async ({ page }) => {
+      const sent: string[] = [];
+      page.on('request', (r) => { if (r.url().endsWith('/api/scan')) sent.push(r.url()); });
+      await page.goto('/');
+      await page.locator('#jobDescription').fill(fixtures.job_description);
+      await page.locator('#resumeFile').setInputFiles(file);
+      await expect(page.locator('#uploadError')).toHaveText(message);
+      await checkPage(page, `home ${label}`);
+      await page.locator('#scanBtn').click();
+      await expect(page.locator('#uploadError')).toContainText('Please upload your CV');
+      expect(sent).toEqual([]);
+    });
+  }
+
+  test('home page: a file of exactly 5 MB gets the reason from the server', async ({ page, guard }) => {
+    guard.allowConsole.push(/status of 413/);
+    await page.goto('/');
+    await page.locator('#jobDescription').fill(fixtures.job_description);
+    await page.locator('#resumeFile').setInputFiles(pdf(LIMIT));
+    await page.locator('#scanBtn').click();
+    await expect(page.locator('#errorMessage')).toHaveText('Your CV is too large. The maximum size is 5MB.');
+    await checkPage(page, 'home exactly 5 MB');
+  });
+
+  test('clinic page: a large file is refused beside the file box, or by the server', async ({ page, guard }) => {
+    guard.allowConsole.push(/status of 413/);
+    await page.goto('/clinic');
+    await page.locator('#clinicCode').fill(fixtures.clinic_code);
+    await page.locator('#codeBtn').click();
+    await page.locator('#jobDescription').fill(fixtures.job_description);
+    await page.locator('#resumeFile').setInputFiles(pdf(LIMIT + 1));
+    await expect(page.locator('#fileError')).toHaveText('File too large. Maximum size is 5MB.');
+    await expect(page.locator('#resumeFile')).toHaveValue('');
+    await page.locator('#fileError').scrollIntoViewIfNeeded();
+    await checkPage(page, 'clinic file over 5 MB');
+    await page.locator('#resumeFile').setInputFiles(pdf(LIMIT));
+    await expect(page.locator('#fileError')).toBeHidden();
+    await page.locator('#scanBtn').click();
+    await expect(page.locator('#scanErrorText')).toHaveText('Your CV is too large. The maximum size is 5MB.');
+    await expect(page.locator('#retryBtn')).toBeHidden(); // the same file can't work
+    await checkPage(page, 'clinic exactly 5 MB');
+  });
+});
+
 // The scan must be fully useful when AI is not: the daily budget is spent,
 // or Claude fails (outage, timeout, missing key). AI advice is an extra.
 for (const [state, label] of [

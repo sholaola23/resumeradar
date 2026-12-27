@@ -48,7 +48,8 @@
             <p class="hint" id="cvHint">Paste the text, or choose a PDF or Word file instead.</p>
             <textarea id="resumeText" rows="6" maxlength="{{ max_cv }}" aria-describedby="cvHint"></textarea>
             <label class="file" for="resumeFile">Or choose a file (PDF or DOCX, up to 5 MB)</label>
-            <input id="resumeFile" type="file" accept=".pdf,.docx">
+            <input id="resumeFile" type="file" accept=".pdf,.docx" aria-describedby="fileError">
+            <p class="error" id="fileError" role="alert" hidden></p>
 
             <button type="submit" id="scanBtn" class="primary">Check my CV</button>
             <p class="hint">Up to {{ daily_scans }} checks a day on each device.</p>
@@ -142,6 +143,6 @@ JOB ADVERT:
     </details>
     <p class="hint foot">The score is a keyword match estimate against this advert, not an employer's score. It can't promise an interview.</p>
 </main>
-<script src="/static/js/clinic.js?v=4"></script>
+<script src="/static/js/clinic.js?v=8"></script>
 </body>
 </html>

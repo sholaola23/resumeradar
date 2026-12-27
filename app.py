@@ -22,6 +22,7 @@ from flask import Flask, request, jsonify, render_template, send_from_directory,
 from flask_cors import CORS
 from flask_limiter import Limiter
 from dotenv import load_dotenv
+from werkzeug.exceptions import RequestEntityTooLarge
 from werkzeug.middleware.proxy_fix import ProxyFix
 
 from backend import log_safe
@@ -339,6 +340,8 @@ MAX_JOB_DESCRIPTION_CHARS = 20_000
 MAX_RESUME_CHARS = 50_000
 JOB_DESCRIPTION_TOO_LONG_MESSAGE = f"The job description is too long. Please paste just the job advert (up to {MAX_JOB_DESCRIPTION_CHARS:,} characters)."
 RESUME_TEXT_TOO_LONG_MESSAGE = f"Your CV text is too long. Please paste just your CV (up to {MAX_RESUME_CHARS:,} characters)."
+TOO_MUCH_TEXT_MESSAGE = (f"That is too much text. Please paste just your CV (up to {MAX_RESUME_CHARS:,} characters) "
+                         f"and the job advert (up to {MAX_JOB_DESCRIPTION_CHARS:,} characters).")
 
 
 def allowed_file(filename):
@@ -382,6 +385,16 @@ def _cv_builder_disabled():
             or (path.startswith('/static/')
                 and posixpath.basename(posixpath.normpath(path)) in ('builder.js', 'builder.css'))):
         abort(404)
+
+
+@app.before_request
+def _refuse_too_large():
+    """Refuse an over-limit request before any route runs. Flask only notices
+    when a route first reads the body, where the route's own `except Exception`
+    can turn the refusal into "Something went wrong"."""
+    if (request.content_length or 0) > MAX_CONTENT_LENGTH:
+        abort(413)
+
 
 @app.context_processor
 def _site_copy():
@@ -746,6 +759,8 @@ def scan_resume():
 
         return jsonify(response)
 
+    except RequestEntityTooLarge:
+        raise  # too_large() says what the limit is
     except Exception as e:
         print(f"Scan error: {log_safe.describe(e)}")
         return jsonify({"error": "Something went wrong during the analysis. Please try again."}), 500
@@ -775,8 +790,9 @@ def generate_cover_letter_endpoint():
     Bundle users bypass daily limit but are still subject to burst limiter.
     """
     try:
-        data = request.get_json()
-        if not data:
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict) or not all(
+                isinstance(data.get(name) or '', str) for name in ('resume_text', 'job_description', 'bundle_token')):
             return jsonify({"error": "Invalid request."}), 400
 
         resume_text = (data.get('resume_text') or '').strip()
@@ -828,6 +844,8 @@ def generate_cover_letter_endpoint():
 
         return _ai_tool_response(generate_cover_letter(resume_text, job_description), use)
 
+    except RequestEntityTooLarge:
+        raise  # too_large() says what the limit is
     except Exception as e:
         print(f"Cover letter endpoint error: {log_safe.describe(e)}")
         return jsonify({"error": "Something went wrong. Please try again."}), 500
@@ -1723,6 +1741,8 @@ def build_generate_from_upload():
             "storage": "client",
         })
 
+    except RequestEntityTooLarge:
+        raise  # too_large() says what the limit is
     except Exception as e:
         print(f"CV Builder upload-generate error: {log_safe.describe(e)}")
         return jsonify({"error": "Something went wrong. Please try again."}), 500
@@ -3681,6 +3701,8 @@ def clinic_scan():
             # The CV text with identifiers removed, for the Canva-ready step.
             "resume_text": cv_text,
         })
+    except RequestEntityTooLarge:
+        raise  # too_large() says what the limit is
     except Exception as e:
         print(f"Clinic scan error: {log_safe.describe(e)}")
         return _clinic_json({"error": "Something went wrong. Please try again."}, 500)
@@ -4000,7 +4022,12 @@ def ratelimit_handler(e):
 
 @app.errorhandler(413)
 def too_large(e):
-    return jsonify({"error": "File too large. Maximum size is 5MB."}), 413
+    # Werkzeug also answers 413 for a pasted text field over 500 KB in a
+    # request that is within the 5 MB limit. No upload route takes JSON.
+    within_limit = request.content_length is not None and request.content_length <= MAX_CONTENT_LENGTH
+    if within_limit or request.is_json:
+        return jsonify({"error": TOO_MUCH_TEXT_MESSAGE}), 413
+    return jsonify({"error": "Your CV is too large. The maximum size is 5MB."}), 413
 
 
 @app.errorhandler(404)
