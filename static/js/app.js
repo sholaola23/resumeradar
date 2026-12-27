@@ -67,20 +67,27 @@ document.addEventListener('DOMContentLoaded', () => {
     // ============================================================
     // SUBSCRIBER STATE — localStorage (persists across sessions)
     // ============================================================
-    // One-time migration from sessionStorage to localStorage
-    if (sessionStorage.getItem('resumeradar_subscribed') === 'true') {
-        localStorage.setItem('resumeradar_subscribed', 'true');
-        sessionStorage.removeItem('resumeradar_subscribed');
+    // Any use of storage throws when the browser blocks site data. An error out
+    // here would stop the whole script, so each one is caught (#139).
+    function markSubscribed() {
+        try {
+            localStorage.setItem('resumeradar_subscribed', 'true');
+            sessionStorage.removeItem('resumeradar_subscribed');
+        } catch (e) { /* not remembered; signing up still works */ }
     }
 
     function isSubscribed() {
-        return localStorage.getItem('resumeradar_subscribed') === 'true';
+        try {
+            return localStorage.getItem('resumeradar_subscribed') === 'true';
+        } catch (e) {
+            return false;
+        }
     }
 
-    function markSubscribed() {
-        localStorage.setItem('resumeradar_subscribed', 'true');
-        sessionStorage.removeItem('resumeradar_subscribed');
-    }
+    // One-time migration from sessionStorage to localStorage
+    try {
+        if (sessionStorage.getItem('resumeradar_subscribed') === 'true') markSubscribed();
+    } catch (e) { /* storage blocked: nothing to move */ }
 
     function gateSkipped() {
         try {
@@ -1356,7 +1363,11 @@ Nice to Have
     let lastFixData = null;
 
     function careerModeOn() {
-        try { return sessionStorage.getItem(CAREER_MODE_KEY) === 'on'; } catch (e) { return false; }
+        try {
+            return sessionStorage.getItem(CAREER_MODE_KEY) === 'on';
+        } catch (e) {
+            return document.getElementById('careerMode').checked; // site data blocked: go by the tick box
+        }
     }
 
     // One fix from the server's ranked list (or an older priority item) as a list item.

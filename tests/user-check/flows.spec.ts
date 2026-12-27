@@ -640,3 +640,116 @@ test.describe('Clinic mode', () => {
     expect(res.headers()['x-robots-tag']).toBe('noindex, nofollow');
   });
 });
+
+// A browser that blocks all site data throws on any use of localStorage or
+// sessionStorage, and anything can stop a script loading. Neither may put
+// what someone typed into a web address, which request logs keep (#139).
+test.describe('Private when the browser blocks things', () => {
+  const MARKER = 'PRIVATE-MARKER-139';
+
+  // Press a submit button and wait for the browser's own page load.
+  async function submitWithoutScript(page: import('@playwright/test').Page, button: string) {
+    const load = page.waitForRequest((r) => r.isNavigationRequest());
+    await page.locator(button).click();
+    await load;
+    await page.waitForLoadState();
+  }
+
+  // Everything a request can carry: address, referring address and body.
+  function recordRequests(page: import('@playwright/test').Page) {
+    const seen: string[] = [];
+    page.on('request', (r) => seen.push(`${r.method()} ${r.url()} ${r.headers()['referer'] ?? ''} ${r.postData() ?? ''}`));
+    return seen;
+  }
+
+  test('with site data blocked, a scan works and saves no history', async ({ page }) => {
+    await page.addInitScript(() => {
+      for (const name of ['localStorage', 'sessionStorage']) {
+        Object.defineProperty(window, name, {
+          get() {
+            throw new DOMException(`Failed to read the '${name}' property from 'Window'`, 'SecurityError');
+          },
+        });
+      }
+    });
+    await scanPasted(page);
+    expect(new URL(page.url()).search).toBe('');
+    // The career-changer tick box and newsletter sign-up use storage too.
+    await page.locator('#careerMode').check();
+    await expect(page.locator('#careerStatus')).not.toBeEmpty();
+    await expect(page.locator('#careerMode')).toBeChecked();
+    await page.locator('#inlineGateFirstName').fill('Sam');
+    await page.locator('#inlineGateEmail').fill('blocked.storage@example.com');
+    await page.locator('.inline-gate-btn').click();
+    await expect(page.locator('#toastMessage')).toContainText('Subscribed');
+    // A second scan: still nothing saved, so no history card.
+    await page.locator('#rescanUpdatedBtn').click();
+    await page.locator('#scanBtn').click();
+    await expectScanResults(page);
+    await expect(page.locator('#scanHistoryCard')).toBeHidden();
+    await checkPage(page, 'results with site data blocked');
+  });
+
+  for (const path of ['/', '/ats-resume-checker/data-analyst']) {
+    test(`with the script stopped, ${path} sends nothing typed and says why`, async ({ page, guard }) => {
+      guard.allowConsole.push(/ERR_FAILED/);
+      await page.route('**/static/js/app.js*', (route) => route.abort());
+      await page.goto(path);
+      const seen = recordRequests(page);
+      await page.locator('#jobDescription').fill(`${MARKER} job`);
+      // The paste tab can't open without the script; fill its box anyway.
+      await page.locator('#resumeText').evaluate((el, text) => ((el as HTMLTextAreaElement).value = text), `${MARKER} cv`);
+      await submitWithoutScript(page, '#scanBtn');
+      expect(seen.join('\n')).not.toContain(MARKER);
+      expect(new URL(page.url()).search).toBe('');
+      await expect(page.locator('#errorMessage')).toBeInViewport();
+      await expect(page.locator('#errorMessage')).toContainText("Your scan didn't start");
+      await checkPage(page, `script stopped ${path}`);
+    });
+  }
+
+  test('with the script stopped, the clinic sends nothing typed and says why', async ({ page, guard }) => {
+    guard.allowConsole.push(/ERR_FAILED/);
+    await page.route('**/static/js/clinic.js*', (route) => route.abort());
+    await page.goto('/clinic');
+    const seen = recordRequests(page);
+    await page.locator('#clinicCode').fill(MARKER);
+    await submitWithoutScript(page, '#codeBtn');
+    expect(seen.join('\n')).not.toContain(MARKER);
+    await expect(page.locator('#codeError')).toContainText("didn't load");
+    await checkPage(page, 'clinic code, script stopped');
+    // Once the script loads and the code is accepted, that message is gone.
+    await page.unroute('**/static/js/clinic.js*');
+    await page.locator('#codeBtn').evaluate((b) => (b as HTMLButtonElement).form!.submit());
+    await page.waitForLoadState();
+    await page.locator('#clinicCode').fill(fixtures.clinic_code);
+    await page.locator('#codeBtn').click();
+    await expect(page.locator('#scanForm')).toBeVisible();
+    await expect(page.locator('#scanError')).toBeHidden();
+    await page.route('**/static/js/clinic.js*', (route) => route.abort());
+    // A device that already entered the code lands straight on the scan form.
+    await page.goto('/clinic');
+    await page.locator('#jobDescription').fill(`${MARKER} job`);
+    await page.locator('#resumeText').fill(`${MARKER} cv`);
+    await submitWithoutScript(page, '#scanBtn');
+    expect(seen.join('\n')).not.toContain(MARKER);
+    expect(new URL(page.url()).search).toBe('');
+    await expect(page.locator('#scanErrorText')).toContainText("didn't load");
+    await expect(page.locator('#scanError')).toBeInViewport();
+    await checkPage(page, 'clinic scan, script stopped');
+  });
+
+  test('with cookies blocked, the clinic says to allow them', async ({ page, context, guard }) => {
+    guard.allowConsole.push(/status of 401/);
+    await page.goto('/clinic');
+    await page.locator('#clinicCode').fill(fixtures.clinic_code);
+    await page.locator('#codeBtn').click();
+    await expect(page.locator('#scanForm')).toBeVisible();
+    await context.clearCookies();
+    await page.locator('#jobDescription').fill(fixtures.job_description);
+    await page.locator('#resumeText').fill(fixtures.cv_text);
+    await page.locator('#scanBtn').click();
+    await expect(page.locator('#codeError')).toContainText('allow cookies');
+    await checkPage(page, 'clinic with cookies blocked');
+  });
+});
