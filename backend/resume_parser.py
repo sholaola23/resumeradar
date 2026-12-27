@@ -6,11 +6,17 @@ Handles extraction of text from PDF, DOCX, and plain text resumes.
 import re
 import time
 import zipfile
+import pypdf.filters
 from pypdf import PdfReader
 from pypdf.generic import DictionaryObject
 from docx import Document
 
 from backend import log_safe
+
+# If the jbig2dec program is installed, pypdf saves parts of the PDF to a
+# temporary file for it to decode. A CV must never reach the disk, so pypdf is
+# told the program isn't there; no CV text is stored in that image format.
+pypdf.filters.JBIG2DEC_BINARY = None
 
 
 # ---------------------------------------------------------------------------

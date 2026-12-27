@@ -6,11 +6,14 @@ These cover upload routes added later as well as today's:
 - app.py and backend/ hold no code that writes a file;
 - a view that reads request.files must be listed in UPLOADS below, and each one
   is run with a real upload while every file opened for writing is recorded;
+- pypdf and python-docx may not use temporary files anywhere we haven't checked;
 - a real gunicorn worker is killed while it parses, and nothing is left behind.
 """
 import ast
 import glob
+import importlib.util
 import io
+import json
 import os
 import re
 import signal
@@ -28,6 +31,8 @@ import zipfile
 from unittest.mock import patch
 
 from docx import Document
+from pypdf import PdfWriter, filters
+from pypdf.generic import NameObject, StreamObject
 
 with patch.dict(os.environ, {}, clear=True), patch('dotenv.load_dotenv'):
     import app as product
@@ -75,6 +80,32 @@ def _big_docx():
     with zipfile.ZipFile(buf, 'a') as zf:
         zf.writestr('padding.bin', os.urandom(900_000))
     return buf.getvalue()
+
+
+def _jbig2_pdf():
+    """A PDF whose page content claims the one format pypdf decodes on disk."""
+    writer = PdfWriter()
+    page = writer.add_blank_page(200, 200)
+    content = StreamObject()
+    content.set_data(MARKER.encode())
+    content[NameObject('/Filter')] = NameObject('/JBIG2Decode')
+    page[NameObject('/Contents')] = writer._add_object(content)
+    buf = io.BytesIO()
+    writer.write(buf)
+    return buf.getvalue()
+
+
+def _jbig2_writes():
+    """Run in a child process that has a jbig2dec program on its PATH. Returns
+    the files written with the app as it is, then with pypdf allowed to use it."""
+    program = filters.shutil.which('jbig2dec')
+    results = []
+    for setting in (filters.JBIG2DEC_BINARY, program):
+        with patch.object(filters, 'JBIG2DEC_BINARY', setting), recorded_writes() as writes:
+            resp = product.app.test_client().post('/api/scan', **_form('cv.pdf', _jbig2_pdf()))
+        results.append({'error': resp.get_json()['error'],
+                        'writes': [str(w) for w in writes if 'jbig2' in str(w)]})
+    return results
 
 
 def _form(filename, content):
@@ -139,6 +170,38 @@ def _file_writes(source):
     return found
 
 
+class ParserLibraryTests(unittest.TestCase):
+    def test_a_pdf_that_pypdf_would_decode_on_disk_is_not_written(self):
+        with tempfile.TemporaryDirectory(prefix='rr-jbig2-') as folder:
+            program = os.path.join(folder, 'jbig2dec')
+            with open(program, 'w') as fh:
+                fh.write('#!/bin/sh\nexit 1\n')
+            os.chmod(program, 0o755)
+            run = subprocess.run(
+                [sys.executable, '-c', 'import json, tests.test_uploads_stay_in_memory as t; '
+                                       'print("RESULT" + json.dumps(t._jbig2_writes()))'],
+                cwd=REPO, env={'PATH': os.pathsep.join([folder, os.environ['PATH']]), 'TMPDIR': folder},
+                capture_output=True, text=True, timeout=60)
+        self.assertIn('RESULT', run.stdout, run.stderr)
+        ours, allowed = json.loads(run.stdout.split('RESULT')[1])
+        # The second run proves this PDF does reach pypdf's on-disk decoder.
+        self.assertTrue(allowed['writes'])
+        self.assertEqual(ours['writes'], [])
+        self.assertIn('Could not read that PDF', ours['error'])
+
+    def test_the_parsers_use_no_temporary_files_we_have_not_checked(self):
+        found = []
+        for package in ('pypdf', 'docx'):
+            root = os.path.dirname(importlib.util.find_spec(package).origin)
+            for path in glob.glob(os.path.join(root, '**', '*.py'), recursive=True):
+                with open(path, encoding='utf-8') as fh:
+                    uses = re.findall(r'\b(?:mkstemp|mkdtemp|\w*Temporary(?:File|Directory))\(', fh.read())
+                found += [f'{package}/{os.path.relpath(path, root)} {use}' for use in uses]
+        # The one known use is the JBIG2 decoder, which backend/resume_parser.py turns off.
+        self.assertEqual(found, ['pypdf/filters.py TemporaryDirectory('],
+                         'A parser upgrade uses a temporary file in a new place. Check a CV cannot reach it.')
+
+
 class EveryRouteTests(unittest.TestCase):
     def test_every_route_that_takes_a_body_keeps_uploads_in_memory(self):
         big = b'%PDF-' + MARKER.encode() + b'x' * 900_000
@@ -183,6 +246,20 @@ class UploadRouteTests(unittest.TestCase):
     def setUp(self):
         product.limiter.enabled = False
         self.addCleanup(setattr, product.limiter, 'enabled', True)
+        # Whether each upload was already closed when _parse_upload handed back.
+        # Flask closes it anyway at the end of the request, which is too late.
+        self.dropped = []
+        real_parse_upload = product._parse_upload
+
+        def parse_upload(resume_file):
+            try:
+                return real_parse_upload(resume_file)
+            finally:
+                self.dropped.append(resume_file.stream.closed)
+
+        patcher = patch.object(product, '_parse_upload', parse_upload)
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
     def test_every_upload_view_is_listed_here(self):
         with open(os.path.join(REPO, 'app.py'), encoding='utf-8') as fh:
@@ -195,7 +272,6 @@ class UploadRouteTests(unittest.TestCase):
             seen = {}
 
             def parse(**kwargs):
-                seen['source'] = kwargs['file_path']
                 seen['text'] = real_parse(**kwargs)['text']
                 # Stop here: what the route does with the text is tested elsewhere.
                 return {'text': None, 'error': 'stop', 'word_count': 0}
@@ -212,19 +288,14 @@ class UploadRouteTests(unittest.TestCase):
                 self.assertIn(MARKER, seen['text'])
                 self.assertEqual(writes, [])
                 # Dropped once read, not held while the AI call runs.
-                self.assertTrue(seen['source'].closed)
+                self.assertEqual(self.dropped, [True])
+                self.dropped.clear()
 
     def test_the_upload_is_dropped_when_the_parser_fails(self):
-        seen = []
-
-        def parse(**kwargs):
-            seen.append(kwargs['file_path'])
-            raise RuntimeError('parser failed')
-
-        with patch.object(product, 'parse_resume', parse):
+        with patch.object(product, 'parse_resume', side_effect=RuntimeError('parser failed')):
             resp = product.app.test_client().post('/api/scan', **_form('cv.docx', _big_docx()))
         self.assertEqual(resp.status_code, 500)
-        self.assertTrue(seen[0].closed)
+        self.assertEqual(self.dropped, [True])
 
 
 # Runs the real app under gunicorn, but holds it inside the parser until killed.
