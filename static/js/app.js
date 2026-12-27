@@ -856,21 +856,8 @@ Nice to Have
 
         const reportText = generateTextReport(lastScanData);
 
-        try {
-            await navigator.clipboard.writeText(reportText);
-            showToast('Report copied to clipboard!');
-        } catch (err) {
-            // Fallback for browsers that don't support clipboard API
-            const textarea = document.createElement('textarea');
-            textarea.value = reportText;
-            textarea.style.position = 'fixed';
-            textarea.style.opacity = '0';
-            document.body.appendChild(textarea);
-            textarea.select();
-            document.execCommand('copy');
-            document.body.removeChild(textarea);
-            showToast('Report copied to clipboard!');
-        }
+        if (await ResumeRadarScan.copyText(reportText)) showToast('Report copied to clipboard!');
+        else showToast('Could not copy the report. Use Download report instead.', true);
     });
 
     // ============================================================
@@ -879,14 +866,15 @@ Nice to Have
     downloadReportBtn.addEventListener('click', async () => {
         if (!lastScanData) return;
 
-        showToast('Generating PDF...');
+        const scan = lastScanData; // a new scan can finish while this waits
+        showToast('Generating PDF...', 'progress');
         downloadReportBtn.disabled = true;
 
         try {
             const response = await fetch('/api/download-report', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(lastScanData),
+                body: JSON.stringify(scan),
             });
 
             if (!response.ok) {
@@ -918,7 +906,7 @@ Nice to Have
                 : 'Failed to generate PDF. Downloading text version...', true);
 
             // Fallback to text download
-            const reportText = generateTextReport(lastScanData);
+            const reportText = generateTextReport(scan);
             const blob = new Blob([reportText], { type: 'text/plain;charset=utf-8' });
             const url = URL.createObjectURL(blob);
             const a = document.createElement('a');
@@ -1257,19 +1245,26 @@ Nice to Have
     // ============================================================
     // TOAST NOTIFICATION
     // ============================================================
-    function showToast(message, isError = false) {
+    // kind: false (it worked), true (it failed) or 'progress' (still working: no tick, and
+    // it stays until the result's own message replaces it).
+    let toastTimer = null;
+    function showToast(message, kind = false) {
+        const isError = kind === true;
         const toast = document.getElementById('toast');
         const toastMessage = document.getElementById('toastMessage');
         const toastIcon = toast.querySelector('.toast-icon');
 
         toastMessage.textContent = message;
         toastIcon.textContent = isError ? '!' : '✓';
+        toastIcon.hidden = kind === 'progress';
         toast.className = isError ? 'toast toast-error' : 'toast';
         toast.style.display = 'flex';
         announce(document.getElementById('toastLive'), message);
 
+        clearTimeout(toastTimer); // or the last message's timer would hide this one early
+        if (kind === 'progress') return;
         // Auto-hide after 3 seconds
-        setTimeout(() => {
+        toastTimer = setTimeout(() => {
             toast.style.display = 'none';
             // Don't leave the message (which can hold an email address) in the page.
             const live = document.getElementById('toastLive');
@@ -2048,11 +2043,9 @@ Nice to Have
             copyBtn.onclick = function () {
                 const text = points.map((p, i) => `${i + 1}. ${p}`).join('\n\n');
                 const fullText = 'Cover Letter Key Points (from ResumeRadar)\n' + '='.repeat(45) + '\n\n' + text;
-                navigator.clipboard.writeText(fullText).then(() => {
-                    showToast('Cover letter points copied!');
-                }).catch(() => {
-                    showToast('Could not copy. Try selecting the text manually', true);
-                });
+                ResumeRadarScan.copyText(fullText).then(copied => copied
+                    ? showToast('Cover letter points copied!')
+                    : showToast('Could not copy. Try selecting the text manually', true));
             };
         }
     }
@@ -2126,11 +2119,9 @@ Nice to Have
                 // Copy handler
                 document.getElementById('copyCoverLetterFull').onclick = () => {
                     const text = body.innerText;
-                    navigator.clipboard.writeText(text).then(() => {
-                        showToast('Cover letter copied!');
-                    }).catch(() => {
-                        showToast('Could not copy. Try selecting the text manually', true);
-                    });
+                    ResumeRadarScan.copyText(text).then(copied => copied
+                        ? showToast('Cover letter copied!')
+                        : showToast('Could not copy. Try selecting the text manually', true));
                 };
 
                 // Download handler
@@ -2227,6 +2218,7 @@ Nice to Have
     // ============================================================
     const HISTORY_KEY = 'resumeradar_scan_history';
     const MAX_HISTORY = 20;
+    let unsavedScanId = null; // the last scan the browser would not save
 
     function saveScanToHistory(data) {
         try {
@@ -2253,7 +2245,8 @@ Nice to Have
             if (history.length > MAX_HISTORY) history.length = MAX_HISTORY;
             localStorage.setItem(HISTORY_KEY, JSON.stringify(history));
         } catch (e) {
-            // localStorage might be full or disabled — silently ignore
+            // localStorage is full or blocked. The history card says so if it shows.
+            unsavedScanId = currentScanId;
         }
     }
 
@@ -2284,11 +2277,15 @@ Nice to Have
         card.style.display = 'block';
 
         // --- Mini bar chart (last 10 scans, oldest to newest) ---
-        const latest = history[0];
-        const chartData = history.filter(entry => ResumeRadarScan.scoreDelta(latest, entry) !== null).slice(0, 10).reverse();
+        // "This job" is the scan on screen, not the newest one saved: another tab may have
+        // saved a later scan, and this one may not be saved at all (#146).
+        const current = history.find(entry => entry.id === currentScanId);
+        const chartData = !current ? [] : history.slice(history.indexOf(current))
+            .filter(entry => ResumeRadarScan.scoreDelta(current, entry) !== null).slice(0, 10).reverse();
         const maxScore = 100;
-        chart.innerHTML = `
-            <p class="history-chart-title">This job: ${escapeHtml(ResumeRadarScan.jobTitle(latest.jdSnippet))}</p>
+        chart.innerHTML = !current ? (unsavedScanId !== currentScanId ? '' :
+            '<p>This scan could not be saved to your history. Clearing your history may make room for the next one.</p>') : `
+            <p class="history-chart-title">This job: ${escapeHtml(ResumeRadarScan.jobTitle(current.jdSnippet))}</p>
             ${chartData.length < 2 ? '' : `<div class="history-bars">
                 ${chartData.map((entry, i) => {
                     const height = Math.max(4, (entry.score / maxScore) * 100);
@@ -2302,7 +2299,7 @@ Nice to Have
                     `;
                 }).join('')}
             </div>`}
-            ${Number.isFinite(latest.score) ? _trendIndicator(chartData) : ''}
+            ${Number.isFinite(current.score) ? _trendIndicator(chartData) : ''}
         `;
 
         // --- History list (last 5) ---

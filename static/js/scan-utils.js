@@ -46,6 +46,27 @@
             });
             return {positions, matched: terms.matched.size, missing: terms.missing.size};
         },
+        // Every copy button on the site uses this. True only when the text was copied, so a
+        // caller says "copied" on true and says it could not copy on false (#123).
+        async copyText(text) {
+            try {
+                await navigator.clipboard.writeText(text);
+                return true;
+            } catch (e) { /* refused, or not in this browser: try the old way */ }
+            const focused = document.activeElement;
+            const area = document.createElement('textarea');
+            area.value = text;
+            area.setAttribute('readonly', '');
+            area.style.position = 'fixed';
+            area.style.opacity = '0';
+            document.body.appendChild(area);
+            area.select();
+            let copied = false;
+            try { copied = document.execCommand('copy'); } catch (e) { copied = false; }
+            area.remove();
+            if (focused) focused.focus({preventScroll: true});
+            return copied;
+        },
         async jobKey(description) {
             const normalized = description.trim().toLowerCase().replace(/\s+/g, ' ');
             const bytes = new TextEncoder().encode(normalized);

@@ -26,25 +26,6 @@
         }
     } catch (e) { /* storage blocked: skip the count, never the page */ }
 
-    async function copyText(text) {
-        try {
-            await navigator.clipboard.writeText(text);
-            return true;
-        } catch (e) {
-            const area = document.createElement('textarea');
-            area.value = text;
-            area.setAttribute('readonly', '');
-            area.style.position = 'fixed';
-            area.style.opacity = '0';
-            document.body.appendChild(area);
-            area.select();
-            let ok = false;
-            try { ok = document.execCommand('copy'); } catch (err) { ok = false; }
-            document.body.removeChild(area);
-            return ok;
-        }
-    }
-
     function say(origin, message) {
         const scope = origin.closest('.share-card, .share-prompt, .share-page') || document;
         const status = scope.querySelector('[data-share-status]');
@@ -74,7 +55,7 @@
         } else if (channel === 'linkedin') {
             window.open('https://www.linkedin.com/sharing/share-offsite/?url=' + encodeURIComponent(url), '_blank', 'noopener');
         } else {
-            say(button, (await copyText(url)) ? 'Link copied. Paste it to someone who is job hunting.' : 'Could not copy. The link is ' + url);
+            say(button, (await utils.copyText(url)) ? 'Link copied. Paste it to someone who is job hunting.' : 'Could not copy. The link is ' + url);
         }
     }
 
@@ -93,16 +74,18 @@
         track('job_link_created');
         const text = 'Applying for this role too? Check your CV against it for free. The link has the job description filled in.';
         if (canNativeShare && (await nativeShare({title: 'ResumeRadar', text, url}))) return;
-        say(button, (await copyText(url)) ? 'Job link copied. It holds the job description only, never your CV.' : 'Could not copy the link on this device.');
+        say(button, (await utils.copyText(url)) ? 'Job link copied. It holds the job description only, never your CV.' : 'Could not copy the link. Send your friend the job advert and the ResumeRadar link instead.');
     }
 
     async function copyBlock(button) {
         const source = document.getElementById(button.dataset.copyTarget);
         if (!source) return;
         track('share_clicked');
-        const label = button.textContent;
-        button.textContent = (await copyText(source.value || source.textContent)) ? 'Copied' : 'Could not copy';
-        setTimeout(() => { button.textContent = label; }, 2000);
+        const copied = await utils.copyText(source.value || source.textContent);
+        button.dataset.label = button.dataset.label || button.textContent;
+        clearTimeout(Number(button.dataset.timer));
+        button.textContent = copied ? 'Copied' : 'Could not copy. Select the text';
+        if (copied) button.dataset.timer = setTimeout(() => { button.textContent = button.dataset.label; }, 2000);
     }
 
     if (canNativeShare) document.querySelectorAll('[data-share="native"]').forEach(button => { button.hidden = false; });
@@ -110,9 +93,15 @@
     document.addEventListener('click', event => {
         const button = event.target.closest('[data-share], [data-share-job], [data-copy-target]');
         if (!button) return;
+        say(button, ''); // the last press's message is not about this one
         if (button.dataset.share) shareSite(button);
         else if ('shareJob' in button.dataset) shareJob(button);
         else copyBlock(button);
+    });
+
+    // "Job link copied" was about the last report's job.
+    document.addEventListener('rr:results-rendered', () => {
+        document.querySelectorAll('[data-share-status]').forEach(status => { status.textContent = ''; });
     });
 
     // Opened from a friend's job link: fill in the job description, never overwrite the visitor's own text.

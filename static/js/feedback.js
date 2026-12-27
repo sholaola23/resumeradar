@@ -56,11 +56,12 @@
         if (useful === null) return;
         var text = comment.value.trim();
         if (!text) {
-            say('Write a comment first, or leave it there. Your answer is already counted.', true);
+            say('Write a comment first, or leave it there.', true);
             comment.focus();
             return;
         }
         send.disabled = true;
+        say('');
         var sentFor = report;
         fetch('/api/feedback', {
             method: 'POST',
