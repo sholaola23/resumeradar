@@ -110,6 +110,8 @@ def _log_crash(exc_info):
 
 
 app.log_exception = _log_crash
+# werkzeug is Flask's development server; production doesn't run it.
+log_safe.set_up_logging(app.name, 'werkzeug')
 
 # Cloudflare's published edge ranges. Only a request whose TCP peer is in one
 # of these came through Cloudflare, so only then is CF-Connecting-IP real.
@@ -3795,7 +3797,7 @@ def track_client_event():
     if not _origin_allowed(origin):
         # Reject silently with 204 so we don't reveal the gate or trigger retries.
         # Log for visibility into abuse patterns.
-        print(f"[/api/event] origin rejected: {origin or '<missing>'}")
+        print(f"[/api/event] origin rejected: {log_safe.address(origin) or '<missing>'}")
         return '', 204
     try:
         data = request.get_json(silent=True) or {}

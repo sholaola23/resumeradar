@@ -1,7 +1,7 @@
-"""Nothing after the "?" of a web address may reach the server's logs.
+"""Typed text and CV text may not reach the server's logs.
 
-Text that ends up in an address would otherwise be kept in the request log:
-once in the request line and again in the Referer. Each test runs gunicorn
+Text can get there in a web address (in the request line and the Referer), in
+an error message, or in a library's own warnings. Each test runs gunicorn
 with the Procfile's own command and with the log switched on the way Render
 switches it on (its default GUNICORN_CMD_ARGS, see
 https://render.com/docs/environment-variables), sends made-up text, and reads
@@ -51,6 +51,53 @@ def crash(rest):
     except KeyError as e:
         raise ValueError(request.args.get('cv')) from e
 '''
+
+# The real app, plus a page where each library that handles a CV, a report or
+# an email complains about the text it was given.
+NOISY_PAGE = '''
+import logging, warnings
+from flask import request
+from app import app
+
+LIBRARIES = ('pypdf.generic', 'docx', 'lxml', 'fpdf.output', 'fontTools.subset', 'PIL.Image',
+             'anthropic', 'httpx', 'resend', 'redis', 'flask-limiter', 'some_new_library')
+
+@app.route('/noisy')
+def noisy():
+    text = request.args['cv']
+    for name in LIBRARIES:
+        logging.getLogger(name).warning('Odd text %s', text)
+    try:
+        raise ValueError(text)
+    except ValueError as e:
+        logging.getLogger('pypdf.reader').error(e)
+        logging.getLogger('pypdf.xref').exception('Bad text ' + text)
+    warnings.warn('Odd text ' + text)
+    logging.warning('own line kept')
+    app.logger.warning('app line kept')
+    return 'ok'
+'''
+
+
+def _damaged_pdf(text):
+    """A PDF that reads as a CV but has one broken text label holding `text`."""
+    cv = 'Jo Example. Experience: Python developer, SQL reporting, Docker, five years at Example Ltd. ' * 3
+    content = (f'BT /F1 9 Tf 20 700 Td ({cv}) Tj '
+               f'/Span <</Lang (en) ({text})>> BDC (python) Tj EMC ET').encode()
+    objects = [
+        b'<< /Type /Catalog /Pages 2 0 R >>', b'<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+        b'<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R '
+        b'/Resources << /Font << /F1 5 0 R >> >> >>',
+        b'<< /Length %d >>\nstream\n%s\nendstream' % (len(content), content),
+        b'<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+    ]
+    pdf, offsets = b'%PDF-1.4\n', []
+    for number, body in enumerate(objects, 1):
+        offsets.append(len(pdf))
+        pdf += b'%d 0 obj\n%s\nendobj\n' % (number, body)
+    xref = len(pdf)
+    pdf += b'xref\n0 6\n0000000000 65535 f \n' + b''.join(b'%010d 00000 n \n' % o for o in offsets)
+    return pdf + b'trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n' % xref
 
 
 def _start_command():
@@ -105,7 +152,7 @@ class Server:
     def send(self, raw):
         """Send raw bytes, finish sending, and return the whole reply."""
         with socket.create_connection(('127.0.0.1', self.port), timeout=30) as s:
-            s.sendall(raw.encode('latin-1'))
+            s.sendall(raw if isinstance(raw, bytes) else raw.encode('latin-1'))
             s.shutdown(socket.SHUT_WR)
             reply = b''
             while True:
@@ -175,12 +222,13 @@ class AccessLogPrivacyTest(unittest.TestCase):
             for raw in refused.values():
                 self.assertRegex(server.send(raw), r'^HTTP/1\.1 400 ')
             server.send(f'GET /?cv={MARKER}')
+            server.send(_request(f'/x%3Fcv={MARKER}'))
         self.assertNotIn(MARKER, server.log)
         for name in refused:
             self.assertIn(f'Invalid request from ip=127.0.0.1: {name}\n', server.log)
         self.assertIn('Ignored premature client disconnection. NoMoreData', server.log)
 
-    def crash_log(self, module, *targets):
+    def run_module(self, module, *targets):
         with tempfile.TemporaryDirectory() as folder:
             with open(os.path.join(folder, 'crashing.py'), 'w', encoding='utf-8') as fh:
                 fh.write(module)
@@ -191,15 +239,48 @@ class AccessLogPrivacyTest(unittest.TestCase):
         return server.log
 
     def test_a_crash_in_a_page_is_logged_without_the_error_message(self):
-        log = self.crash_log(CRASHING_PAGE, f'/crash/x%3F{MARKER}?cv={MARKER}')
+        log = self.run_module(CRASHING_PAGE, f'/crash/x%3F{MARKER}?cv={MARKER}')
+        self.assertEqual(log.count('Exception on /crash/x'), 1)
+        # The first error's type and place come before the one it led to.
+        self.assertRegex(log, r'line \d+, in crash\n.*\nKeyError\nwhich led to:\n')
         self.assertRegex(log, r'Exception on /crash/x \[GET\]\n(.*\n)+.*crashing\.py", line \d+, in crash\n.*\nValueError\n')
         self.assertIn('"GET /crash/x HTTP/1.1" 500 ', log)
 
     def test_a_crash_outside_flask_is_logged_without_the_error_message(self):
-        log = self.crash_log(CRASHING_APP, *(f'{path}?cv={MARKER}' for path in ('/early', '/late', '/chained')))
+        log = self.run_module(CRASHING_APP, *(f'{path}?cv={MARKER}' for path in ('/early', '/late', '/chained')))
         self.assertIn('Error handling request /early\n', log)
         # The error type and the place in the code are still there.
         self.assertEqual(len(re.findall(r'crashing\.py", line \d+.*\n.*\nValueError\n', log)), 3, log)
+        self.assertRegex(log, r'\nKeyError\nwhich led to:\n')
+
+    def test_library_messages_are_logged_without_their_text(self):
+        log = self.run_module(NOISY_PAGE, f'/noisy?cv={MARKER}')
+        for name in ('pypdf.generic', 'docx', 'fpdf.output', 'some_new_library'):
+            self.assertRegex(log, rf'WARNING in {re.escape(name)} \(crashing\.py line \d+\): message left out\n')
+        self.assertRegex(log, r'ERROR in pypdf\.reader \(.*\): ValueError\n')
+        self.assertRegex(log, r'ERROR in pypdf\.xref \(.*\): ValueError\n')
+        self.assertIn('WARNING in py.warnings ', log)
+        self.assertEqual(log.count('own line kept'), 1)
+        self.assertEqual(log.count('app line kept'), 1)
+
+    def test_a_damaged_pdf_does_not_put_cv_text_in_the_log(self):
+        job = 'We need a Python developer with SQL, Docker and reporting experience. ' * 3
+        body = (f'--b\r\nContent-Disposition: form-data; name="job_description"\r\n\r\n{job}\r\n'
+                f'--b\r\nContent-Disposition: form-data; name="resume_file"; filename="cv.pdf"\r\n'
+                f'Content-Type: application/pdf\r\n\r\n').encode() + _damaged_pdf(MARKER) + b'\r\n--b--\r\n'
+        with Server() as server:
+            reply = server.send(_request('/api/scan', 'Content-Type: multipart/form-data; boundary=b',
+                                         f'Content-Length: {len(body)}', method='POST').encode() + body)
+        self.assertIn('200 OK', reply.splitlines()[0], reply[-300:])
+        self.assertNotIn(MARKER, server.log)
+        self.assertIn(' in pypdf.', server.log)  # the PDF did set off a warning
+
+    def test_a_refused_event_logs_only_where_it_came_from(self):
+        with Server() as server:
+            server.send(_request('/api/event', f'Referer: https://other.example/x?job={MARKER}',
+                                 'Content-Length: 0', method='POST'))
+        self.assertNotIn(MARKER, server.log)
+        self.assertIn('origin rejected: https://other.example/x\n', server.log)
 
 
 if __name__ == '__main__':
