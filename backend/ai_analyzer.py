@@ -633,21 +633,54 @@ _REWRITE_SCHEMA = {
 }
 
 
+_REWRITE_CV_CHARS = 6000  # how much of the CV Claude is sent; more costs more
+_MAX_ROLES = 8
+
+
 def _clip(items, limit, max_chars=400):
     return [item[:max_chars] for item in items or []][:limit]
 
 
 def _clean_rewrite(data):
-    """Keep each section within bounds. None if there is nothing to show."""
+    """(sections within bounds, or None if there is nothing to show;
+    names of sections cut short by the bounds; headings of jobs left out)."""
     experience = [{"heading": role["heading"][:200], "bullets": _clip(role["bullets"], 6)}
                   for role in data["experience"] or [] if role["heading"] or role["bullets"]]
     out = {
         "summary": (data["summary"] or "")[:1200],
         "skills": _clip(data["skills"], 15, 80),
-        "experience": experience[:8],
+        "experience": experience[:_MAX_ROLES],
         "education": _clip(data["education"], 6, 300),
     }
-    return out if any(out.values()) else None
+    # What every section would hold without the bounds, to see which were cut.
+    full = {
+        "summary": data["summary"] or "",
+        "skills": data["skills"] or [],
+        "experience": [role for role in data["experience"] or [] if role["heading"] or role["bullets"]][:_MAX_ROLES],
+        "education": data["education"] or [],
+    }
+    left_out = [role["heading"] or role["bullets"][0] for role in experience[_MAX_ROLES:]]
+    return (out if any(out.values()) else None), [name for name in out if out[name] != full[name]], left_out
+
+
+def _rewrite_note(missing, trimmed, left_out, last_read):
+    """What a Canva-ready version leaves out, or "" when it is complete.
+
+    left_out: headings of jobs past the limit. last_read: where Claude's copy
+    of a long CV stopped, or "" when it was sent whole.
+    """
+    notes = []
+    names = [name for name in _REWRITE_SCHEMA if name in missing or name in trimmed]
+    if names:
+        # Trying again only helps when Claude's reply was the problem.
+        notes.append(f"Part of your CV is missing from this version: {', '.join(names)}. "
+                     f"Add it from your own CV{'' if trimmed else ', or try again'}.")
+    if left_out:
+        notes.append(f"There was no room for: {'; '.join(left_out)}. Add this from your own CV.")
+    if last_read:
+        notes.append(f"Your CV is long, so nothing after \u201c{last_read}\u201d was read. "
+                     "Add the rest from your own CV.")
+    return " ".join(notes)
 
 
 def generate_clinic_rewrite(resume_text, job_description, role=None):
@@ -668,10 +701,11 @@ def generate_clinic_rewrite(resume_text, job_description, role=None):
         model = MODEL_FREE_ECONOMY
     role_line = f"The user is aiming for this kind of role: {role}.\n" if role else ""
 
+    cv_sent = _safe_truncate(resume_text, _REWRITE_CV_CHARS)
     prompt = f"""You are helping a job seeker lay out their CV for one job, so they can paste each section into a CV design template.
 
 CV:
-{_safe_truncate(resume_text, 6000)}
+{cv_sent}
 
 JOB ADVERT:
 {_safe_truncate(job_description, 3000)}
@@ -700,15 +734,14 @@ Respond with ONLY valid JSON, no other text:
         if message is None:
             return {"error": ai_budget.BUDGET_EXCEEDED_MESSAGE, "unbilled": True}
         found, missing = ai_reply.read_json(message, _REWRITE_SCHEMA)
-        sections = _clean_rewrite(found)
+        sections, trimmed, left_out = _clean_rewrite(found)
         if missing:
             print(f"Clinic rewrite could not be parsed in full (missing or cut short: {', '.join(missing)})")
         if sections is None:
             return {"error": CLINIC_REWRITE_UNAVAILABLE}
-        if missing:
-            return {"sections": sections, "note": "Part of your CV is missing from this version: "
-                                                  f"{', '.join(missing)}. Add it from your own CV, or try again."}
-        return {"sections": sections}
+        last_read = "" if cv_sent == resume_text else " ".join(cv_sent.split()[-8:])[-80:]
+        note = _rewrite_note(missing, trimmed, left_out, last_read)
+        return {"sections": sections, "note": note} if note else {"sections": sections}
     except Exception as e:
         print(f"Clinic rewrite error: {log_safe.describe(e)}")
         return {"error": CLINIC_REWRITE_UNAVAILABLE}

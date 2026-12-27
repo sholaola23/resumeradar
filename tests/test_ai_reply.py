@@ -448,6 +448,20 @@ class TextToolTests(Base):
         for name, key in self.TOOLS.items():
             self.assertEqual(self.ask(name, '```\nPlain words here.\n```')[key], 'Plain words here.')
 
+    def test_a_code_fence_never_replaces_the_answer(self):
+        letter = 'I build weekly dashboards for sales teams.'
+        for name, key in self.TOOLS.items():
+            for reply in (f'{letter}\n```', f'{letter}\n```\nNote: 320 words.\n```', f'```\n{letter}\n```\nHope it helps.',
+                          f'Here is your letter:\n```text\n{letter}\n```', f'```{letter}```', f'```\n{letter}'):
+                result = self.ask(name, reply)
+                self.assertEqual(result.get(key), letter, (name, reply))
+                self.assertNotIn('note', result)
+        # A fence through the middle: either half could be the answer, so it is not passed off as whole.
+        cached = len(self.cached)
+        half = 'One more full sentence of the letter. ' * 8
+        self.assertIn('note', self.ask('generate_cover_letter', f'{half}\n```\n{half}Best wishes.'))
+        self.assertEqual(len(self.cached), cached)
+
     def test_a_cut_off_cover_letter_ends_on_a_sentence_and_says_so(self):
         result = self.ask('generate_cover_letter', message('First point made. Second point was ab', 'max_tokens'))
         self.assertEqual(result['cover_letter'], 'First point made.')
@@ -480,6 +494,26 @@ class RewriteTests(Base):
         cut = self.ask('generate_clinic_rewrite', text[:text.index('Wrote SQL')])
         self.assertEqual(cut['sections']['summary'], good['summary'])
         self.assertIn('experience, education', cut['note'])
+
+    def test_clinic_never_leaves_part_of_a_cv_out_in_silence(self):
+        good = FAKES['clinic_rewrite']
+        role = good['experience'][0]
+        for section, more in (('experience', [{**role, 'bullets': ['Did it.'] * 9}]),
+                              ('experience', [{**role, 'bullets': ['x' * 500]}]), ('education', ['BSc'] * 9),
+                              ('skills', ['SQL'] * 20), ('summary', 'x' * 1300)):
+            note = self.ask('generate_clinic_rewrite', {**good, section: more}).get('note', '')
+            self.assertIn(f'missing from this version: {section}. Add it from your own CV.', note)
+        jobs = [{**role, 'heading': f'Job {n}'} for n in range(1, 11)]
+        result = self.ask('generate_clinic_rewrite', {**good, 'experience': jobs})
+        self.assertEqual(len(result['sections']['experience']), 8)
+        self.assertEqual(result['note'], 'There was no room for: Job 9; Job 10. Add this from your own CV.')
+        self.assertNotIn('note', self.ask('generate_clinic_rewrite', {**good, 'experience': jobs[:8]}))
+        self.reply = message(json.dumps(good))
+        cv = 'Line of a CV.\n' * 420 + 'Led the last team that fits.\n'
+        fits = cv + 'x' * (ai_analyzer._REWRITE_CV_CHARS - len(cv))
+        self.assertNotIn('note', ai_analyzer.generate_clinic_rewrite(fits, 'job'))
+        note = ai_analyzer.generate_clinic_rewrite(fits + 'x', 'job')['note']
+        self.assertIn('Led the last team that fits.\u201d was read. Add the rest from your own CV.', note)
 
     def test_builder_keeps_the_persons_own_words_for_a_broken_section(self):
         for wrong in ([], [None], 'text', None):

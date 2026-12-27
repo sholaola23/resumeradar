@@ -765,6 +765,18 @@ test.describe('Clinic mode', () => {
     await expect(page.locator('#rewriteStatus')).toContainText('missing from this version: experience, education.');
     await expect(page.locator('#rewriteStatus')).toContainText('Check every line is true');
     await checkPage(page, 'clinic cut-off reply');
+    // A long CV with more jobs than fit: the page names the jobs and where reading stopped.
+    const [job] = fixtures.fake_ai.clinic_rewrite.experience;
+    const experience = Array.from({ length: 10 }, (_, i) => ({ ...job, heading: `Analyst ${i + 1}, Example Ltd` }));
+    await page.locator('#resumeText').fill(fixtures.cv_text + '\nKept weekly stock records for the shop.'.repeat(200));
+    await page.locator('#scanBtn').click();
+    await expect(page.locator('#rewriteBtn')).toBeEnabled();
+    await page.request.post('/__user-check/ai-reply', { data: { text: JSON.stringify({ ...fixtures.fake_ai.clinic_rewrite, experience }), stop_reason: 'end_turn' } });
+    await page.locator('#rewriteBtn').click();
+    await expect(page.locator('#rewriteStatus')).toContainText('There was no room for: Analyst 9, Example Ltd; Analyst 10, Example Ltd.');
+    await expect(page.locator('#rewriteStatus')).toContainText('stock records for the shop.” was read.');
+    await page.locator('#rewriteStatus').scrollIntoViewIfNeeded();
+    await checkPage(page, 'clinic jobs left out');
   });
 
   test('an answer that is not ours never blames the connection', async ({ page, guard }) => {

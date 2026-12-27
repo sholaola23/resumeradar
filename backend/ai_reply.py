@@ -34,6 +34,8 @@ _CODE = re.compile(r"""
 # What follows a finished string when only a comma is missing: a space, then
 # another whole string.
 _NEXT_STRING = re.compile(r'\s+"(?:[^"\\]|\\.)*"\s*[,:\]}]')
+_FENCE = re.compile(r"```(?:\w*[ \t]*(?:\n|\Z))?")
+_MAX_ASIDE = 200
 _CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
 
 
@@ -174,11 +176,14 @@ def read_text(message):
     and whole is False. Empty text means there was nothing usable.
     """
     text = _CONTROL.sub("", _reply_text(message)).encode("utf-8", "ignore").decode("utf-8")
-    fenced = re.search(r"```\w*\n(.*?)(?:```|\Z)", text, re.DOTALL)
-    text = (fenced.group(1) if fenced else text).strip()
-    if _looks_like_code(text):
+    # With code fences, the answer is the longest piece: it can sit inside the
+    # fence, before a stray one, or before a fenced footnote.
+    pieces = [piece.strip() for piece in _FENCE.split(text)]
+    text = max(pieces, key=len)
+    if _looks_like_code(text) or text.endswith(":"):  # "Here is your letter:" and nothing after it
         return "", False
     if getattr(message, "stop_reason", None) != "max_tokens":
-        return text, bool(text)
+        # An introduction or footnote is short. More than that may be part of the answer.
+        return text, bool(text) and sum(map(len, pieces)) - len(text) <= _MAX_ASIDE
     ends = [m.end() for m in re.finditer(r"[.!?][\"'”’)]*(?=\s|\Z)", text)]
     return (text[:ends[-1]] if ends else ""), False
