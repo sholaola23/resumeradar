@@ -729,7 +729,7 @@ def _rewrite_note(missing, trimmed, left_out, last_read):
     of a long CV stopped, or "" when it was sent whole.
     """
     notes = []
-    names = [name for name in _REWRITE_SCHEMA if name in missing or name in trimmed]
+    names = [name for name in (*_REWRITE_SCHEMA, ai_reply.OTHER) if name in missing or name in trimmed]
     if names:
         # Trying again only helps when Claude's reply was the problem.
         notes.append(f"Part of your CV is missing from this version: {', '.join(names)}. "
@@ -792,11 +792,11 @@ Respond with ONLY valid JSON, no other text:
         )
         if message is None:
             return {"error": ai_budget.BUDGET_EXCEEDED_MESSAGE, "unbilled": True}
-        found, missing = ai_reply.read_json(message, _REWRITE_SCHEMA)
+        found, missing = ai_reply.read_json(message, _REWRITE_SCHEMA, exact=True)
         sections, trimmed, left_out = _clean_rewrite(found)
         # Bullets without the job they belong to: the title and employer are lost.
         if "experience" not in missing and any(role["bullets"] and not role["heading"] for role in found["experience"] or []):
-            missing.append("experience")
+            missing.insert(0, "experience")
         if missing:
             print(f"Clinic rewrite could not be parsed in full (missing or cut short: {', '.join(missing)})")
         if sections is None:

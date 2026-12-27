@@ -16,6 +16,7 @@ import re
 # OPTIONAL: may be empty.
 REQUIRED = "required"
 OPTIONAL = "optional"
+OTHER = "other sections"
 
 # strict=False accepts a real line break inside a string.
 _decoder = json.JSONDecoder(strict=False)
@@ -127,19 +128,24 @@ def _parse(text):
     return None, None
 
 
-def _clean(value, spec):
+def _has_extras(value, spec):
+    """True when an object holds something in a field we did not ask for."""
+    return any(key not in spec and extra not in (None, False, "", [], {}) for key, extra in value.items())
+
+
+def _clean(value, spec, exact=False):
     """(value in the shape of spec, or None if it can't be; nothing was lost)."""
     if isinstance(spec, list):
         if not isinstance(value, list):
             return None, False
-        cleaned = [_clean(item, spec[0]) for item in value]
+        cleaned = [_clean(item, spec[0], exact) for item in value]
         return [item for item, _ in cleaned if item is not None], all(ok for _, ok in cleaned)
     if isinstance(spec, dict):
         if not isinstance(value, dict):
             return None, False
-        out, whole = {}, True
+        out, whole = {}, not (exact and _has_extras(value, spec))
         for key, part in spec.items():
-            cleaned, ok = _clean(value.get(key), part)
+            cleaned, ok = _clean(value.get(key), part, exact)
             whole = whole and ok
             if cleaned is None:
                 if part == REQUIRED:
@@ -158,21 +164,25 @@ def _clean(value, spec):
     return text, True
 
 
-def read_json(message, schema):
+def read_json(message, schema, exact=False):
     """Read a JSON reply.
 
     schema maps each field to REQUIRED, OPTIONAL, [spec] or {name: spec}.
     Returns (data, missing): data holds every schema field and nothing else,
     None where the reply had nothing usable. missing lists, in schema order,
     the fields that were absent, wrong or cut short, even if part was kept.
+    With exact, a filled-in field we did not ask for also counts as lost, and
+    one beside the schema's own fields is reported as OTHER.
     """
     parsed, unfinished = _parse(_reply_text(message))
     parsed = parsed or {}
     data, missing = {}, []
     for field, spec in schema.items():
-        data[field], whole = _clean(parsed.get(field), spec) if field in parsed else (None, False)
+        data[field], whole = _clean(parsed.get(field), spec, exact) if field in parsed else (None, False)
         if not whole or field == unfinished:
             missing.append(field)
+    if exact and _has_extras(parsed, schema):
+        missing.append(OTHER)
     return data, missing
 
 

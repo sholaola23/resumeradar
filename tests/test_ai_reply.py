@@ -259,6 +259,8 @@ class EveryReaderTests(Base):
         for name, (_, good) in JSON_READERS.items():
             result = self.ask(name, {**good, **EXTRA})
             self.check(name, result, 'extra fields')
+            if name == 'generate_clinic_rewrite':  # it is the visitor's CV, so it says something was left out
+                self.assertIn('missing from this version: other sections.', result.pop('note'))
             self.assertEqual(result, self.ask(name, good), name)
 
     def test_cut_off_at_every_point(self):
@@ -575,11 +577,16 @@ class RewriteTests(Base):
             note = self.ask('generate_clinic_rewrite', {**good, section: more}).get('note', '')
             self.assertIn(f'missing from this version: {section}. Add it from your own CV.', note)
         for lost in ({'title': 'Analyst', 'company': 'Example Ltd', 'bullets': ['Did it.']}, {**role, 'heading': None},
-                     {**role, 'heading': ''}):
+                     {**role, 'heading': ''}, {'heading': 'Analyst', 'company': 'Example Ltd', 'dates': '2020', 'bullets': ['Did it.']}):
             for jobs in ([lost], [role, lost]):
                 note = self.ask('generate_clinic_rewrite', {**good, 'experience': jobs}).get('note', '')
                 self.assertIn('missing from this version: experience. Add it from your own CV, or try again.', note)
-        self.assertNotIn('note', self.ask('generate_clinic_rewrite', {**good, 'experience': [{'heading': '', 'bullets': []}]}))
+        projects = self.ask('generate_clinic_rewrite', {**good, 'projects': ['Built a dashboard.']})
+        self.assertIn('missing from this version: other sections. Add it', projects['note'])
+        for whole in ({'experience': [{'heading': '', 'bullets': []}]}, {'experience': [{**role, 'company': '', 'dates': None}]}, {'projects': []}):
+            self.assertNotIn('note', self.ask('generate_clinic_rewrite', {**good, **whole}))
+        # The scan shows all its advice whatever else came, so an extra field is no loss.
+        self.assertNotIn('partial_note', self.ask('get_ai_suggestions', {**SCAN, 'extra': 'x'}))
         jobs = [{**role, 'heading': f'Job {n}'} for n in range(1, 11)]
         result = self.ask('generate_clinic_rewrite', {**good, 'experience': jobs})
         self.assertEqual(len(result['sections']['experience']), 8)
