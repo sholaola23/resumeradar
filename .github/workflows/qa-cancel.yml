@@ -1,0 +1,37 @@
+name: QA cancel
+# TEST ONLY for PR 191. Never merge.
+on:
+  push:
+    branches: [claude/project-thread-ile0j8]
+permissions:
+  contents: read
+jobs:
+  user-check:
+    name: Part ${{ matrix.part }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3]
+    steps:
+      - run: sleep 600
+
+  user-check-result:
+    # Branch protection on master looks for this exact name. Renaming it leaves
+    # every PR waiting for a check that never reports.
+    name: User check
+    needs: user-check
+    # Keep always(). Without it, GitHub skips this job when a part fails, and a
+    # skipped job counts as a pass for a required check.
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Every part passed
+        # "success" only when all parts passed. One failed, cancelled, timed out
+        # or skipped part gives another value, and this fails.
+        env:
+          PARTS_RESULT: ${{ needs.user-check.result }}
+        run: |
+          echo "User check parts: ${PARTS_RESULT}"
+          test "$PARTS_RESULT" = "success"

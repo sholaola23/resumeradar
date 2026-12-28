@@ -1,0 +1,17 @@
+name: QA stall
+# TEST ONLY for PR 191. Never merge.
+on:
+  push:
+    branches: [claude/project-thread-ile0j8]
+permissions:
+  contents: read
+jobs:
+  case:
+    name: ${{ matrix.where }}
+    strategy:
+      fail-fast: false
+      matrix:
+        where: [redis, chromium]
+    uses: ./.github/workflows/qa-stall-case.yml
+    with:
+      where: ${{ matrix.where }}

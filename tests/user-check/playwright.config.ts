@@ -8,7 +8,7 @@ const PYTHON = process.env.PYTHON || '../../.venv/bin/python';
 
 export default defineConfig({
   testDir: '.',
-  testMatch: /.*\.spec\.ts$/,
+  testMatch: /nothing-matches-this\.ts$/,
   // One worker: the flows share one local server, and its per-visitor limits
   // (for example 5 cover letters a day) count every test.
   workers: 1,

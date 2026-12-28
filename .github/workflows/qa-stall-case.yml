@@ -1,0 +1,104 @@
+name: QA stall case
+# TEST ONLY for PR 191. Never merge.
+on:
+  workflow_call:
+    inputs:
+      where: {type: string, required: true}
+permissions:
+  contents: read
+jobs:
+  user-check:
+    name: User check (${{ matrix.part }} of ${{ strategy.job-total }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      # One red part doesn't stop the others, so one run shows every failure.
+      fail-fast: false
+      matrix:
+        # To add a part, add it here. The name and --shard count this list.
+        part: [1, 2, 3]
+    defaults:
+      run:
+        working-directory: tests/user-check
+    env:
+      BUN_VERSION: 1.4.4
+      PYTHON: python
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: '3.11'
+          cache: pip
+          cache-dependency-path: requirements.txt
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22'
+
+      - name: Install bun
+        run: npm install -g "bun@${BUN_VERSION}"
+
+      - name: Install Python packages
+        run: python -m pip install -r ../../requirements.txt
+
+      - name: QA fault, a package mirror that drips one byte every 5 seconds
+        if: ${{ inputs.where == 'redis' && matrix.part == 2 && github.run_attempt == 1 }}
+        working-directory: .
+        run: |
+          nohup python .github/qa-tarpit.py >/dev/null 2>&1 &
+          sleep 2
+          printf 'Acquire::http::Proxy "http://127.0.0.1:9999";\nAcquire::https::Proxy "http://127.0.0.1:9999";\n' | sudo tee /etc/apt/apt.conf.d/99qa
+
+      - name: Install redis-server
+        # serve.py starts its own private Redis on 127.0.0.1, with no disk files.
+        # A slow package mirror fails here in 5 minutes instead of using up the job's 15.
+        timeout-minutes: 5
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq redis-server
+
+      - name: Install the check's packages
+        run: bun install --frozen-lockfile
+
+      - name: Type check
+        run: bun run typecheck
+
+      - name: QA fault, a package mirror that drips one byte every 5 seconds
+        if: ${{ inputs.where == 'chromium' && matrix.part == 2 && github.run_attempt == 1 }}
+        working-directory: .
+        run: |
+          nohup python .github/qa-tarpit.py >/dev/null 2>&1 &
+          sleep 2
+          printf 'Acquire::http::Proxy "http://127.0.0.1:9999";\nAcquire::https::Proxy "http://127.0.0.1:9999";\n' | sudo tee /etc/apt/apt.conf.d/99qa
+
+      - name: Install Chromium
+        # It also installs system packages, so the same slow mirror can hold it up.
+        timeout-minutes: 5
+        run: bun x playwright install --with-deps chromium
+
+      - name: Check there are tests to run
+        # With --shard, Playwright passes when it finds no tests at all.
+        # Without it, this exits 1 with "No tests found".
+        run: bun x playwright test --list
+
+
+  user-check-result:
+    # Branch protection on master looks for this exact name. Renaming it leaves
+    # every PR waiting for a check that never reports.
+    name: User check
+    needs: user-check
+    # Keep always(). Without it, GitHub skips this job when a part fails, and a
+    # skipped job counts as a pass for a required check.
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Every part passed
+        # "success" only when all parts passed. One failed, cancelled, timed out
+        # or skipped part gives another value, and this fails.
+        env:
+          PARTS_RESULT: ${{ needs.user-check.result }}
+        run: |
+          echo "User check parts: ${PARTS_RESULT}"
+          test "$PARTS_RESULT" = "success"
