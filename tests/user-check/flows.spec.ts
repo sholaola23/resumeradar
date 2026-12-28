@@ -466,6 +466,30 @@ test.describe('Broken AI replies', () => {
     await checkPage(page, 'cover letter long CV');
   });
 
+  test('a long CV: nothing says a skill in the part the AI did not read is missing', async ({ page }) => {
+    const wrong = 'Tableau is not mentioned in the CV.';
+    const scan = fixtures.fake_ai.scan;
+    await reply(page, JSON.stringify({ ...scan, summary: `Good SQL work. ${wrong}`, quick_wins: [wrong, 'Mention stakeholders by team'],
+      critical_improvements: [{ section: 'Skills', issue: wrong, suggestion: 'Add it.', priority: 'high' }, ...scan.critical_improvements] }));
+    await page.goto('/');
+    await page.locator('#jobDescription').fill(fixtures.job_description);
+    await page.locator('.tab-btn[data-tab="paste"]').click();
+    await page.locator('#resumeText').fill(`${fixtures.cv_text}${'\nKept weekly stock records for the shop.'.repeat(200)}\nCertificates\nTableau Desktop Specialist, 2024`);
+    await page.locator('#scanBtn').click();
+    await expectScanResults(page);
+    await expect(page.locator('#matchedKeywords')).toContainText(/tableau/i);
+    await expect(page.locator('#aiSuggestions')).toContainText('Clear SQL and Python work');
+    await expect(page.locator('#results')).toContainText('Mention stakeholders by team');
+    await expect(page.locator('#results')).not.toContainText(wrong);
+    await reply(page, "I built one dashboard from five spreadsheets.\n\nI don't know Tableau or Snowflake yet, but I pick up tools quickly. I would welcome a chat.");
+    await page.locator('#generateCoverLetterBtn').click();
+    await expect(page.locator('#coverLetterBody')).toContainText('I would welcome a chat.');
+    await expect(page.locator('#coverLetterBody')).not.toContainText('Tableau');
+    await expect(page.locator('#coverLetterError')).toContainText('We took out what it said you lack, because the AI had not read all of your CV.');
+    await page.locator('#coverLetterError').scrollIntoViewIfNeeded();
+    await checkPage(page, 'cover letter untrue sentence taken out');
+  });
+
   test('a reply with nothing usable gives the report without AI', async ({ page }) => {
     for (const text of ['Sorry, I cannot help with that.', '', '{"summary": "Cut o', '```json']) {
       await page.request.post('/__user-check/reset');

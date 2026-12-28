@@ -15,6 +15,7 @@ from backend.keyword_engine import display_keyword
 from backend import ai_budget
 from backend import ai_metrics
 from backend import ai_ratelimit
+from backend import ai_claims
 from backend import ai_input
 from backend import ai_reply
 from backend.ai_reply import OPTIONAL, REQUIRED
@@ -43,9 +44,11 @@ NO_THINKING = {"thinking": {"type": "disabled"}}
 # keyword_engine, so a change there needs a new suffix too.
 # v2: trustworthy score (PR 90); v3: "not required" terms left out; v4: prompt items kept short
 # v5: only checked replies are stored (#143), so a badly shaped v4 answer is never reused
-SCAN_CACHE_TOOL = "scan_suggestions:v5"
+# v6: Claude is told when the CV or job description was cut short (#192)
+SCAN_CACHE_TOOL = "scan_suggestions:v6"
 # The same for cover letters. v2: the letter is checked and says what was left out.
-LETTER_CACHE_TOOL = "cover_letter:v2"
+# v3: Claude is told when the CV or job description was cut short (#192)
+LETTER_CACHE_TOOL = "cover_letter:v3"
 # Set on a writing tool's result when it came from the 1-hour cache, so the
 # route can hand back the visitor's daily go (no Claude call was made). The
 # route removes it before replying.
@@ -121,6 +124,7 @@ def _recommendation_context(results):
 _PROMPT_ITEM_CHARS = 300
 _PROMPT_OPTIONS = 10
 _PROMPT_EXCLUDED_TERMS = 60
+_PROMPT_UNREAD_TERMS = 30
 
 
 def _clip_around(text, term):
@@ -143,6 +147,45 @@ def _prompt_priorities(priorities):
             for item in priorities[:8]]
 
 
+def _no_em_dashes(value):
+    """An AI reply with each em dash made a comma, or "to" between figures."""
+    if isinstance(value, dict):
+        return {key: _no_em_dashes(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_no_em_dashes(item) for item in value]
+    if not isinstance(value, str):
+        return value
+    value = re.sub(r"(?<=\d)[ \t]*\u2014[ \t]*(?=\d)", " to ", value)
+    value = re.sub(r"^[ \t]*\u2014[ \t]*|[ \t]*\u2014[ \t]*$", "", value, flags=re.MULTILINE)
+    value = re.sub(r"(?<=[,.;:!?])[ \t]*\u2014[ \t]*", " ", value)
+    return re.sub(r"[ \t]*\u2014[ \t]*", ", ", value)
+
+
+def _found_in_unread_cv(unread, keyword_results):
+    """A prompt line naming the job's terms that our keyword check found only
+    in the part of the CV Claude was not sent."""
+    matched = {word for words in (keyword_results.get("matched_keywords") or {}).values() for word in words}
+    terms = [display_keyword(term) for term in sorted(matched & unread.terms)]
+    if not terms:
+        return ""
+    return (f"\nALREADY IN THE CV, in the part you have not been sent: {', '.join(ai_input.first(terms, _PROMPT_UNREAD_TERMS))}. "
+            "Do not call these missing or suggest adding them.")
+
+
+def _drop_untrue_advice(found, unread):
+    """Take out advice that calls something missing when it is in the part of
+    the CV Claude was not sent."""
+    if not unread.cut:
+        return
+    found["summary"] = ai_claims.without(found["summary"] or "", unread.contradicts)
+    for field, items in found.items():
+        if isinstance(items, list):
+            found[field] = [item for item in items if not unread.contradicts(
+                " ".join(item.values()) if isinstance(item, dict) else item)]
+    # This list is by definition of missing keywords.
+    found["keyword_suggestions"] = [item for item in found["keyword_suggestions"] or [] if not unread.names(item["keyword"])]
+
+
 def _scan_limit_note():
     """Shown on the results page when a visitor is past the daily scan limit."""
     return (f"AI suggestions cover {ai_ratelimit.DAILY_LIMITS['scan']} scans a day from one internet connection, "
@@ -163,12 +206,14 @@ def _partial_note(missing, part_names, unread):
     return f"Some of the AI advice for this scan did not come through: {parts}. {rest} For the full advice, scan your CV again."
 
 
-def _scan_suggestions(message, keyword_results, clinic, sent):
+def _scan_suggestions(message, keyword_results, clinic, sent, unread_cv):
     """(suggestions, whole) from Claude's reply to a scan. Always a full set
     of fields in the right shape. Without any usable advice list the visitor
     gets the rule-based suggestions, and whole is False. sent: the
-    ai_input.PromptText Claude was given."""
+    ai_input.PromptText Claude was given. unread_cv: what it was not."""
     found, missing = ai_reply.read_json(message, _SCAN_SCHEMA)
+    found = _no_em_dashes(found)
+    _drop_untrue_advice(found, unread_cv)
     has_advice = any(found[field] for field in _ADVICE_LISTS)
     unread = sent.note("The keyword results cover all of it.")
     suggestions = _get_fallback_suggestions(keyword_results)
@@ -259,28 +304,30 @@ def get_ai_suggestions(resume_text, job_description, keyword_results, clinic=Fal
         # exact number the user sees (69.6 in prompt vs "70%" on screen reads
         # as two different scores).
         score_value = keyword_results.get("overall_score")
-        match_score = f"{whole_percent(score_value)}%" if score_value is not None else "Not scored — too few recognized job terms"
+        match_score = f"{whole_percent(score_value)}%" if score_value is not None else "Not scored: too few recognised job terms"
         priorities = keyword_results.get('priority_recommendations', [])
-        score_rule = (f"If mentioning the custom keyword coverage estimate, use exactly {match_score}."
+        score_rule = (f'If you mention the score, call it the "keyword match estimate" and use exactly {match_score}.'
                       if score_value is not None else "Do not state or invent a match percentage. The result is Not scored.")
 
         from datetime import datetime
         today = datetime.now().strftime('%B %Y')
 
         sent = ai_input.PromptText()
+        cv, job = sent.cv(resume_text, 6000), sent.job(job_description, 3000)
+        unread_cv = ai_claims.UnreadCV(sent.cv_read, sent.cv_unread)
         prompt = f"""You are an expert career coach and ATS (Applicant Tracking System) optimization specialist.
 Today's date is {today}. Any dates from 2025 or earlier are in the PAST, not the future. Do NOT flag past dates as fake or future-dated.
 
 Analyze this resume against the job description and provide specific, actionable suggestions.
 
 RESUME:
-{sent.cv(resume_text, 6000)}
+{cv}
 
 JOB DESCRIPTION:
-{sent.job(job_description, 3000)}
+{job}
 
 KEYWORD ANALYSIS RESULTS:
-- Custom keyword coverage estimate: {match_score}
+- Keyword match estimate: {match_score}
 - Missing Technical Skills: {', '.join(ai_input.first(missing_technical, 15)) if missing_technical else 'None'}
 - Missing Soft Skills: {', '.join(ai_input.first(missing_soft, 10)) if missing_soft else 'None'}
 - Missing Certifications: {', '.join(ai_input.first(missing_certs, 5)) if missing_certs else 'None'}
@@ -289,8 +336,8 @@ SCORE RULE: {score_rule} This is not an employer score or a prediction of suitab
 PRIORITIZED REQUIREMENTS: {json.dumps(_prompt_priorities(priorities))}
 Use these source-grounded priorities instead of alphabetically choosing tools. Respect required versus preferred criteria and alternative tools. Do not recommend a missing alternative when an accepted tool is already demonstrated.
 EXCLUDED TERMS: {json.dumps(ai_input.first(excluded_terms, _PROMPT_EXCLUDED_TERMS))}. These are satisfied alternatives or lack actionable requirement evidence. Do not describe them as required gaps anywhere, including the summary, quick wins, or keyword suggestions.
-WORDING: Call the document a "CV", not a "resume", and use UK spelling. Write tool and product names with their usual capitalisation (CDN, PostgreSQL).
-TRUTHFULNESS: Never add skills, metrics, or years of experience. Ask the user to supply real evidence; any suggested claim must be conditional on their actual experience. Do not suggest "seniority framing" to conceal an experience shortfall.{role_line}
+WORDING: Call the document a "CV", not a "resume", and use UK spelling. Never use an em dash. Write tool and product names with their usual capitalisation (CDN, PostgreSQL).
+TRUTHFULNESS: Never add skills, metrics, or years of experience. Ask the user to supply real evidence; any suggested claim must be conditional on their actual experience. Do not suggest "seniority framing" to conceal an experience shortfall.{role_line}{sent.cut_short()}{_found_in_unread_cv(unread_cv, keyword_results)}
 
 IMPORTANT: Keep your response concise. Each string value should be 1-2 sentences max. Respond with ONLY valid JSON, no other text:
 {{
@@ -327,7 +374,7 @@ IMPORTANT: Keep your response concise. Each string value should be 1-2 sentences
 }}
 
 IMPORTANT COACHING FOCUS:
-- In quick_wins and rewrite_suggestions, actively coach the user to ADD MEASURABLE IMPACT to their experience bullets. Advise them to think about: numbers, percentages, team sizes, time saved, cost reduced, revenue generated, uptime improved, users served, projects delivered. For example: "Your bullet about CI/CD pipelines would be stronger with a metric — how much did deployment time improve? Add the number."
+- In quick_wins and rewrite_suggestions, actively coach the user to ADD MEASURABLE IMPACT to their experience bullets. Advise them to think about: numbers, percentages, team sizes, time saved, cost reduced, revenue generated, uptime improved, users served, projects delivered. For example: "Your bullet about CI/CD pipelines would be stronger with a metric: how much did deployment time improve? Add the number."
 - Do NOT invent numbers for them. Ask them to recall and add their own real figures.
 - Emphasize: recruiters and ATS systems favor bullets with quantified results.
 
@@ -352,7 +399,7 @@ Limit: max 3 strengths, max 3 critical_improvements, max 4 keyword_suggestions, 
                 fallback["unbilled"] = True
             return fallback
 
-        suggestions, whole = _scan_suggestions(message, keyword_results, clinic, sent)
+        suggestions, whole = _scan_suggestions(message, keyword_results, clinic, sent, unread_cv)
         # Only a complete answer is reused; any other is retried next time.
         if whole and not clinic:
             ai_cache.cache_set(SCAN_CACHE_TOOL, suggestions, *cache_inputs)
@@ -471,34 +518,39 @@ def generate_cover_letter(resume_text, job_description):
         client = make_client(api_key)
 
         from datetime import datetime
-        today = datetime.now().strftime('%B %d, %Y')
+        now = datetime.now()
+        today = f"{now.day} {now:%B %Y}"  # 28 December 2026
 
         sent = ai_input.PromptText()
+        cv, job = sent.cv(resume_text, 6000), sent.job(job_description, 3000)
+        no_gaps = ("\nDo not write that the candidate lacks, does not know or is new to anything the job asks for. Leave it out."
+                   if sent.cv_unread.strip() else "")
         prompt = f"""You are an expert career coach writing a professional cover letter.
 
 Using the resume and job description below, write a compelling 3-4 paragraph cover letter that:
-1. Opens with a specific, engaging hook — NOT "I am writing to apply for..."
+1. Opens with a specific, engaging hook, NOT "I am writing to apply for..."
 2. Connects the candidate's strongest experiences to the job requirements
 3. Highlights 2-3 measurable achievements from their resume
 4. Closes with enthusiasm and a clear call to action
 5. Uses a professional but warm tone
 
 RESUME:
-{sent.cv(resume_text, 6000)}
+{cv}
 
 JOB DESCRIPTION:
-{sent.job(job_description, 3000)}
+{job}
 
 Today's date: {today}
 
 RULES:
 - Do NOT invent experience or skills not present in the resume
-- Do NOT state a years-of-experience figure unless the resume explicitly states one — never derive it from dates or echo the job description's requirement
-- Do NOT include placeholder text like [Company Name] or [Your Name] — use generic "your team" / "this role" if company name isn't in the job description
-- Keep it under 350 words
+- Do NOT state a years-of-experience figure unless the resume explicitly states one, and never derive it from dates or echo the job description's requirement
+- Do NOT include placeholder text like [Company Name] or [Your Name]. Use generic "your team" / "this role" if company name isn't in the job description
+- Write 250 to 300 words, and never more than 350
+- Use UK spelling, and never use an em dash
 - Write in first person
-- Do NOT include "Dear Hiring Manager" or sign-off — just the body paragraphs
-- Make every sentence count — no filler
+- Do NOT include "Dear Hiring Manager" or sign-off, just the body paragraphs
+- Make every sentence count, with no filler{sent.cut_short()}{no_gaps}
 
 Write the cover letter body now:"""
 
@@ -519,7 +571,12 @@ Write the cover letter body now:"""
 
         cover_letter, whole = ai_reply.read_text(message)
 
-        cover_letter = _letter_body(cover_letter)
+        cover_letter = _no_em_dashes(_letter_body(cover_letter))
+        # Claude can't know what the candidate lacks when it did not see the whole CV.
+        unread_cv = ai_claims.UnreadCV(sent.cv_read, sent.cv_unread)
+        true_letter = ai_claims.without(cover_letter, unread_cv.disowns)
+        taken_out = true_letter != cover_letter
+        cover_letter = true_letter
 
         if not cover_letter:
             ai_metrics.record_error(tool)
@@ -528,6 +585,9 @@ Write the cover letter body now:"""
         notes = [sent.note("Add anything important that the letter leaves out.")]
         if not whole:
             notes.insert(0, "This draft was cut short, so its ending is missing. Finish it yourself or write a new one.")
+        if taken_out:
+            notes.append("We took out what it said you lack, because the AI had not read all of your CV. "
+                         "Check that the letter still reads well.")
         result = {"cover_letter": cover_letter}
         if any(notes):
             result["note"] = " ".join(filter(None, notes))
@@ -731,6 +791,20 @@ def _clean_rewrite(data):
     return (out if any(out.values()) else None), [name for name in out if out[name] != full[name]], left_out
 
 
+def _drop_untrue_lines(found, unread):
+    """Take lines out of a Canva-ready version that say the CV lacks something
+    Claude was not sent, or that stand in for it ("Not stated in the CV").
+    Returns the names of sections left with nothing."""
+    if not unread.cut:
+        return []
+    had = [name for name in ("summary", "skills", "education") if found[name]]
+    untrue = lambda text: unread.is_placeholder(text) or unread.contradicts(text)
+    found["summary"] = ai_claims.without(found["summary"] or "", untrue)
+    for name in ("skills", "education"):
+        found[name] = [item for item in found[name] or [] if not untrue(item)]
+    return [name for name in had if not found[name]]
+
+
 def _rewrite_note(missing, trimmed, left_out, sent):
     """What a Canva-ready version leaves out, or "" when it is complete.
 
@@ -768,13 +842,16 @@ def generate_clinic_rewrite(resume_text, job_description, role=None):
     role_line = f"The user is aiming for this kind of role: {role}.\n" if role else ""
 
     sent = ai_input.PromptText(quote=True)  # never saved or emailed
+    cv, job = sent.cv(resume_text, _REWRITE_CV_CHARS), sent.job(job_description, 3000)
+    empty_sections = ("\nLeave a list empty when the text above has nothing for it. Never write \"not stated\" or similar."
+                      if sent.cv_unread.strip() else "")
     prompt = f"""You are helping a job seeker lay out their CV for one job, so they can paste each section into a CV design template.
 
 CV:
-{sent.cv(resume_text, _REWRITE_CV_CHARS)}
+{cv}
 
 JOB ADVERT:
-{sent.job(job_description, 3000)}
+{job}
 
 {role_line}RULES:
 - Use ONLY facts that are in the CV. Never add experience, employers, dates, qualifications, skills, tools, numbers or results that the CV does not state.
@@ -782,7 +859,7 @@ JOB ADVERT:
 - Put first the skills and experience that match the job advert, in the advert's wording where the CV supports it.
 - Leave out contact details, addresses, dates of birth and ID numbers.
 - Use UK spelling and plain, active language. Start each bullet with an action verb.
-- Summary: 3 sentences at most. Skills: up to 12 short items. Experience: each role as a heading ("Job title, Organisation, dates" as the CV gives them) with 3 to 5 bullets. Education: one line per qualification.
+- Summary: 3 sentences at most. Skills: up to 12 short items. Experience: each role as a heading ("Job title, Organisation, dates" as the CV gives them) with 3 to 5 bullets. Education: one line per qualification.{sent.cut_short()}{empty_sections}
 
 Respond with ONLY valid JSON, no other text:
 {{"summary": "...", "skills": ["..."], "experience": [{{"heading": "...", "bullets": ["..."]}}], "education": ["..."]}}"""
@@ -800,6 +877,7 @@ Respond with ONLY valid JSON, no other text:
         if message is None:
             return {"error": ai_budget.BUDGET_EXCEEDED_MESSAGE, "unbilled": True}
         found, missing = ai_reply.read_json(message, _REWRITE_SCHEMA, exact=True)
+        missing += _drop_untrue_lines(found, ai_claims.UnreadCV(sent.cv_read, sent.cv_unread))
         sections, trimmed, left_out = _clean_rewrite(found)
         # Bullets without the job they belong to: the title and employer are lost.
         if "experience" not in missing and any(role["bullets"] and not role["heading"] for role in found["experience"] or []):
