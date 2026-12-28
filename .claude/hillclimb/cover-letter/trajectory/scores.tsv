@@ -1,0 +1,41 @@
+id	split	baseline	v1	v2	v3	v4
+train--mismatch--graphic-designer--vs--pen-tester	train	1.000	0.500	0.500	0.667	1.000
+train--dotnet-developer--strong_literal	train	0.000	0.500	1.000	1.000	1.000
+train--sales-exec--strong_reworded	train	0.000	1.000	0.750	0.500	0.500
+train--data-engineer--partial	train	0.000	1.000	0.750	0.667	0.833
+train--devops-engineer--career_changer	train	0.000	0.000	0.500	1.000	0.833
+train--mismatch--bookkeeper--vs--ml-engineer	train	1.000	0.500	0.750	1.000	1.000
+train--mismatch--mobile-ios--vs--office-admin	train	0.000	0.000	0.250	0.167	0.333
+train--bookkeeper--strong_literal	train	0.000	1.000	0.750	0.833	0.500
+train--project-manager--strong_literal	train	0.000	0.500	0.750	0.667	0.333
+train--network-engineer--strong_literal	train	0.000	1.000	1.000	1.000	0.667
+train--retail-manager--strong_literal	train	0.000	0.500	0.750	0.667	0.333
+train--frontend-developer--strong_reworded	train	0.500	0.500	0.000	0.333	0.667
+train--ecommerce-manager--strong_reworded	train	0.000	0.500	0.750	1.000	0.833
+train--solutions-architect--strong_reworded	train	0.000	0.500	0.500	1.000	0.667
+train--graphic-designer--partial	train	0.000	0.500	0.500	0.667	1.000
+train--sre--partial	train	0.000	0.500	1.000	0.500	0.833
+train--site-manager--partial	train	0.000	0.000	0.500	0.500	0.833
+train--mobile-ios--partial	train	0.000	0.500	1.000	0.667	0.667
+train--hr-advisor--partial	train	0.500	0.500	1.000	0.500	0.667
+train--care-worker--career_changer	train	0.500	0.500	0.500	0.667	1.000
+train--social-worker--career_changer	train	0.000	1.000	0.750	0.833	0.833
+train--chef-de-partie--career_changer	train	0.000	0.000	0.500	0.833	0.667
+train--events-coordinator--career_changer	train	0.000	0.500	0.500	0.167	0.667
+train--staff-nurse--career_changer	train	0.000	0.000	1.000	0.333	1.000
+heldout--mismatch--electrician--vs--backend-developer	test	0.500			0.500	
+heldout--mismatch--primary-teacher--vs--database-admin	test	0.500			1.000	
+heldout--data-analyst--strong_literal	test	0.000			1.000	
+heldout--accountant--strong_literal	test	0.000			1.000	
+heldout--technical-writer--strong_literal	test	0.500			0.500	
+heldout--security-analyst--strong_reworded	test	0.500			1.000	
+heldout--customer-service--strong_reworded	test	0.000			0.500	
+heldout--bi-analyst-nhs--strong_reworded	test	0.000			1.000	
+heldout--scrum-master--partial	test	0.000			1.000	
+heldout--warehouse-operative--partial	test	0.500			1.000	
+heldout--product-manager--partial	test	0.500			1.000	
+heldout--it-support--partial	test	0.000			0.500	
+heldout--qa-automation--career_changer	test	0.000			0.500	
+heldout--primary-teacher--career_changer	test	0.000			0.000	
+heldout--cloud-engineer--career_changer	test	0.000			0.500	
+heldout--receptionist--career_changer	test	0.000			1.000	

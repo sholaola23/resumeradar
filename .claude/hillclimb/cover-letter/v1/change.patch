@@ -1,0 +1,47 @@
+diff --git a/backend/ai_analyzer.py b/backend/ai_analyzer.py
+index eec49ef..c0a165e 100644
+--- a/backend/ai_analyzer.py
++++ b/backend/ai_analyzer.py
+@@ -359,16 +359,22 @@ def generate_cover_letter(resume_text, job_description):
+         from datetime import datetime
+         today = datetime.now().strftime('%B %d, %Y')
+ 
+-        prompt = f"""You are an expert career coach writing a professional cover letter.
+-
+-Using the resume and job description below, write a compelling 3-4 paragraph cover letter that:
+-1. Opens with a specific, engaging hook — NOT "I am writing to apply for..."
+-2. Connects the candidate's strongest experiences to the job requirements
+-3. Highlights 2-3 measurable achievements from their resume
+-4. Closes with enthusiasm and a clear call to action
+-5. Uses a professional but warm tone
+-
+-RESUME:
++        prompt = f"""Write a cover letter for the candidate whose CV is below, for the job described below. The candidate will send it under their own name, so every claim in it must be something the CV shows.
++
++Write 3-4 paragraphs that:
++1. Open with a concrete fact from the CV that matters for this job (a piece of work, a result, a responsibility), NOT "I am writing to apply for..."
++2. Connect the candidate's most relevant experience to the job's requirements
++3. Mention the results the CV states, with its own figures; if the CV gives no figures, describe the work plainly
++4. Close with a clear, confident next step
++5. Use a professional but warm tone
++
++TRUTHFULNESS (the most important part):
++- Use only facts the CV states. No stories, scenes, quotes, testimonials, feelings or outcomes the CV does not contain.
++- Keep each duty at the level the CV gives it. If the CV says "deployed", "helped", "worked on" or "supported", do not write "led", "owned" or "drove". Do not turn one into several, a course or exam in progress into a qualification held, or one project into "years of" experience.
++- Do not add results the CV does not state, such as "without disruption", "on time" or "under budget".
++- Where the job asks for something the CV does not show, do not claim it. Either leave it out, or link it honestly to the nearest thing the CV does show.
++
++CV:
+ {_safe_truncate(resume_text, 6000)}
+ 
+ JOB DESCRIPTION:
+@@ -377,8 +383,7 @@ JOB DESCRIPTION:
+ Today's date: {today}
+ 
+ RULES:
+-- Do NOT invent experience or skills not present in the resume
+-- Do NOT state a years-of-experience figure unless the resume explicitly states one — never derive it from dates or echo the job description's requirement
++- Do NOT state a years-of-experience figure unless the CV explicitly states one — never derive it from dates or echo the job description's requirement
+ - Do NOT include placeholder text like [Company Name] or [Your Name] — use generic "your team" / "this role" if company name isn't in the job description
+ - Keep it under 350 words
+ - Write in first person
