@@ -1,0 +1,17 @@
+name: Gate probe
+# TEMPORARY. Removed before review.
+on:
+  push:
+    branches: [claude/project-thread-mjh2zu]
+permissions:
+  contents: read
+jobs:
+  case:
+    name: ${{ matrix.mode }}
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [all-pass, one-fails, one-times-out, skipped, fails-then-rerun]
+    uses: ./.github/workflows/gate-probe-case.yml
+    with:
+      mode: ${{ matrix.mode }}
