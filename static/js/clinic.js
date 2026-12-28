@@ -127,6 +127,19 @@
     }
 
     // ---- Scan ----
+    $('resumeFile').addEventListener('change', function () {
+        var file = this.files[0];
+        var tooLarge = !!file && file.size > 5 * 1024 * 1024;
+        if (tooLarge) this.value = '';
+        text($('fileError'), tooLarge ? 'Your CV is too large. Please choose a file under 5MB or paste your CV text.' : '');
+        show($('fileError'), tooLarge);
+    });
+
+    // A chosen file is sent instead of the text, so newer text must replace it.
+    $('resumeText').addEventListener('input', function () {
+        if (this.value.trim()) $('resumeFile').value = '';
+    });
+
     var last = null;
     function scan() {
         var jd = $('jobDescription').value.trim();
@@ -140,14 +153,21 @@
         form.append('role', role ? role.value : '');
         if (file) form.append('resume_file', file); else form.append('resume_text', cv);
 
-        show($('scanError'), false); show($('results'), false);
+        show($('scanError'), false); show($('fileError'), false); show($('results'), false);
         $('scanBtn').disabled = true;
         progress(true, 'Checking your CV…');
         send('/api/clinic/scan', { method: 'POST', body: form },
             { queued: function () { progress(true, QUEUED, true); }, retrying: function () { progress(true, RETRYING); } })
             .then(function (res) {
                 progress(false);
-                if (!res.ok) { handleProblem(res); return; }
+                if (!res.ok) {
+                    // A refused file can't work a second time. Drop it, or it
+                    // would be sent again in place of the text they paste.
+                    var refused = file && (res.status === 413 || res.d.bad_file);
+                    if (refused && $('resumeFile').files[0] === file) $('resumeFile').value = '';
+                    handleProblem(res);
+                    return;
+                }
                 last = { cv: res.d.resume_text, jd: jd, role: role ? role.value : '' };
                 render(res.d);
             })
@@ -251,7 +271,7 @@
                 if (stale()) return;
                 if (!res.ok) {
                     if (res.d && res.d.reenter) { say(''); handleProblem(res); return; }
-                    say(res.d && res.d.busy ? VERY_BUSY : (res.d && res.d.error) || 'That did not work. Please try again.');
+                    say(res.d && res.d.busy ? VERY_BUSY : (res.d && res.d.error) || 'The Canva-ready version could not be made. Please try again.');
                     return;
                 }
                 var s = res.d.sections || {};

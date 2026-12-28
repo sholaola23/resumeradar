@@ -4,6 +4,11 @@
         scoreText(score) {
             return Number.isFinite(score) ? `${Math.round(score)}%` : 'Not scored';
         },
+        // The server only needs the signed report fields, which it names, never
+        // the CV text. A whole scan can be too large to send back.
+        reportPayload(scan) {
+            return Object.fromEntries(scan.report_fields.map(name => [name, scan[name]]));
+        },
         scoreDelta(current, previous) {
             if (!current || !previous || !current.jobKey || !current.scoreVersion ||
                 current.jobKey !== previous.jobKey || current.scoreVersion !== previous.scoreVersion ||

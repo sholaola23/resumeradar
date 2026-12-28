@@ -102,6 +102,183 @@ test.describe('Scan with a CV and a job description', () => {
   });
 });
 
+test.describe('CV file too large', () => {
+  const pdf = (size: number) => ({ name: 'big_cv.pdf', mimeType: 'application/pdf', buffer: Buffer.alloc(size, 'x') });
+  const LIMIT = 5 * 1024 * 1024;
+  const TOO_LARGE = 'Your CV is too large. Please choose a file under 5MB or paste your CV text.';
+
+  for (const [label, file, message] of [
+    ['a file over 5 MB', pdf(LIMIT + 1), TOO_LARGE],
+    ['a file of the wrong type', { ...pdf(10), name: 'cv.txt', mimeType: 'text/plain' }, 'Please upload a PDF or DOCX file.'],
+  ] as const) {
+    test(`home page: ${label} is refused and never sent`, async ({ page }) => {
+      const sent: string[] = [];
+      page.on('request', (r) => { if (r.url().endsWith('/api/scan')) sent.push(r.url()); });
+      await page.goto('/');
+      await page.locator('#jobDescription').fill(fixtures.job_description);
+      await page.locator('#resumeFile').setInputFiles(file);
+      await expect(page.locator('#uploadError')).toHaveText(message);
+      await checkPage(page, `home ${label}`);
+      await page.locator('#scanBtn').click();
+      await expect(page.locator('#uploadError')).toContainText('Please upload your CV');
+      expect(sent).toEqual([]);
+    });
+  }
+
+  test('home page: a file of exactly 5 MB gets the reason from the server', async ({ page, guard }) => {
+    guard.allowConsole.push(/status of 413/);
+    await page.goto('/');
+    await page.locator('#jobDescription').fill(fixtures.job_description);
+    await page.locator('#resumeFile').setInputFiles(pdf(LIMIT));
+    await page.locator('#scanBtn').click();
+    await expect(page.locator('#errorMessage')).toHaveText(TOO_LARGE);
+    await checkPage(page, 'home exactly 5 MB');
+  });
+
+  test('clinic page: a large file is refused beside the file box, or by the server', async ({ page, guard }) => {
+    guard.allowConsole.push(/status of 413/);
+    await page.goto('/clinic');
+    await page.locator('#clinicCode').fill(fixtures.clinic_code);
+    await page.locator('#codeBtn').click();
+    await page.locator('#jobDescription').fill(fixtures.job_description);
+    await page.locator('#resumeFile').setInputFiles(pdf(LIMIT + 1));
+    await expect(page.locator('#fileError')).toHaveText(TOO_LARGE);
+    await expect(page.locator('#resumeFile')).toHaveValue('');
+    await page.locator('#fileError').scrollIntoViewIfNeeded();
+    await checkPage(page, 'clinic file over 5 MB');
+    await page.locator('#resumeFile').setInputFiles(pdf(LIMIT));
+    await expect(page.locator('#fileError')).toBeHidden();
+    await page.locator('#scanBtn').click();
+    await expect(page.locator('#scanErrorText')).toHaveText(TOO_LARGE);
+    await expect(page.locator('#retryBtn')).toBeHidden(); // the same file can't work
+    await checkPage(page, 'clinic exactly 5 MB');
+  });
+
+  // Each kind of file the server refuses. The rest (test_too_large_requests.py)
+  // come back marked the same way. The last column makes the fake server give
+  // that answer to the next upload, as such a file is slow to make for real.
+  const REFUSED = [
+    ['too large', pdf(LIMIT), 'too large', ''],
+    ['unreadable', pdf(1000), 'PDF', ''],
+    ['of the wrong type', { ...pdf(10), name: 'cv.txt', mimeType: 'text/plain' }, 'PDF or DOCX', ''],
+    ['too complex', pdf(1000), 'more complex than we can process', 'TOO_HEAVY'],
+    ['too long', pdf(1000), 'more text than a CV usually does', 'TOO_MUCH_TEXT'],
+    ['partly unreadable', pdf(1000), 'Could not read that PDF', 'PDF_UNREADABLE'],
+    ['sent after several slow ones', pdf(1000), 'last few files took a long time', 'PAUSED'],
+  ] as const;
+  const refuseNextUpload = async (page: Page, answer: string) => {
+    if (answer) expect((await page.request.post(`/__user-check/next-upload/${answer}`)).status()).toBe(200);
+  };
+
+  for (const [label, file, message, answer] of REFUSED) {
+    test(`home page: text pasted after a file that is ${label} is what gets scanned`, async ({ page, guard }) => {
+      guard.allowConsole.push(/status of 4(00|13|29)/);
+      await refuseNextUpload(page, answer);
+      await page.goto('/');
+      await page.locator('#jobDescription').fill(fixtures.job_description);
+      await page.locator('#resumeFile').setInputFiles(file);
+      const refusal = page.locator('#uploadError:visible, #errorMessage:visible');
+      if (!(await refusal.count())) await page.locator('#scanBtn').click();
+      await expect(refusal).toContainText(message);
+      await page.locator('.tab-btn[data-tab="paste"]').click();
+      await page.locator('#resumeText').fill(fixtures.cv_text);
+      await page.locator('#scanBtn').click();
+      await expectScanResults(page);
+    });
+
+    for (const order of ['before', 'after'] as const) {
+      test(`clinic page: text pasted ${order} a file that is ${label} is what gets scanned`, async ({ page, guard }) => {
+        guard.allowConsole.push(/status of 4(00|13|29)/);
+        await refuseNextUpload(page, answer);
+        await page.goto('/clinic');
+        await page.locator('#clinicCode').fill(fixtures.clinic_code);
+        await page.locator('#codeBtn').click();
+        await page.locator('#jobDescription').fill(fixtures.job_description);
+        if (order === 'before') await page.locator('#resumeText').fill(fixtures.cv_text);
+        await page.locator('#resumeFile').setInputFiles(file);
+        await page.locator('#scanBtn').click();
+        await expect(page.locator('#scanErrorText')).toContainText(message);
+        await expect(page.locator('#resumeFile')).toHaveValue('');
+        if (order === 'after') await page.locator('#resumeText').fill(fixtures.cv_text);
+        await page.locator('#scanBtn').click();
+        await expect(page.locator('#results')).toBeVisible();
+        await expect(page.locator('#scanError')).toBeHidden();
+      });
+    }
+  }
+
+  for (const path of ['/', '/clinic']) {
+    test(`${path}: a job advert just under the limit, with line breaks, is scanned`, async ({ page }) => {
+      await page.goto(path);
+      if (path === '/clinic') {
+        await page.locator('#clinicCode').fill(fixtures.clinic_code);
+        await page.locator('#codeBtn').click();
+      } else {
+        await page.locator('.tab-btn[data-tab="paste"]').click();
+      }
+      const advert = `${fixtures.job_description}\n`.repeat(100).replace(/(.{60}) /g, '$1\n').slice(0, 19_990);
+      await page.locator('#jobDescription').fill(advert);
+      await page.locator('#resumeText').fill(fixtures.cv_text);
+      await page.locator('#scanBtn').click();
+      await expect(page.locator('#results')).toBeVisible({ timeout: 30_000 });
+    });
+  }
+
+  test('clinic page: a file that arrives while others are read is kept and sent again', async ({ page, guard }) => {
+    guard.allowConsole.push(/status of 503/);
+    await refuseNextUpload(page, 'BUSY');
+    const docx = await (await page.request.get('/__user-check/sample-cv.docx')).body();
+    await page.goto('/clinic');
+    await page.locator('#clinicCode').fill(fixtures.clinic_code);
+    await page.locator('#codeBtn').click();
+    await page.locator('#jobDescription').fill(fixtures.job_description);
+    await page.locator('#resumeFile').setInputFiles({ name: 'cv.docx', mimeType: 'application/octet-stream', buffer: docx });
+    await page.locator('#scanBtn').click();
+    await expect(page.locator('#progressText')).toContainText("You're in the queue");
+    await expect(page.locator('#resumeFile')).toHaveValue(/cv\.docx/);
+    await expect(page.locator('#results')).toBeVisible({ timeout: 30_000 }); // it waits 4 to 9 seconds
+  });
+
+  test('clinic page: whichever was added last, the file or the text, is scanned', async ({ page }) => {
+    const docx = await (await page.request.get('/__user-check/sample-cv.docx')).body();
+    const file = { name: 'cv.docx', mimeType: 'application/octet-stream', buffer: docx };
+    const weaker = 'Shop assistant. Served customers, handled cash and kept the shelves tidy for three years in a busy high street store.';
+    await page.goto('/clinic');
+    await page.locator('#clinicCode').fill(fixtures.clinic_code);
+    await page.locator('#codeBtn').click();
+    await page.locator('#jobDescription').fill(fixtures.job_description);
+    const scan = async () => {
+      const [reply] = await Promise.all([page.waitForResponse(isApi('/api/clinic/scan')), page.locator('#scanBtn').click()]);
+      await expect(page.locator('#results')).toBeVisible();
+      return (await reply.json()).resume_text as string;
+    };
+    await page.locator('#resumeFile').setInputFiles(file);
+    const fromFile = await scan();
+    expect(fromFile).not.toContain('Shop assistant');
+    await page.locator('#resumeText').fill(weaker);
+    await expect(page.locator('#resumeFile')).toHaveValue('');
+    expect(await scan()).toContain('Shop assistant');
+    await page.locator('#resumeFile').setInputFiles(file);
+    expect(await scan()).toBe(fromFile);
+    await page.locator('#againBtn').click(); // "Check another job" keeps the file
+    await page.locator('#jobDescription').fill(fixtures.job_description);
+    expect(await scan()).toBe(fromFile);
+  });
+
+  test('clinic page: a problem with the job advert keeps the chosen file', async ({ page, guard }) => {
+    guard.allowConsole.push(/status of 400/);
+    await page.goto('/clinic');
+    await page.locator('#clinicCode').fill(fixtures.clinic_code);
+    await page.locator('#codeBtn').click();
+    await page.locator('#jobDescription').evaluate((el) => el.removeAttribute('maxlength'));
+    await page.locator('#jobDescription').fill('word '.repeat(4100));
+    await page.locator('#resumeFile').setInputFiles(pdf(1000));
+    await page.locator('#scanBtn').click();
+    await expect(page.locator('#scanErrorText')).toContainText('job advert is too long');
+    await expect(page.locator('#resumeFile')).toHaveValue(/big_cv\.pdf/);
+  });
+});
+
 // The scan must be fully useful when AI is not: the daily budget is spent,
 // or Claude fails (outage, timeout, missing key). AI advice is an extra.
 for (const [state, label] of [
@@ -303,6 +480,15 @@ test.describe('Report: download and email', () => {
     const path = await file.path();
     const { readFileSync } = await import('node:fs');
     expect(readFileSync(path).subarray(0, 4).toString()).toBe('%PDF');
+  });
+
+  test('download the PDF report for a very long advert with no full stops', async ({ page }) => {
+    const skills = 'Python AWS Docker Kubernetes SQL Terraform Ansible Jenkins Java React Angular PostgreSQL MongoDB Redis Kafka Spark Hadoop Tableau Excel Salesforce Azure Linux Git Agile Scrum Jira'.split(' ');
+    const advert = 'Required: ' + Array.from({ length: 520 }, (_, i) => `experience of ${skills[i % skills.length]} in a busy team,`).join(' ');
+    await scanPasted(page, advert.slice(0, 20_000));
+    const download = page.waitForEvent('download');
+    await page.locator('#downloadReportBtn').click();
+    expect((await download).suggestedFilename()).toMatch(/\.pdf$/);
   });
 
   test('a wrong address shows its error by the field, or in front of the email dialog', async ({ page, guard }) => {
