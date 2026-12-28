@@ -659,6 +659,38 @@ test.describe('"This job" is the job on screen', () => {
     });
   }
 
+  // A scan that came back but could not be drawn. Its letter must not wait for the next report.
+  for (const odd of [{ strengths: 'Good' }, { quick_wins: [null] }, { cover_letter_points: 'x' }]) {
+    test(`a report that stops drawing at ${Object.keys(odd)[0]} leaves no letter behind, then or on the next scan`, async ({ page, guard }) => {
+      guard.allowConsole.push(/Scan error/);
+      const other = `Robin Other\nrobin.other@example.com\n${fixtures.cv_text}`;
+      const oddScan = async (cv: string, job: string) => {
+        await page.route('**/api/scan', async (route) => {
+          const response = await route.fetch();
+          const data = await response.json();
+          await route.fulfill({ response, json: { ...data, ai_suggestions: { ...data.ai_suggestions, ...odd } } });
+        }, { times: 1 });
+        await page.locator('.tab-btn[data-tab="paste"]').click();
+        await page.locator('#resumeText').fill(cv);
+        await page.locator('#jobDescription').fill(job);
+        await page.locator('#scanBtn').click();
+        await expect(page.locator('#errorMessage')).toContainText('could not show the report');
+      };
+      await pasteAndScan(page, ANALYST);
+      await editedLetter(page);
+      await oddScan(other, NURSE);
+      await expectNoLetter(page);
+
+      // "Rescan my updated CV" covers one scan, even one that could not be drawn.
+      await scanNext(page, 'the form', ANALYST);
+      await editedLetter(page);
+      await page.locator('#rescanUpdatedBtn').click();
+      await oddScan(fixtures.cv_text, ANALYST);
+      await scanNext(page, 'the form', ANALYST, other);
+      await expectNoLetter(page);
+    });
+  }
+
   test('a cover letter error goes on the next scan, even of the same job', async ({ page, guard }) => {
     guard.allowConsole.push(/status of 500/);
     await pasteAndScan(page, ANALYST);

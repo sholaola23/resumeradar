@@ -102,7 +102,7 @@ class FakeClaude:
                 raise _status_error(500)
             self._bill(model, input_tokens, output_tokens)
             return types.SimpleNamespace(
-                content=[types.SimpleNamespace(type='text', text='{"summary": "ok"}')],
+                content=[types.SimpleNamespace(type='text', text='{"summary": "ok", "strengths": ["ok"]}')],
                 usage=types.SimpleNamespace(input_tokens=input_tokens, output_tokens=output_tokens),
             )
         finally:

@@ -190,20 +190,24 @@ SCAN_REPLY = json.dumps(FIXTURES['fake_ai']['scan'])
 
 
 class _Message:
-    def __init__(self, text):
+    def __init__(self, text, stop_reason='end_turn'):
+        self.stop_reason = stop_reason
         self.content = [types.SimpleNamespace(type='text', text=text)]
         self.usage = types.SimpleNamespace(input_tokens=1200, output_tokens=300)
 
 
 # What fake Claude does now. 'ok' answers; 'down' raises, as a timeout or
 # outage would. Set through /__user-check/ai and put back to 'ok' by reset.
-AI_STATE = {'mode': 'ok'}
+# 'reply' replaces the canned scan, clinic or letter reply with any text.
+AI_STATE = {'mode': 'ok', 'reply': None, 'stop_reason': None}
 
 
 class _Messages:
     def create(self, model=None, max_tokens=None, messages=None, **_):
         if AI_STATE['mode'] == 'down':
             raise ConnectionError('user check: fake Claude is down')
+        if AI_STATE['reply'] is not None:
+            return _Message(AI_STATE['reply'], AI_STATE['stop_reason'])
         prompt = messages[0]['content'] if messages else ''
         if 'cover_letter_points' in prompt:
             return _Message(SCAN_REPLY)
@@ -286,7 +290,7 @@ import app as resumeradar  # noqa: E402
 
 if resumeradar._redis_client is None:
     sys.exit('user check: the app could not reach the private Redis, so nothing would be tested properly')
-from flask import jsonify, send_file  # noqa: E402
+from flask import jsonify, request, send_file  # noqa: E402
 
 flask_app = resumeradar.app
 
@@ -318,9 +322,36 @@ def _reset():
         OUTBOX.clear()
         BEEHIIV.clear()
         BLOCKED.clear()
-    AI_STATE['mode'] = 'ok'
+    AI_STATE.update(mode='ok', reply=None, stop_reason=None)
+    resumeradar.read_upload = _real_read_upload
     SENDERS.update(beehiiv='ok', resend='ok')
     return jsonify({'reset': True})
+
+
+@flask_app.post('/__user-check/ai-reply')
+def _ai_reply():
+    """Make fake Claude send this exact text, however broken, until reset."""
+    data = request.get_json()
+    AI_STATE.update(reply=data['text'], stop_reason=data.get('stop_reason', 'end_turn'))
+    return jsonify({'ok': True})
+
+
+_real_read_upload = resumeradar.read_upload
+_UPLOAD_STATUS = {'BUSY': {'status': 503}, 'PAUSED': {'status': 429}}
+
+
+@flask_app.post('/__user-check/next-upload/<answer>')
+def _next_upload(answer):
+    """Refuse the next upload with one of upload_reader's own answers, by name."""
+    from backend import resume_parser, upload_reader
+    message = resume_parser.PDF_UNREADABLE if answer == 'PDF_UNREADABLE' else getattr(upload_reader, answer)
+
+    def refuse(*_args, **_options):
+        resumeradar.read_upload = _real_read_upload
+        return upload_reader._refused(message, **_UPLOAD_STATUS.get(answer, {}))
+
+    resumeradar.read_upload = refuse
+    return jsonify({'next upload': answer})
 
 
 @flask_app.post('/__user-check/<sender>/<mode>')
@@ -366,7 +397,7 @@ def _sample_docx():
 
 
 # The user check's own routes skip the app's rate limits.
-for _name in ('_outbox', '_beehiiv', '_blocked', '_reset', '_sample_docx', '_ai_mode', '_sender_mode'):
+for _name in ('_outbox', '_beehiiv', '_blocked', '_reset', '_sample_docx', '_ai_mode', '_ai_reply', '_sender_mode'):
     resumeradar.limiter.exempt(flask_app.view_functions[_name])
 
 

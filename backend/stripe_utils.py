@@ -4,11 +4,14 @@ Handles payment session creation and verification for the CV Builder.
 """
 
 import os
-import stripe
 
 
-# Initialize Stripe with secret key
-stripe.api_key = os.getenv("STRIPE_SECRET_KEY")
+def load_stripe():
+    """The Stripe library, with its key set. Imported on first use, because it
+    adds about 37MB to each web worker and payments are switched off."""
+    import stripe
+    stripe.api_key = os.getenv("STRIPE_SECRET_KEY")
+    return stripe
 
 
 def create_checkout_session(cv_token, template, success_url, cancel_url, delivery_email=None, format_choice="both", tier="standard"):
@@ -32,6 +35,7 @@ def create_checkout_session(cv_token, template, success_url, cancel_url, deliver
     if not price_id:
         return {"error": "Payment service not configured."}
 
+    stripe = load_stripe()
     try:
         metadata = {
             "cv_token": cv_token,
@@ -76,6 +80,7 @@ def verify_checkout_payment(session_id, expected_token):
     Returns:
         dict with verified=True/False and template choice
     """
+    stripe = load_stripe()
     try:
         session = stripe.checkout.Session.retrieve(session_id)
 
@@ -120,6 +125,7 @@ def create_bundle_checkout_session(plan, bundle_token, delivery_email, success_u
     if not price_id:
         return {"error": f"Bundle plan '{plan}' not configured."}
 
+    stripe = load_stripe()
     try:
         metadata = {
             "bundle_token": bundle_token,
@@ -162,6 +168,7 @@ def verify_bundle_payment(session_id):
     Returns:
         dict with verified=True, bundle_token, plan, delivery_email or verified=False
     """
+    stripe = load_stripe()
     try:
         session = stripe.checkout.Session.retrieve(session_id)
 
@@ -199,6 +206,7 @@ def verify_webhook_signature(payload, sig_header):
         print("Stripe webhook secret not configured")
         return None
 
+    stripe = load_stripe()
     try:
         event = stripe.Webhook.construct_event(
             payload, sig_header, webhook_secret
