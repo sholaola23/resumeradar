@@ -123,6 +123,11 @@
         show($('fileError'), tooLarge);
     });
 
+    // A chosen file is sent instead of the text, so newer text must replace it.
+    $('resumeText').addEventListener('input', function () {
+        if (this.value.trim()) $('resumeFile').value = '';
+    });
+
     var last = null;
     function scan() {
         var jd = $('jobDescription').value.trim();

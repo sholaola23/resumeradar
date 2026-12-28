@@ -239,6 +239,32 @@ test.describe('CV file too large', () => {
     await expect(page.locator('#results')).toBeVisible({ timeout: 30_000 }); // it waits 4 to 9 seconds
   });
 
+  test('clinic page: whichever was added last, the file or the text, is scanned', async ({ page }) => {
+    const docx = await (await page.request.get('/__user-check/sample-cv.docx')).body();
+    const file = { name: 'cv.docx', mimeType: 'application/octet-stream', buffer: docx };
+    const weaker = 'Shop assistant. Served customers, handled cash and kept the shelves tidy for three years in a busy high street store.';
+    await page.goto('/clinic');
+    await page.locator('#clinicCode').fill(fixtures.clinic_code);
+    await page.locator('#codeBtn').click();
+    await page.locator('#jobDescription').fill(fixtures.job_description);
+    const scan = async () => {
+      const [reply] = await Promise.all([page.waitForResponse(isApi('/api/clinic/scan')), page.locator('#scanBtn').click()]);
+      await expect(page.locator('#results')).toBeVisible();
+      return (await reply.json()).resume_text as string;
+    };
+    await page.locator('#resumeFile').setInputFiles(file);
+    const fromFile = await scan();
+    expect(fromFile).not.toContain('Shop assistant');
+    await page.locator('#resumeText').fill(weaker);
+    await expect(page.locator('#resumeFile')).toHaveValue('');
+    expect(await scan()).toContain('Shop assistant');
+    await page.locator('#resumeFile').setInputFiles(file);
+    expect(await scan()).toBe(fromFile);
+    await page.locator('#againBtn').click(); // "Check another job" keeps the file
+    await page.locator('#jobDescription').fill(fixtures.job_description);
+    expect(await scan()).toBe(fromFile);
+  });
+
   test('clinic page: a problem with the job advert keeps the chosen file', async ({ page, guard }) => {
     guard.allowConsole.push(/status of 400/);
     await page.goto('/clinic');
