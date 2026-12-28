@@ -11,6 +11,7 @@ and checks that every function that calls Claude says what it left out.
 """
 
 import json
+import re
 
 
 def shorten(text, max_chars):
@@ -20,6 +21,8 @@ def shorten(text, max_chars):
     start = text[:max_chars]
     for end in ('.', '\n', ';', ')'):
         pos = start.rfind(end)
+        while end == '.' and pos > 0 and text[pos + 1:pos + 2].strip():  # inside "Node.js"
+            pos = start.rfind(end, 0, pos)
         if pos > max_chars * 0.7:  # don't cut too aggressively
             return start[:pos + 1]
     return start
@@ -56,7 +59,9 @@ class PromptText:
 
     def cv(self, text, max_chars):
         self.cv_read = self._start_of("Your CV", text, max_chars)
-        self.cv_unread = text[len(self.cv_read):]
+        # A word that was cut in two was not read.
+        half_word = re.search(r"\S*$", self.cv_read)[0] if text[len(self.cv_read):][:1].strip() else ""
+        self.cv_unread = text[len(self.cv_read) - len(half_word):] if len(self.cv_read) < len(text) else ""
         return self.cv_read
 
     def job(self, text, max_chars):

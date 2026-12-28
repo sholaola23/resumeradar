@@ -147,15 +147,20 @@ def _prompt_priorities(priorities):
             for item in priorities[:8]]
 
 
+# "2021 (dash) 2023" or "2021 (dash) Mar 2023", but not "in 2023 (dash) 3 months early".
+_YEARS_DASH = re.compile(r"(?<=\b(?:19|20)\d\d)[ \t]*\u2014[ \t]*(?=(?:[A-Z][a-z]{2,8} )?(?:19|20)\d\d\b|(?:present|now|current|today)\b)",
+                         re.IGNORECASE)
+
+
 def _no_em_dashes(value):
-    """An AI reply with each em dash made a comma, or "to" between figures."""
+    """An AI reply with each em dash made a comma, or "to" between years."""
     if isinstance(value, dict):
         return {key: _no_em_dashes(item) for key, item in value.items()}
     if isinstance(value, list):
         return [_no_em_dashes(item) for item in value]
     if not isinstance(value, str):
         return value
-    value = re.sub(r"(?<=\d)[ \t]*\u2014[ \t]*(?=\d)", " to ", value)
+    value = _YEARS_DASH.sub(" to ", value)
     value = re.sub(r"^[ \t]*\u2014[ \t]*|[ \t]*\u2014[ \t]*$", "", value, flags=re.MULTILINE)
     value = re.sub(r"(?<=[,.;:!?])[ \t]*\u2014[ \t]*", " ", value)
     return re.sub(r"[ \t]*\u2014[ \t]*", ", ", value)
@@ -174,16 +179,19 @@ def _found_in_unread_cv(unread, keyword_results):
 
 def _drop_untrue_advice(found, unread):
     """Take out advice that calls something missing when it is in the part of
-    the CV Claude was not sent."""
+    the CV Claude was not sent. Returns the fields left with nothing."""
     if not unread.cut:
-        return
-    found["summary"] = ai_claims.without(found["summary"] or "", unread.contradicts)
+        return []
+    had = [field for field in found if found[field]]
+    found["summary"] = ai_claims.without(found["summary"] or "", unread.contradicts)[0]
+    # This list is by definition of missing keywords.
+    found["keyword_suggestions"] = [item for item in found["keyword_suggestions"] or []
+                                    if not unread.names(item["keyword"]) and not unread.contradicts(item["how_to_add"])]
     for field, items in found.items():
-        if isinstance(items, list):
+        if isinstance(items, list) and field != "keyword_suggestions":
             found[field] = [item for item in items if not unread.contradicts(
                 " ".join(item.values()) if isinstance(item, dict) else item)]
-    # This list is by definition of missing keywords.
-    found["keyword_suggestions"] = [item for item in found["keyword_suggestions"] or [] if not unread.names(item["keyword"])]
+    return [field for field in had if not found[field]]
 
 
 def _scan_limit_note():
@@ -213,7 +221,8 @@ def _scan_suggestions(message, keyword_results, clinic, sent, unread_cv):
     ai_input.PromptText Claude was given. unread_cv: what it was not."""
     found, missing = ai_reply.read_json(message, _SCAN_SCHEMA)
     found = _no_em_dashes(found)
-    _drop_untrue_advice(found, unread_cv)
+    had_advice = any(found[field] for field in _ADVICE_LISTS)
+    emptied = _drop_untrue_advice(found, unread_cv)
     has_advice = any(found[field] for field in _ADVICE_LISTS)
     unread = sent.note("The keyword results cover all of it.")
     suggestions = _get_fallback_suggestions(keyword_results)
@@ -225,10 +234,19 @@ def _scan_suggestions(message, keyword_results, clinic, sent, unread_cv):
         # Field names are ours. The reply is written from the user's CV, so
         # its text must never reach the logs.
         print(f"AI reply could not be parsed in full (missing or cut short: {', '.join(missing)})")
+    if had_advice and not has_advice:
+        # Claude answered, so this is not an outage, and asking again would cost the same.
+        suggestions["partial_note"] = ("Your CV is long and the AI did not read all of it. Its advice was about things in "
+                                       "the part it had not read, so this report uses our own rules instead.")
+        return suggestions, not missing
     if not has_advice:
         suggestions["api_error"] = "AI analysis temporarily unavailable. Showing rule-based suggestions."
         return suggestions, False
-    note = _partial_note(missing, _CLINIC_PART_NAMES if clinic else _PART_NAMES, unread)
+    part_names = _CLINIC_PART_NAMES if clinic else _PART_NAMES
+    note = _partial_note(missing, part_names, unread)
+    emptied = [part_names[field] for field in emptied if field in part_names and field in _ADVICE_LISTS]
+    if emptied:
+        note += f" We left this out because it was about things in the part it had not read: {', '.join(emptied)}."
     if note:
         suggestions["partial_note"] = note
     for field in _ADVICE_LISTS:
@@ -574,9 +592,7 @@ Write the cover letter body now:"""
         cover_letter = _no_em_dashes(_letter_body(cover_letter))
         # Claude can't know what the candidate lacks when it did not see the whole CV.
         unread_cv = ai_claims.UnreadCV(sent.cv_read, sent.cv_unread)
-        true_letter = ai_claims.without(cover_letter, unread_cv.disowns)
-        taken_out = true_letter != cover_letter
-        cover_letter = true_letter
+        cover_letter, taken_out = ai_claims.without(cover_letter, unread_cv.disowns)
 
         if not cover_letter:
             ai_metrics.record_error(tool)
@@ -797,9 +813,13 @@ def _drop_untrue_lines(found, unread):
     Returns the names of sections left with nothing."""
     if not unread.cut:
         return []
-    had = [name for name in ("summary", "skills", "education") if found[name]]
+    had = [name for name in found if found[name]]
     untrue = lambda text: unread.is_placeholder(text) or unread.contradicts(text)
-    found["summary"] = ai_claims.without(found["summary"] or "", untrue)
+    found["summary"] = ai_claims.without(found["summary"] or "", untrue)[0]
+    for role in found["experience"] or []:
+        role["heading"] = "" if unread.is_placeholder(role["heading"]) else role["heading"]
+        role["bullets"] = [bullet for bullet in role["bullets"] if not unread.is_placeholder(bullet)]
+    found["experience"] = [role for role in found["experience"] or [] if role["heading"] or role["bullets"]]
     for name in ("skills", "education"):
         found[name] = [item for item in found[name] or [] if not untrue(item)]
     return [name for name in had if not found[name]]

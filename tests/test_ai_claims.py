@@ -15,7 +15,7 @@ from unittest.mock import patch
 from test_ai_cache_separation import MemoryCache
 from test_ai_reply import FAKES, SCAN, Base, message, strings
 
-from backend import ai_analyzer, ai_budget, ai_cache, ai_claims
+from backend import ai_analyzer, ai_budget, ai_cache, ai_claims, ai_input
 from backend.keyword_engine import calculate_match, extract_keywords_from_text
 
 READ = ('Sam Sample\nLeeds\nPROFILE\nData analyst.\nEXPERIENCE\nAnalyst, Sample Retail, 2021 to 2026\n'
@@ -38,22 +38,31 @@ UNTRUE_ADVICE = (
     'Add Tableau to your Skills section.', 'If you have used Tableau, say so.', 'You lack Kubernetes experience.',
     'The CV is missing stakeholder management.', 'No education section is listed.', 'Your degree is not stated.',
     'Snowplow is absent.', 'Strong SQL, but no Tableau or Snowflake.', 'Learn Tableau before you apply.',
-    'Certifications: none listed.')
+    'Certifications: none listed.', 'I cannot see any Tableau experience.', 'There is little evidence of Tableau.',
+    'The CV fails to show Tableau.', 'Mention Tableau in your profile.', 'A Bachelor\u2019s is not mentioned.',
+    'No Example University course is shown.')
 TRUE_ADVICE = (
     'Snowflake is not mentioned in the CV.', 'Add Snowflake if you have used it.', 'Add a number to your store reports bullet.',
     'SQL is not mentioned in your profile.', 'Your profile lacks a clear target role.', 'Strong SQL and Python work.',
-    'Include how many reports you wrote.', 'Move your Tableau certificate nearer the top.')
+    'Include how many reports you wrote.', 'Move your Tableau certificate nearer the top.',
+    'Add Snowflake to your Skills section.', 'Your Projects are not dated.')
 DENIALS = (
     "I don't know Tableau or Snowflake yet.", 'I do not have direct experience of Snowflake.', "I haven\u2019t used Snowflake.",
     'I have not yet worked with dbt.', "I've never used Looker.", 'I have yet to use Snowflake.',
     "I'm not certified in Snowflake.", 'I am new to Snowflake.', 'I lack Snowflake experience.', "Snowflake is new to me.",
     'While I have no commercial Snowflake experience, I learn fast.', "I'm still learning Snowflake.",
-    "My CV doesn't mention Snowflake.", 'Tableau is not a tool I use every day.', 'Although I have limited knowledge of dbt, I am keen.')
+    "My CV doesn't mention Snowflake.", 'Tableau is not a tool I use every day.', 'Although I have limited knowledge of dbt, I am keen.',
+    'My experience with Tableau is limited.', 'I cannot claim Tableau experience.', 'I have only basic Tableau skills.',
+    "Snowflake isn't yet part of my toolkit.")
 NOT_DENIALS = (
     'I have never missed a deadline.', "I don't just build dashboards, I get them used.", 'I have no doubt I can help.',
     'I trained 25 colleagues with no SQL background.', 'I cut reporting time without losing accuracy.',
     "I don't have to be asked twice.", 'I found 4,000 records that were not in the source.',
-    "I'd add real value to your team in Leeds.", 'I know SQL and Python well.', 'Nothing slips through my checks.')
+    "I'd add real value to your team in Leeds.", 'I know SQL and Python well.', 'Nothing slips through my checks.',
+    'I have never worked on a project that missed its deadline.', 'I have never used an excuse.', "I don't know everyone in the trade yet.",
+    'I have not worked in isolation: I led a team of 12 and cut costs by 30%.',
+    'As your next Operations Manager, I would cut waste without cutting service.',
+    'I bring stakeholder management without the drama.')
 
 
 class WordCheckTests(unittest.TestCase):
@@ -89,8 +98,36 @@ class WordCheckTests(unittest.TestCase):
         for text, left in (
             ('One. This is bad. Two.\n\nThree.', 'One. Two.\n\nThree.'), ('All bad.\n\nTwo.', 'Two.'),
             ('At Example Ltd. Sam was bad, e.g. Tuesday. Two.', 'Two.'), ('Good  spacing.  Kept.', 'Good  spacing.  Kept.'),
-            ('Is it bad? Yes! 4,000 rows.', 'Yes! 4,000 rows.')):
-            self.assertEqual(ai_claims.without(text, wrong), left)
+            ('Is it bad? Yes! 4,000 rows.', 'Yes! 4,000 rows.'),
+            ('I led approx. 20 people, bad. I met Mr. Smith.', 'I met Mr. Smith.'),
+            ('She said \u201cwell done.\u201d This is bad. Next.', 'She said \u201cwell done.\u201d Next.'),
+            ('Space\n\n\n\nkept ', 'Space\n\n\n\nkept ')):
+            self.assertEqual(ai_claims.without(text, wrong), (left, left != text))
+
+    def test_awkward_cvs(self):
+        def says(read, unread, text):
+            return ai_claims.UnreadCV(read, unread).contradicts(text)
+        # An ordinary word early on does not stand for a heading or a tool further down.
+        read = 'Taught special education classes and gave pupils access to a high degree of support.'
+        for text in ('No education section is listed.', 'Your degree is not stated.', 'Access is not mentioned.'):
+            self.assertTrue(says(read, 'EDUCATION\nBA English\nTOOLS\nAccess, Zoom', text), text)
+        self.assertTrue(says('x', 'Used Snowplow/Fivetran daily.', 'Snowplow is not mentioned.'))
+        # Another product from the same maker is not the same thing.
+        for text in ('Add Microsoft Azure if you have used it.', 'Google Analytics is missing.'):
+            self.assertFalse(says('x', 'SKILLS\nMicrosoft Office, Google Sheets', text), text)
+        self.assertTrue(says('x', 'SKILLS\nMicrosoft Office, Google Sheets', 'Google Sheets is missing.'))
+
+    def test_a_name_on_the_cut_is_still_found(self):
+        for lead in ('- Built services in Node.js and Express', 'Built services in Kubernetes and Express'):
+            for limit in range(200, 260):
+                text = '- Wrote reports\n' * 5 + 'word ' * 24 + lead + ' daily' * 40
+                sent = ai_input.PromptText()
+                read = sent.cv(text, limit)
+                self.assertLessEqual(len(read), limit)
+                self.assertTrue(text.startswith(read) and text.endswith(sent.cv_unread))
+                term = 'Node.js' if 'Node' in lead else 'Kubernetes'
+                if term not in read:
+                    self.assertIn(term, sent.cv_unread)
 
 
 class LongCVTests(Base):
@@ -183,7 +220,15 @@ class LongCVTests(Base):
         result = self.scan(reply)
         self.assertFalse(result['ai_powered'])
         self.assertNotIn('Add Tableau.', result['quick_wins'])
-        self.assertEqual(self.cached, [])
+        self.assertNotIn('api_error', result)
+        self.assertIn('uses our own rules instead', result['partial_note'])
+        self.assertEqual(len(self.cached), 1)  # the same scan again must not be billed again
+
+    def test_a_part_left_with_nothing_is_named(self):
+        result = self.scan({**SCAN, 'quick_wins': ['Add Tableau.'], 'summary': 'Tableau is missing.'})
+        self.assertEqual(result['quick_wins'], [])
+        self.assertIn('the part it had not read: improvements to start with.', result['partial_note'])
+        self.assertNotIn('We left', self.scan(SCAN)['partial_note'])
 
     def test_a_cv_of_normal_length_keeps_every_word(self):
         reply = self.untrue_scan()
@@ -191,6 +236,8 @@ class LongCVTests(Base):
         self.assertEqual({k: result[k] for k in SCAN}, reply)
         letter = LIVE_LETTER.replace(' \u2014 ', ', ')
         self.assertEqual(self.letter(letter, cv='Wrote SQL.'), {'cover_letter': letter})
+        spaced = self.letter('Para one.\n\n\u2014\n\nPara two.', cv='Wrote SQL.')
+        self.assertNotIn('note', spaced)
         sections = {**FAKES['clinic_rewrite'], 'education': ['Not stated']}
         self.assertEqual(self.rewrite(sections, cv='Wrote SQL.'), {'sections': sections})
 
@@ -206,9 +253,12 @@ class LongCVTests(Base):
     def test_a_canva_ready_version_has_no_stand_ins(self):
         good = FAKES['clinic_rewrite']
         result = self.rewrite({**good, 'education': ['Not stated in the CV'], 'skills': [*good['skills'], 'Tableau (not shown)'],
-                               'summary': good['summary'] + ' Has no degree listed.'})
+                               'summary': good['summary'] + ' No degree listed.'})
         self.assertEqual(result['sections'], {**good, 'education': []})
         self.assertIn('missing from this version: education.', result['note'])
+        stand_in = {'heading': 'Not stated in the CV', 'bullets': ['Not stated', 'No Tableau experience listed']}
+        self.assertEqual(self.rewrite({**good, 'experience': [*good['experience'], stand_in]})['sections'], good)
+        self.assertIn('missing from this version: experience.', self.rewrite({**good, 'experience': [stand_in]})['note'])
 
     def test_clinic_details_stay_out_of_the_prompt(self):
         """The unread part is only ever sent as names from our own keyword list."""
@@ -227,7 +277,10 @@ class LongCVTests(Base):
             self.scan(SCAN)
         self.assertNotIn(dash, self.prompts[-1])
         for text, shown in ((f'Tidy {dash} then send', 'Tidy, then send'), (f'fast{dash}and good', 'fast, and good'),
-                            (f'2019{dash}2023', '2019 to 2023'), (f'{dash} Item', 'Item'), (f'Done {dash}', 'Done'),
+                            (f'2019{dash}2023', '2019 to 2023'),
+                            (f'Jan 2021 {dash} Present', 'Jan 2021 to Present'), (f'Jan 2021 {dash} Mar 2023', 'Jan 2021 to Mar 2023'),
+                            (f'done in 2023 {dash} 3 months early', 'done in 2023, 3 months early'),
+                            (f'up in 2024 {dash} 40% more', 'up in 2024, 40% more'), (f'{dash} Item', 'Item'), (f'Done {dash}', 'Done'),
                             (f'Yes, {dash} so', 'Yes, so'), (f'One{dash}\nTwo', 'One\nTwo'), ('well-known 2019\u20132023', 'well-known 2019\u20132023')):
             self.assertEqual(self.scan({**SCAN, 'strengths': [text]}, cv='x')['strengths'], [shown])
             self.assertEqual(self.letter(text, cv='x')['cover_letter'], shown)
