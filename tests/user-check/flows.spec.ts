@@ -149,6 +149,14 @@ test.describe('Scan with a CV and a job description', () => {
     await expect(letter).toBeHidden();
     // The rescan that was started before the example is still compared.
     await expect(page.locator('#rescanComparison')).toContainText('What changed for this job');
+    // That comparison is used up: a scan after the example is not compared with an older one.
+    await page.locator('#demoScanBtn').click();
+    await expect(page.locator('#exampleNote')).toBeVisible();
+    await page.locator('#exampleScanBtn').click();
+    await page.locator('#scanBtn').click();
+    await expectScanResults(page);
+    await expect(page.locator('#exampleNote')).toBeHidden();
+    await expect(page.locator('#rescanComparison')).toBeHidden();
   });
 
   test('scan with nothing filled in shows an error', async ({ page, guard }) => {
@@ -941,10 +949,10 @@ test.describe('Report: download and email', () => {
   });
 
   for (const [how, answer, said] of [
-    ['is refused', { status: 403, json: { error: 'x' } }, 'The report from your earlier scan could not be sent. Please run that scan again.'],
+    ['is refused', { status: 429, json: { error: 'Too many requests. Please wait a few minutes and try again.' } }, 'The report from your earlier scan was not sent. Too many requests. Please wait a few minutes and try again.'],
     ['may have gone', null, 'We could not confirm that the report from your earlier scan was sent. Check your inbox before running that scan again.'],
   ] as const) test(`an earlier report that ${how} says so`, async ({ page, guard }) => {
-    guard.allowConsole.push(/status of 403|ERR_FAILED/);
+    guard.allowConsole.push(/status of 429|ERR_FAILED/);
     const address = `failed.${how.length}.${test.info().project.name}@example.com`;
     await scanPasted(page);
     await askForReport(page, address);

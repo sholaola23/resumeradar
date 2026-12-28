@@ -1210,11 +1210,11 @@ Nice to Have
             return;
         }
 
-        // With no reply, or a server error, the report may still have gone.
-        const maybeSent = !response || response.status >= 500;
+        // No reply, or one from a sending fault: the report may still have gone.
+        const maybeSent = !response || response.status === 500 || !result.error;
         const message = !earlier ? result.error || 'Failed to send email. Please try again.'
             : maybeSent ? 'We could not confirm that the report from your earlier scan was sent. Check your inbox before running that scan again.'
-            : 'The report from your earlier scan could not be sent. Please run that scan again.';
+            : `The report from your earlier scan was not sent. ${result.error}`;
         // If the API isn't configured, fall back to mailto
         if (message.includes('not configured')) {
             showToast('Email service not set up yet. Opening email client...', true);
@@ -1358,6 +1358,7 @@ Nice to Have
         const comparison = document.getElementById('rescanComparison');
         // The example is not compared; a rescan's baseline waits for the visitor's own scan.
         const baseline = showingExample ? null : comparisonBaseline;
+        if (baseline) comparisonBaseline = null; // for one report, so a later scan is not compared with an older one
         comparison.hidden = !baseline;
         document.getElementById('sharePrompt').hidden = true;
         if (baseline) {
