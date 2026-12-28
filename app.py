@@ -899,6 +899,8 @@ def generate_cover_letter_endpoint():
 
         return _ai_tool_response(generate_cover_letter(resume_text, job_description), use)
 
+    except RequestEntityTooLarge:
+        return jsonify({"error": JOB_DESCRIPTION_TOO_LONG_MESSAGE}), 400
     except Exception as e:
         print(f"Cover letter endpoint error: {log_safe.describe(e)}")
         return jsonify({"error": "Something went wrong. Please try again."}), 500
@@ -3686,7 +3688,7 @@ def clinic_scan():
                 return _clinic_json({"error": CLINIC_BUSY_MESSAGE, "busy": True}, 503)
             # A whole room uploads at once, and the page queues by itself, so
             # don't hold the public site's threads while waiting.
-            parse_result = _parse_upload(resume_file, f'clinic:{device}', wait=1)
+            parse_result = _parse_upload(resume_file, clinic.reading_visitor(device), wait=1)
         elif resume_text:
             if len(resume_text) > MAX_RESUME_CHARS:
                 return _clinic_json({"error": f"Your CV text is too long (up to {MAX_RESUME_CHARS:,} characters)."}, 400)
@@ -3722,7 +3724,7 @@ def clinic_scan():
             if not slot.ok:
                 clinic.give_back(use)
                 # The page sends the same file again, so it only counts once.
-                _count_reading_time(f'clinic:{device}', parse_result.get("seconds", 0), give_back=True)
+                _count_reading_time(clinic.reading_visitor(device), parse_result.get("seconds", 0), give_back=True)
                 return _clinic_json({"error": CLINIC_BUSY_MESSAGE, "busy": True}, 503)
             ai = get_ai_suggestions(cv_text, job_description, match_results, clinic=True, role=role)
         if ai.pop("unbilled", False):
@@ -3784,6 +3786,8 @@ def clinic_rewrite():
             # Paid for but unusable: keep the go and count it per IP too.
             return _clinic_json(result, 500)
         return _clinic_json(result)
+    except RequestEntityTooLarge:
+        return _clinic_json({"error": "Please paste the full job advert."}, 400)
     except Exception as e:
         print(f"Clinic rewrite error: {log_safe.describe(e)}")
         return _clinic_json({"error": "Something went wrong. Please try again."}, 500)

@@ -63,10 +63,11 @@ def _pdf(password=None):
     return content
 
 
-def _pdf_with_form(form_text=b'(Led a team of five) Tj', before=b'', empty_image=False):
+def _pdf_with_form(form_text=b'(Led a team of five) Tj', before=b'', empty_image=False, levels=1, draw=b'/X1 Do'):
     """A page that says "Built Python services", then draws a form. The form is
     the last thing on the page, so nothing after it can notice a problem.
-    `before` is drawn first, and can use /X2, a form with no text."""
+    `before` is drawn first, and can use /X2, a form with no text.
+    `levels` is how many forms the text is inside, one within the next."""
     name = NameObject
     font = DictionaryObject({name('/Type'): name('/Font'), name('/Subtype'): name('/Type1'),
                              name('/BaseFont'): name('/Helvetica')})
@@ -77,11 +78,17 @@ def _pdf_with_form(form_text=b'(Led a team of five) Tj', before=b'', empty_image
     form.set_data(b'BT /F1 12 Tf 10 700 Td ' + form_text + b' ET')
     form.update({name('/Type'): name('/XObject'), name('/Subtype'): name('/Form'), name('/Resources'): fonts,
                  name('/BBox'): ArrayObject(map(NumberObject, (0, 0, 600, 800)))})
+    for _ in range(levels - 1):
+        outer = DecodedStreamObject()
+        outer.set_data(b'/X1 Do')
+        outer.update({**form, name('/Resources'): DictionaryObject({
+            **fonts, name('/XObject'): DictionaryObject({name('/X1'): writer._add_object(form)})})})
+        form = outer
     blank = DecodedStreamObject()
     blank.set_data(b'0 0 9 9 re f')
     blank.update({name('/Type'): name('/XObject'), name('/Subtype'): name('/Form'), name('/Resources'): fonts})
     content = DecodedStreamObject()
-    content.set_data(b'BT /F1 12 Tf 10 750 Td (Built Python services) Tj ET ' + before + b' /X1 Do')
+    content.set_data(b'BT /F1 12 Tf 10 750 Td (Built Python services) Tj ET ' + before + b' ' + draw)
     page[name('/Contents')] = writer._add_object(content)
     page[name('/Resources')] = DictionaryObject({
         **fonts, name('/XObject'): DictionaryObject({
@@ -243,11 +250,51 @@ class NothingMissingTests(unittest.TestCase):
         self.assertIn('Led a team of five', _read(_pdf_with_form(before=b'/X2 Do ' * 5001))[0]['text'])
 
     def test_limits_reached_inside_a_form_refuse_the_whole_pdf(self):
-        too_long = b'(%s) Tj ' % (b'word ' * 2000) * (resume_parser.MAX_PDF_TEXT_CHARS // 10_000 + 1)
+        too_long = b'(%s) Tj ' % (b'word ' * 2000) * (resume_parser.MAX_PDF_TEXT_CHARS // 8000 + 1)
         self.assertEqual(_read(_pdf_with_form(too_long))[0]['error'], resume_parser._PDF_TOO_MUCH)
         with patch.object(resume_parser, 'PDF_EXTRACT_SECONDS', -1):
             text, error = resume_parser.extract_text_from_pdf(io.BytesIO(_pdf_with_form()))
         self.assertEqual((text, error), (None, resume_parser._PDF_TOO_COMPLEX))
+
+    def test_a_cv_is_not_refused_for_how_its_text_is_stored(self):
+        # Just under the longest CV the routes accept.
+        cv = b'(Led Python work for a busy team in SQL.) Tj 0 -10 Td ' * (product.MAX_RESUME_CHARS // 42)
+        wide = b'(Led%sPython) Tj 0 -10 Td ' % (b' ' * 300) * 400
+        for what, content in {
+                **{f'{levels} levels': _pdf_with_form(cv, levels=levels) for levels in (1, 2, 3, 4, 8)},
+                'wide gaps': _pdf_with_form(wide)}.items():
+            with self.subTest(what=what):
+                result = _read(content)[0]
+                self.assertIsNone(result['error'])
+                self.assertGreater(result['word_count'], 700)
+                self.assertLessEqual(len(result['text']), product.MAX_RESUME_CHARS)
+
+    def test_every_character_of_a_pdf_counts_once(self):
+        long_line = b'(%s) Tj ' % (b'word ' * 200)
+        for what, content in {
+                'on the page': _pdf_with_form(before=long_line, draw=b''),
+                'in a form': _pdf_with_form(long_line),
+                'three levels down': _pdf_with_form(long_line, levels=3),
+                'drawn twice': _pdf_with_form(long_line, levels=2, draw=b'/X1 Do /X1 Do'),
+                'on the page and in a form': _pdf_with_form(long_line, before=b'BT /F1 9 Tf (Then more) Tj ET'),
+                'two pages': _pdf()}.items():
+            with self.subTest(what=what):
+                text = resume_parser.extract_text_from_pdf(io.BytesIO(content))[0]
+                size = len(''.join(text.split()))
+                for limit, error in ((size, None), (size - 1, resume_parser._PDF_TOO_MUCH)):
+                    with patch.object(resume_parser, 'MAX_PDF_TEXT_CHARS', limit):
+                        self.assertEqual(resume_parser.extract_text_from_pdf(io.BytesIO(content))[1], error)
+
+    def test_a_merged_word_cell_is_read_once(self):
+        doc = Document()
+        table = doc.add_table(3, 4)
+        for column, text in enumerate(('Python', 'SQL', 'Python', 'Docker')):
+            table.cell(2, column).text = text
+        table.cell(0, 0).merge(table.cell(1, 3)).text = 'Led a team of five'
+        buf = io.BytesIO()
+        doc.save(buf)
+        self.assertEqual(_read(buf.getvalue(), 'docx')[0]['text'],
+                         'Led a team of five\nPython | SQL | Python | Docker')
 
     def test_a_limit_pypdf_reaches_and_carries_on_from_is_noticed(self):
         with _reader('from pypdf.errors import LimitReachedError\n'
@@ -447,7 +494,20 @@ class EveryRouteTests(unittest.TestCase):
                 for _ in range(5):
                     self.assertTrue(send()['busy'])
             self.assertEqual(reader.call_count, 5)
-            self.assertEqual(product.limiter.storage.get('reading-time:clinic:device'), 0)
+            self.assertEqual(product.limiter.storage.get(f'reading-time:{product.clinic.reading_visitor("device")}'), 0)
+
+    def test_a_clinic_device_is_only_stored_as_a_hash(self):
+        product.limiter.enabled = True
+        product.limiter.storage.reset()
+        self.addCleanup(product.limiter.storage.reset)
+        read = {'text': None, 'error': 'x', 'word_count': 0, 'seconds': 2.0}
+        with patch.object(product.clinic, 'is_open', return_value=True), \
+                patch.object(product, '_clinic_device', return_value='raw-device-id'), \
+                patch.object(product, 'read_upload', return_value=read):
+            product.app.test_client().post('/api/clinic/scan', **_form('cv.docx', _docx()))
+        keys = list(product.limiter.storage.storage)
+        self.assertTrue([key for key in keys if key.startswith('reading-time:clinic:')], keys)
+        self.assertNotIn('raw-device-id', ' '.join(keys))
 
     def test_files_sent_together_are_checked_again_when_their_turn_comes(self):
         turns = iter([False, True])
@@ -471,6 +531,16 @@ class EveryRouteTests(unittest.TestCase):
                             product.request.get_data()
                 checked += 1
         self.assertGreater(checked, 10)
+
+    def test_far_too_long_an_advert_is_not_called_a_fault(self):
+        sent = {'resume_text': CV, 'job_description': 'word ' * 140_000}
+        with patch.object(product.clinic, 'is_open', return_value=True), \
+                patch.object(product, '_clinic_device', return_value='device'):
+            for path in ('/api/generate/cover-letter', '/api/clinic/rewrite'):
+                with self.subTest(path=path):
+                    reply = product.app.test_client().post(path, json=sent)
+                    self.assertEqual(reply.status_code, 400)
+                    self.assertIn('job', reply.get_json()['error'])
 
     def test_a_form_may_only_have_so_many_fields(self):
         for fields, allowed in ((900, True), (1100, False)):

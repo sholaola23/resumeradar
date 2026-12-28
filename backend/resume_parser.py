@@ -50,7 +50,7 @@ MAX_PDF_PAGES = 50
 # 2. while extracting, stop once the text is clearly longer than a CV, or
 #    the time budget is spent (covers forms drawn many times over).
 MAX_PDF_CONTENT_BYTES = 3 * 1024 * 1024
-MAX_PDF_TEXT_CHARS = 100_000   # raw text; app.py caps the cleaned text at 50k
+MAX_PDF_TEXT_CHARS = 100_000   # without spaces; app.py caps the cleaned text at 50k
 PDF_EXTRACT_SECONDS = 3       # heaviest realistic CV QA built: 1.0s
 _PDF_TOO_MUCH = ("That file holds more text than a CV usually does. "
                  "Please upload just your CV or paste your CV text.")
@@ -206,11 +206,25 @@ def extract_text_from_pdf(file_path):
 
         def _count_text(text, *_args):
             nonlocal chars
-            chars += len(text)
+            # Spaces don't count: a PDF can hold many more than the CV shows.
+            chars += len("".join(text.split()))
             if chars > MAX_PDF_TEXT_CHARS:
                 raise _PdfBudgetExceeded(_PDF_TOO_MUCH)
 
+        # pypdf counts a form's text as it reads it, then again at each level it
+        # is handed up. Forgetting the first count leaves each text counted once.
+        from pypdf import PageObject
+        read_form = PageObject.extract_xform_text
+
+        def _read_form(*args, **kwargs):
+            nonlocal chars
+            before = chars
+            form_text = read_form(*args, **kwargs)
+            chars = before
+            return form_text
+
         text_parts = []
+        PageObject.extract_xform_text = _read_form
         try:
             for page in reader.pages:
                 page_text = page.extract_text(
@@ -221,6 +235,8 @@ def extract_text_from_pdf(file_path):
                     text_parts.append(page_text)
         except _PdfBudgetExceeded as exc:
             return None, str(exc)
+        finally:
+            PageObject.extract_xform_text = read_form
 
         full_text = "\n".join(text_parts)
 
@@ -328,9 +344,13 @@ def extract_text_from_docx(file_path):
 
         # Also extract text from tables (common in resumes)
         for table in doc.tables:
+            seen = set()   # python-docx gives a merged cell once for each place it covers
             for row in table.rows:
                 row_text = []
                 for cell in row.cells:
+                    if cell._tc in seen:
+                        continue
+                    seen.add(cell._tc)
                     if cell.text.strip():
                         row_text.append(cell.text.strip())
                 if row_text:

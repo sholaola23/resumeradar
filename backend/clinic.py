@@ -175,6 +175,11 @@ def _device_hash(device_id):
     return hmac.new(_key(), device_id.encode("utf-8"), hashlib.sha256).hexdigest()[:32]
 
 
+def reading_visitor(device_id):
+    """Who a device's reading time is counted against (_parse_upload in app.py)."""
+    return f"clinic:{_device_hash(device_id)}"
+
+
 class Use:
     """One counted go, so it can be given back when nothing was spent."""
 
