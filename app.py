@@ -393,28 +393,33 @@ READING_WINDOW_SECONDS = 300
 FREE_SECONDS_PER_FILE = 0.3
 
 
+def _count_reading_time(visitor, seconds, give_back=False):
+    """Count a file's processor time against its sender, or take that back."""
+    used = round((seconds - FREE_SECONDS_PER_FILE) * 1000)
+    if used > 0 and limiter.enabled:
+        try:
+            limiter.storage.incr(f'reading-time:{visitor}', READING_WINDOW_SECONDS,
+                                 amount=-used if give_back else used)
+        except Exception as e:
+            print(f"Reading time not counted: {log_safe.describe(e)}")
+
+
 def _parse_upload(resume_file, visitor, **options):
     """Read an uploaded CV that allowed_file() has accepted. Every upload route
     uses this, so each file is read under upload_reader's memory and time limits.
     The file is only ever in memory, and is dropped as soon as it is read, not
     when the request ends."""
     file_type = resume_file.filename.rsplit('.', 1)[1].lower()
-    key = f'reading-time:{visitor}'   # in milliseconds
 
     def paused():
         try:
-            return limiter.enabled and limiter.storage.get(key) >= READING_SECONDS_ALLOWED * 1000
+            return limiter.enabled and limiter.storage.get(f'reading-time:{visitor}') >= READING_SECONDS_ALLOWED * 1000
         except Exception:
             return False
 
     try:
         result = read_upload(resume_file.stream.getvalue(), file_type, paused=paused, **options)
-        seconds = result.pop('seconds', 0) - FREE_SECONDS_PER_FILE
-        if seconds > 0 and limiter.enabled:
-            try:
-                limiter.storage.incr(key, READING_WINDOW_SECONDS, amount=round(seconds * 1000))
-            except Exception as e:
-                print(f"Reading time not counted: {log_safe.describe(e)}")
+        _count_reading_time(visitor, result.get('seconds', 0))
         return result
     finally:
         resume_file.close()
@@ -807,6 +812,8 @@ def scan_resume():
         # Lets /api/email-report and /api/download-report prove this result
         # came from us. Covers report fields only; stores nothing.
         response[report_signing.SIGNATURE_FIELD] = report_signing.sign(response)
+        # What the page sends back for a report. The rest can be far larger.
+        response["report_fields"] = [*report_signing.SIGNED_FIELDS, report_signing.SIGNATURE_FIELD]
 
         return jsonify(response)
 
@@ -3675,6 +3682,8 @@ def clinic_scan():
         if resume_file and resume_file.filename:
             if not allowed_file(resume_file.filename):
                 return _clinic_json({"error": "Please upload a PDF or DOCX file."}, 400)
+            if clinic.ai_slots_full():   # don't read a file only to turn it away
+                return _clinic_json({"error": CLINIC_BUSY_MESSAGE, "busy": True}, 503)
             # A whole room uploads at once, and the page queues by itself, so
             # don't hold the public site's threads while waiting.
             parse_result = _parse_upload(resume_file, f'clinic:{device}', wait=1)
@@ -3712,6 +3721,8 @@ def clinic_scan():
         with clinic.ai_slot() as slot:
             if not slot.ok:
                 clinic.give_back(use)
+                # The page sends the same file again, so it only counts once.
+                _count_reading_time(f'clinic:{device}', parse_result.get("seconds", 0), give_back=True)
                 return _clinic_json({"error": CLINIC_BUSY_MESSAGE, "busy": True}, 503)
             ai = get_ai_suggestions(cv_text, job_description, match_results, clinic=True, role=role)
         if ai.pop("unbilled", False):

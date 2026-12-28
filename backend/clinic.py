@@ -236,6 +236,14 @@ def give_back(use):
 # ---------------------------------------------------------------------------
 # AI slots
 # ---------------------------------------------------------------------------
+def ai_slots_full():
+    """True if a scan started now would find no slot."""
+    if not _slots.acquire(blocking=False):
+        return True
+    _slots.release()
+    return False
+
+
 class ai_slot:
     """Context manager: hold one of this worker's clinic AI slots. .ok is
     False if none came free within AI_SLOT_WAIT_SECONDS."""

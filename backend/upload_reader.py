@@ -35,8 +35,9 @@ HARD_MEMORY_BYTES = 66 * 1024 * 1024
 READ_CPU_SECONDS = {'docx': 1.5, 'pdf': 3.5}
 READ_SECONDS = 12
 WAIT_FOR_TURN_SECONDS = 8
-# How many uploads in each worker may wait at once. The live site runs 4
-# threads a worker, so the rest of the site always has one.
+# How many uploads in each worker may wait at once. That leaves 1 of a worker's
+# threads free if it has 4 (Render's saved setting) and 3 if it has 6 (the
+# Procfile), before any clinic AI calls.
 _waiting = threading.BoundedSemaphore(3)
 _OVER_THE_LIMIT = 75   # exit code of a reader that ran out of memory
 # The routes refuse a CV over 50,000 characters, so there is no use in

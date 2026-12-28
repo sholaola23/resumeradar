@@ -101,3 +101,9 @@ test('a job description too long for a link is reported, not truncated silently'
   const words = Array.from({length: 4000}, (_, i) => 'w' + (i * 7919 % 100003).toString(36)).join(' ');
   assert.equal(await utils.jobLink('https://x.test', words), null);
 });
+
+test('a report request sends the fields the server names and nothing else', () => {
+  const scan = {match_score: 0, missing_keywords: {}, resume_text: 'my CV', report_signature: 's',
+    report_fields: ['match_score', 'missing_keywords', 'report_signature']};
+  assert.deepEqual(utils.reportPayload(scan), {match_score: 0, missing_keywords: {}, report_signature: 's'});
+});

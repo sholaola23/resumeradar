@@ -291,6 +291,43 @@ class EveryRouteTests(unittest.TestCase):
                                       'REDIS_URL': f'redis://127.0.0.1:{silent.getsockname()[1]}/0'})
         self.assertIn('GAVE UP True', out.stdout, out.stderr)
 
+    def test_the_first_part_of_each_file_is_free(self):
+        product.limiter.enabled = True
+        product.limiter.storage.reset()
+        self.addCleanup(product.limiter.storage.reset)
+        for seconds, counted in ((0.05, 0), (0.29, 0), (1.3, 1000)):
+            product._count_reading_time('someone', seconds)
+            self.assertEqual(product.limiter.storage.get('reading-time:someone'), counted)
+
+    def test_a_busy_clinic_does_not_count_the_file_it_turned_away(self):
+        # The page sends the same file again by itself, up to 20 times.
+        product.limiter.enabled = True
+        product.limiter.storage.reset()
+        self.addCleanup(product.limiter.storage.reset)
+        read = {'text': CV, 'error': None, 'word_count': 12, 'seconds': 2.0}
+
+        def send():
+            return product.app.test_client().post('/api/clinic/scan', **_form('cv.docx', _docx())).get_json()
+
+        class NoSlot:
+            ok = False
+            __enter__ = lambda self: self
+            __exit__ = lambda self, *exc: False
+
+        with patch.object(product.clinic, 'is_open', return_value=True), \
+                patch.object(product, '_clinic_device', return_value='device'), \
+                patch.object(product.clinic, 'take', return_value='go'), \
+                patch.object(product.clinic, 'give_back'), \
+                patch.object(product, 'read_upload', return_value=read) as reader:
+            with patch.object(product.clinic, 'ai_slots_full', return_value=True):
+                self.assertTrue(send()['busy'])
+            reader.assert_not_called()
+            with patch.object(product.clinic, 'ai_slot', NoSlot):   # the last slot went while it was read
+                for _ in range(5):
+                    self.assertTrue(send()['busy'])
+            self.assertEqual(reader.call_count, 5)
+            self.assertEqual(product.limiter.storage.get('reading-time:clinic:device'), 0)
+
     def test_files_sent_together_are_checked_again_when_their_turn_comes(self):
         turns = iter([False, True])
         with _reader('return {"text": "read", "error": None, "word_count": 1}'):
@@ -330,15 +367,32 @@ class EveryRouteTests(unittest.TestCase):
         longest = json.dumps({'resume_text': '𝒜' * product.MAX_RESUME_CHARS,
                               'job_description': '𝒜' * product.MAX_JOB_DESCRIPTION_CHARS}, ensure_ascii=False)
         self.assertLess(len(longest.encode()), product.MAX_TEXT_BODY_LENGTH)
-        # The PDF download sends the whole scan result back, CV text included.
+
+    def test_the_largest_report_request_fits(self):
         cv = ('Built Python services on AWS with Docker 𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜. ' * 1000)[:product.MAX_RESUME_CHARS]
-        job = ('Required: Python, AWS, Docker, Kubernetes, SQL and team leadership 𝒜𝒜𝒜𝒜. ' * 400)[:product.MAX_JOB_DESCRIPTION_CHARS]
+        skills = ('Python AWS Docker Kubernetes SQL Terraform Ansible Jenkins Java React Angular PostgreSQL MongoDB Redis '
+                  'Kafka Spark Hadoop Tableau Excel Salesforce Azure Linux Git Agile Scrum Jira').split()
+        # With no full stops the whole advert is one sentence, and the result
+        # quotes it again for each missing skill.
+        run_on = ('Required: ' + ' '.join(f'experience of {skill} in a busy team 𝒜𝒜𝒜𝒜,' for skill in skills * 20))
+        short = 'Required: Python, AWS, Docker, Kubernetes, SQL and team leadership 𝒜𝒜𝒜𝒜. ' * 400
         client = product.app.test_client()
-        scan = client.post('/api/scan', data={'resume_text': cv, 'job_description': job}).get_json()
-        del scan['job_description_view']   # the page removes this before keeping the result
-        body = json.dumps(scan, ensure_ascii=False).encode()
-        self.assertLess(len(body), product.MAX_TEXT_BODY_LENGTH)
-        self.assertEqual(client.post('/api/download-report', data=body, content_type='application/json').status_code, 200)
+        for name, job in (('sentences', short), ('one long line', run_on)):
+            scan = client.post('/api/scan', data={
+                'resume_text': cv, 'job_description': job[:product.MAX_JOB_DESCRIPTION_CHARS]}).get_json()
+            if name == 'one long line':   # so this does test a result too large to send whole
+                self.assertGreater(len(json.dumps(scan, ensure_ascii=False).encode()), product.MAX_TEXT_BODY_LENGTH)
+            report = {field: scan[field] for field in scan['report_fields']}   # reportPayload in scan-utils.js
+            for path, data in (('/api/download-report', report),
+                               ('/api/email-report', {'email': 'me@example.com', 'scan_data': report}),
+                               ('/api/email-report/status', {'email': 'me@example.com', 'scan_data': report})):
+                with self.subTest(job=name, path=path), \
+                        patch.object(product, '_send_confirm_email', return_value=('sent', 200)), \
+                        patch.object(product, '_is_confirmed', return_value=False), \
+                        patch.dict(os.environ, {'RESEND_API_KEY': 'made-up'}):
+                    body = json.dumps(data, ensure_ascii=False).encode()
+                    self.assertLess(len(body), product.MAX_TEXT_BODY_LENGTH / 2)
+                    self.assertEqual(client.post(path, data=body, content_type='application/json').status_code, 200)
 
 
 if __name__ == '__main__':
