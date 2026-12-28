@@ -167,8 +167,8 @@ const ACTIONS: Record<string, Action> = {
   newsletter: {
     calls: ['/api/subscribe'],
     progress: /(Subscribing|Signing|Joining|Sending|Unlocking)[^\n]*(…|\.\.\.)/i,
-    success: /Subscribed/i,
-    failure: '#toast.toast-error',
+    success: /Subscribed|Sign-up received/i,
+    failure: '#inlineGateError',
     open: async (page) => {
       await scanPasted(page);
       await page.locator('#inlineGateFirstName').fill('Jordan');
@@ -317,6 +317,114 @@ test.describe('Progress and success messages tell the truth', () => {
         if (action.success) expect(text, `success claimed when ${how}`).not.toMatch(action.success);
         await page.unroute(address);
       }
+    });
+  }
+
+  // The tests above fail the request in the browser. Here the app answers for
+  // itself while the service behind it is broken, so the app must not say it
+  // worked before the service has (#159). tests/test_outside_calls.py fails for
+  // a new call to an outside service that has no check like this.
+  const OUTSIDE: [string, string, string[]][] = [
+    ['newsletter', 'beehiiv', ['down', 'refuses', 'invalid']],
+    ['email the report', 'resend', ['down']],
+    ['email the report once the address is confirmed', 'resend', ['down']],
+    ['cover letter', 'ai', ['down']],
+  ];
+  for (const [name, service, modes] of OUTSIDE) {
+    test(`${name}: never says it worked when ${service} did not do it`, async ({ page, guard }) => {
+      guard.allowConsole.push(/./);
+      const action = ACTIONS[name];
+      await action.open(page);
+      for (const mode of modes) {
+        expect((await page.request.post(`/__user-check/${service}/${mode}`)).status()).toBe(200);
+        await action.start(page);
+        await expect(page.locator(action.failure), `failure message when ${service} is ${mode}`).toBeVisible();
+        expect(await visibleText(page), `success claimed when ${service} is ${mode}`).not.toMatch(action.success!);
+      }
+    });
+  }
+
+  test('newsletter: a refused sign-up can be tried again, and stays asked until it works', async ({ page, guard }) => {
+    guard.allowConsole.push(/./);
+    const mode = (name: string) => page.request.post(`/__user-check/beehiiv/${name}`);
+    const card = page.locator('#inlineGateCard');
+    const remembered = () => page.evaluate(() => localStorage.getItem('resumeradar_subscribed'));
+    await scanPasted(page);
+    await expect(page.locator('#scoreHeading')).toBeFocused(); // a new report takes focus a moment after it draws
+    await page.locator('#inlineGateFirstName').fill('Jordan');
+    await page.locator('#inlineGateEmail').fill('messages@example.com');
+    await mode('refuses');
+    await page.locator('.inline-gate-btn').focus();
+    await page.locator('.inline-gate-btn').evaluate((button) => button.scrollIntoView({ block: 'center', behavior: 'instant' }));
+    await page.keyboard.press('Enter');
+    await expect(page.locator('#inlineGateError')).toHaveText('Your sign-up did not go through. Check your email address and try again.');
+    await expect(page.locator('#toastLive')).toBeEmpty(); // no "Subscribing..." left once it has failed
+    await expect(page.locator('#toast')).toBeHidden(); // the message is in sight, so it is said once
+    await expect(page.locator('.inline-gate-btn')).toBeFocused();
+    await expect(page.locator('#inlineGateEmail')).toHaveValue('messages@example.com');
+    expect(await remembered()).toBeNull();
+    await card.scrollIntoViewIfNeeded();
+    await checkPage(page, 'newsletter sign-up refused');
+
+    // Taken, but still being checked: the same words as for an address already on
+    // the list ('sign up from the results page' in flows.spec.ts).
+    // Pressing again while it waits asks only once.
+    await mode('validating');
+    let asked = 0;
+    let release = () => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    await page.route('**/api/subscribe', async (route) => {
+      asked += 1;
+      await held;
+      await route.continue();
+    });
+    await page.keyboard.press('Enter');
+    await expect(page.locator('.inline-gate-btn')).toContainText('Subscribing');
+    await expect(page.locator('#toastLive')).toHaveText('Subscribing...'); // screen readers hear the wait too
+    await page.keyboard.press('Enter');
+    release();
+    await expect(page.locator('#toastMessage')).toHaveText('Sign-up received. If you’re new to Shola’s Tech Notes, check your inbox for an email.');
+    await checkPage(page, 'newsletter sign-up received');
+    await expect(card).toBeHidden();
+    expect(asked).toBe(1);
+    expect(await remembered()).toBe('true');
+  });
+
+  // The card is hidden, or off the screen, by the time the sign-up fails.
+  const UNDER_THE_BAR = 'scrolling it under the bar';
+  for (const leave of ['#rescanUpdatedBtn', '#stickyRescanBtn', '#scanAgainBtn', 'scrolling away', UNDER_THE_BAR]) {
+    test(`newsletter: a visitor who left the card by ${leave} still hears that it failed`, async ({ page, guard }) => {
+      test.skip(['#stickyRescanBtn', UNDER_THE_BAR].includes(leave) && (page.viewportSize()?.width ?? 0) > 600, 'phones only');
+      guard.allowConsole.push(/./);
+      let release = () => {};
+      const held = new Promise<void>((resolve) => (release = resolve));
+      await page.route('**/api/subscribe', async (route) => {
+        await held;
+        await route.fulfill({ status: 503, json: { error: 'Your sign-up did not go through.' } });
+      });
+      await scanPasted(page);
+      await expect(page.locator('#scoreHeading')).toBeFocused();
+      await page.locator('#inlineGateFirstName').fill('Jordan');
+      await page.locator('#inlineGateEmail').fill('messages@example.com');
+      await page.locator('.inline-gate-btn').click();
+      if (leave === UNDER_THE_BAR) {
+        // The button stays in sight just above the bar, and the message lands behind it.
+        await expect(page.locator('#stickyCta')).toBeVisible();
+        await page.evaluate(() => {
+          const top = (selector: string) => document.querySelector(selector)!.getBoundingClientRect();
+          window.scrollBy({ top: top('.inline-gate-btn').bottom - top('#stickyCta').top + 1, behavior: 'instant' });
+        });
+        await expect(page.locator('#stickyCta')).toBeVisible();
+      } else {
+        if (leave.startsWith('#')) await page.locator(leave).click();
+        else await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
+        await expect(page.locator('#inlineGateError')).not.toBeInViewport();
+      }
+      release();
+      await expect(page.locator('#toast')).toHaveClass(/toast-error/);
+      await expect(page.locator('#toastMessage')).toBeVisible();
+      await expect(page.locator('#toastMessage')).toHaveText('Your sign-up did not go through.');
+      await expect(page.locator('#toastLive')).toHaveText('Your sign-up did not go through.');
     });
   }
 

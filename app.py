@@ -14,7 +14,6 @@ import hmac as hmac_module
 import secrets
 import threading
 import ipaddress
-from concurrent.futures import ThreadPoolExecutor
 import html as html_module
 import re as re_module
 from datetime import datetime, timezone, timedelta
@@ -247,11 +246,12 @@ MAX_TEXT_BODY_LENGTH = 600_000  # any body that is not a file upload
 
 app.config['MAX_CONTENT_LENGTH'] = MAX_CONTENT_LENGTH
 
-# Beehiiv async subscription pool — bounded to prevent thread explosion under spike load.
-# Each Gunicorn worker gets its own pool (3 workers × 3 threads = 9 Beehiiv threads total).
-# Semaphore caps pending queue at 50 per worker to prevent unbounded growth.
-_beehiiv_executor = ThreadPoolExecutor(max_workers=3, thread_name_prefix='beehiiv')
-_beehiiv_semaphore = threading.Semaphore(50)
+# The visitor waits for Beehiiv's answer, so the page can say what really
+# happened (#159). Only one per Gunicorn worker waits on Beehiiv at a time, so a
+# slow Beehiiv holds one of its 4 to 6 threads, and another for a moment.
+_beehiiv_slots = threading.BoundedSemaphore(1)
+_BEEHIIV_SLOT_WAIT = 1  # seconds for the place, so people signing up together get in
+_BEEHIIV_TIMEOUT = (2, 4)  # seconds to connect, then to answer
 
 # ============================================================
 # SCAN COUNTER (Redis-backed, persistent across deploys)
@@ -1387,6 +1387,63 @@ def confirm_email():
     return render_template('confirm_email.html', state='done')
 
 
+SIGN_UP_FAILED_MESSAGE = "Your sign-up did not go through. Please try again in a few minutes."
+SIGN_UP_ERRORS = {
+    'refused': ("Your sign-up did not go through. Check your email address and try again.", 400),
+    'failed': (SIGN_UP_FAILED_MESSAGE, 503),
+    # No clear answer: Beehiiv may or may not have added the address.
+    'unsure': ("We could not confirm your sign-up. Please try again in a few minutes.", 503),
+}
+
+
+def _beehiiv_sign_up(email, first_name, utm_source, api_key, pub_id):
+    """Ask Beehiiv to add the address and say what it answered.
+
+    'received': Beehiiv took the sign-up. Anything else is a key of
+    SIGN_UP_ERRORS. An address already on the list ('active') must get the same
+    answer as a new one ('validating' or 'pending'), or anyone could type an
+    address and find out whether it is on the list.
+    """
+    import requests as http_requests
+    try:
+        resp = http_requests.post(
+            f'https://api.beehiiv.com/v2/publications/{pub_id}/subscriptions',
+            headers={
+                'Authorization': f'Bearer {api_key}',
+                'Content-Type': 'application/json',
+            },
+            json={
+                'email': email,
+                'reactivate_existing': True,
+                'send_welcome_email': True,
+                'utm_source': utm_source,
+                'automation_ids': ['b229d598-5e0b-45fc-a034-7b11a12f9588'],
+                'custom_fields': [
+                    {'name': 'source_product', 'value': 'resumeradar'},
+                    {'name': 'first_name', 'value': first_name},
+                ],
+            },
+            timeout=_BEEHIIV_TIMEOUT,
+        )
+        if resp.status_code not in (200, 201):
+            print(f"Beehiiv API error: status {resp.status_code}")
+            if resp.status_code in (400, 422):
+                return 'refused'
+            return 'failed' if resp.status_code < 500 else 'unsure'
+        status = resp.json()['data']['status']
+    except Exception as exc:
+        print(f"Beehiiv error: {log_safe.describe(exc)}")
+        return 'unsure'
+    # A status not listed here is never called a success.
+    return {
+        'active': 'received',
+        'validating': 'received',
+        'pending': 'received',
+        'invalid': 'refused',
+        'inactive': 'refused',
+    }.get(status, 'unsure')
+
+
 @app.route('/api/subscribe', methods=['POST'])
 @limiter.limit("30 per hour")
 def subscribe_newsletter():
@@ -1394,10 +1451,11 @@ def subscribe_newsletter():
     Subscribe a user to the Beehiiv newsletter.
 
     Accepts:
-        JSON body with 'email'.
+        JSON body with 'email' and 'first_name'.
 
     Returns:
-        JSON success/error response.
+        {"success": true} once Beehiiv has taken the sign-up, otherwise
+        {"error": ...} with a 4xx or 5xx.
     """
     try:
         data = request.get_json()
@@ -1418,54 +1476,21 @@ def subscribe_newsletter():
         pub_id = os.getenv('BEEHIIV_PUBLICATION_ID')
 
         if not beehiiv_key or not pub_id:
-            return jsonify({"error": "Newsletter service is not configured."}), 503
+            return jsonify({"error": SIGN_UP_FAILED_MESSAGE}), 503
 
-        # Fire-and-forget: submit Beehiiv call to bounded thread pool.
-        # Semaphore prevents unbounded queue growth under spike traffic.
-        def _beehiiv_task():
-            try:
-                import requests as http_requests
-                subscription_data = {
-                    'email': email,
-                    'reactivate_existing': True,
-                    'send_welcome_email': True,
-                    'utm_source': utm_source,
-                    'automation_ids': ['b229d598-5e0b-45fc-a034-7b11a12f9588'],
-                }
-                subscription_data['custom_fields'] = [
-                    {'name': 'source_product', 'value': 'resumeradar'}
-                ]
-                if first_name:
-                    subscription_data['custom_fields'].append(
-                        {'name': 'first_name', 'value': first_name}
-                    )
-                resp = http_requests.post(
-                    f'https://api.beehiiv.com/v2/publications/{pub_id}/subscriptions',
-                    headers={
-                        'Authorization': f'Bearer {beehiiv_key}',
-                        'Content-Type': 'application/json',
-                    },
-                    json=subscription_data,
-                    timeout=10,
-                )
-                if resp.status_code not in [200, 201]:
-                    print(f"Beehiiv API error: status {resp.status_code}")
-            except Exception as exc:
-                print(f"Beehiiv background error: {log_safe.describe(exc)}")
-            finally:
-                _beehiiv_semaphore.release()
+        if not _beehiiv_slots.acquire(timeout=_BEEHIIV_SLOT_WAIT):
+            return jsonify({"error": SIGN_UP_FAILED_MESSAGE}), 503
+        try:
+            outcome = _beehiiv_sign_up(email, first_name, utm_source, beehiiv_key, pub_id)
+        finally:
+            _beehiiv_slots.release()
 
-        if _beehiiv_semaphore.acquire(blocking=False):
-            try:
-                _beehiiv_executor.submit(_beehiiv_task)
-            except Exception:
-                _beehiiv_semaphore.release()
+        if outcome in SIGN_UP_ERRORS:
+            message, status = SIGN_UP_ERRORS[outcome]
+            return jsonify({"error": message}), status
 
         funnel_metrics.record("subscribe_completed")
-        return jsonify({
-            "success": True,
-            "message": "You're subscribed! Check your inbox."
-        })
+        return jsonify({"success": True})
 
     except Exception as e:
         print(f"Newsletter subscription error: {log_safe.describe(e)}")
