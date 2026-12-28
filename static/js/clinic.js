@@ -73,7 +73,7 @@
     // ---- Requests with a timeout and a queue for "busy". A timeout or a
     // dropped connection is not retried by itself: the server may already
     // have counted the go and paid for the AI call, so the person chooses. ----
-    function send(url, options, onBusy) {
+    function send(url, options, onBusy, beforeTry) {
         var busyLeft = BUSY_RETRIES;
         return new Promise(function (resolve, reject) {
             function attempt() {
@@ -81,7 +81,7 @@
                 var timer = setTimeout(function () { if (ctrl) ctrl.abort(); }, TIMEOUT_MS);
                 var opts = Object.assign({ credentials: 'same-origin' }, options);
                 if (ctrl) opts.signal = ctrl.signal;
-                fetch(url, opts).then(function (r) {
+                Promise.resolve(beforeTry && beforeTry(opts.signal)).then(function () { return fetch(url, opts); }).then(function (r) {
                     clearTimeout(timer);
                     return r.json().catch(function () { return {}; }).then(function (d) {
                         if (r.status === 503 && d.busy && busyLeft > 0) {
@@ -91,11 +91,9 @@
                         }
                         resolve({ ok: r.ok, status: r.status, d: d });
                     });
-                }).catch(function () {
+                }).catch(function (err) {
                     clearTimeout(timer);
-                    var lost = new Error('network');
-                    lost.timedOut = !!ctrl && ctrl.signal.aborted;
-                    reject(lost);
+                    reject(err.message === 'file changed' ? err : new Error('network'));
                 });
             }
             attempt();
@@ -130,17 +128,19 @@
         if (this.value.trim()) $('resumeFile').value = '';
     });
 
-    // A browser won't send a file that was edited, moved or deleted after it was
-    // chosen, and the request fails as if there were no connection. Reading the
-    // first byte tells the two apart. Offline, a file kept in the cloud can't be
-    // read either, so that is always a connection problem.
-    function fileChanged(file) {
-        if (navigator.onLine === false) return Promise.resolve(false);
-        return new Promise(function (resolve) {
+    // Browsers can't send a file that was edited, moved or deleted after it was
+    // chosen. Chromium fails the request as if there were no connection, and
+    // Firefox sends a broken one. Reading the whole file first finds out, and
+    // the copy it read is what gets sent.
+    function readCV(file, signal) {
+        return new Promise(function (resolve, reject) {
             var reader = new FileReader();
-            reader.onload = function () { resolve(false); };
-            reader.onerror = function () { resolve(true); };
-            reader.readAsArrayBuffer(file.slice(0, 1));
+            reader.onload = function () { resolve(new Blob([reader.result], { type: file.type })); };
+            // Offline, a file kept in the cloud can't be read either, so that is a connection problem.
+            reader.onerror = function () { reject(new Error(navigator.onLine === false ? 'offline' : 'file changed')); };
+            reader.onabort = function () { reject(new Error('too slow')); };
+            if (signal) signal.addEventListener('abort', function () { reader.abort(); });
+            reader.readAsArrayBuffer(file);
         });
     }
 
@@ -155,13 +155,17 @@
         var form = new FormData();
         form.append('job_description', jd);
         form.append('role', role ? role.value : '');
-        if (file) form.append('resume_file', file); else form.append('resume_text', cv);
+        if (!file) form.append('resume_text', cv);
 
         show($('scanError'), false); show($('fileError'), false); show($('results'), false);
         $('scanBtn').disabled = true;
         progress(true, 'Checking your CV…');
         send('/api/clinic/scan', { method: 'POST', body: form },
-            function () { text($('progressText'), "The clinic is busy. You're in the queue; trying again in a moment."); })
+            function () { text($('progressText'), "The clinic is busy. You're in the queue; trying again in a moment."); },
+            // Before every try, so a scan that waited in the queue can't send an old version.
+            file && function (signal) {
+                return readCV(file, signal).then(function (copy) { form.set('resume_file', copy, file.name); });
+            })
             .then(function (res) {
                 progress(false);
                 if (!res.ok) {
@@ -176,16 +180,14 @@
                 render(res.d);
             })
             .catch(function (err) {
-                return Promise.resolve(!!file && !err.timedOut && fileChanged(file)).then(function (changed) {
-                    if (changed) {
-                        // The same file can't work a second time.
-                        if ($('resumeFile').files[0] === file) $('resumeFile').value = '';
-                        fail('Your CV file was changed, moved or deleted after you chose it. Please choose it again or paste your CV text.', false);
-                        return;
-                    }
-                    openFallback();
-                    fail('No connection, or the connection is too slow. Your text is still here: try again.', true);
-                });
+                if (err.message === 'file changed') {
+                    // The same file can't work a second time.
+                    if ($('resumeFile').files[0] === file) $('resumeFile').value = '';
+                    fail('Your CV file was changed, moved or deleted after you chose it. Please choose it again or paste your CV text.', false);
+                    return;
+                }
+                openFallback();
+                fail('No connection, or the connection is too slow. Your text is still here: try again.', true);
             })
             .then(function () { $('scanBtn').disabled = false; });
     }

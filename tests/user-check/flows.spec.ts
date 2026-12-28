@@ -280,11 +280,11 @@ test.describe('CV file too large', () => {
   });
 });
 
-// A browser won't send a file that changed on disk after it was chosen, and
-// fails the request the way it does with no connection (issue #183).
+// Browsers can't send a file that changed on disk after it was chosen (issue #183).
+// Chromium fails the request, Firefox sends a broken one. The page must notice first.
 test.describe('CV file changed after it was chosen', () => {
   const FILE_CHANGED = 'Your CV file was changed, moved or deleted after you chose it. Please choose it again or paste your CV text.';
-  const NOT_SENT = /^Failed to load resource: net::ERR_/; // the code depends on what happened to the file
+  const LOST = /^Failed to load resource: net::ERR_/;
   const PAGES = [
     { path: '/', api: '/api/scan', error: '#uploadError', other: '#errorMessage', offline: 'Check your connection' },
     { path: '/clinic', api: '/api/clinic/scan', error: '#scanErrorText', other: '#fileError', offline: 'No connection' },
@@ -319,14 +319,16 @@ test.describe('CV file changed after it was chosen', () => {
   };
 
   for (const { path, api, error, other, offline } of PAGES) {
-    test(`${path}: a CV edited after a scan has to be chosen again, then it is scanned`, async ({ page, guard }, info) => {
-      guard.allowConsole.push(NOT_SENT);
+    test(`${path}: a CV edited after a scan has to be chosen again, then it is scanned`, async ({ page }, info) => {
       const file = info.outputPath('my_cv.docx');
       const cv = await openWithFile(page, path, file);
       await scan(page, path);
       save(file, cv);
+      const sent: string[] = [];
+      page.on('request', (r) => { if (r.url().endsWith(api)) sent.push(r.url()); });
       await page.locator('#scanBtn').click();
       await expect(page.locator(error)).toHaveText(FILE_CHANGED);
+      expect(sent, 'the changed file was sent').toEqual([]);
       await expect(page.locator(other)).toBeHidden();
       await expect(page.locator('#resumeFile')).toHaveValue('');
       await expect(page.locator('#scanBtn')).toBeEnabled();
@@ -343,8 +345,7 @@ test.describe('CV file changed after it was chosen', () => {
       ['renamed or moved', (file: string) => renameSync(file, `${file}.old.docx`)],
       ['deleted', (file: string) => rmSync(file)],
     ] as const) {
-      test(`${path}: a CV ${label} before the scan gets the same message, and pasted text still works`, async ({ page, guard }, info) => {
-        guard.allowConsole.push(NOT_SENT);
+      test(`${path}: a CV ${label} before the scan gets the same message, and pasted text still works`, async ({ page }, info) => {
         const file = info.outputPath('my_cv.docx');
         await openWithFile(page, path, file);
         change(file);
@@ -357,7 +358,7 @@ test.describe('CV file changed after it was chosen', () => {
     }
 
     test(`${path}: a lost connection keeps its own message and the chosen file`, async ({ page, context, guard }, info) => {
-      guard.allowConsole.push(NOT_SENT, /Scan error/);
+      guard.allowConsole.push(LOST, /Scan error/);
       const file = info.outputPath('my_cv.docx');
       const cv = await openWithFile(page, path, file);
       await page.route(`**${api}`, (route) => route.abort('connectionreset')); // online, but the request is lost
@@ -379,7 +380,7 @@ test.describe('CV file changed after it was chosen', () => {
   // The file was sent, so the slow scan is the problem, whatever happened to the file since.
   for (const { path, api } of PAGES) {
     test(`${path}: a scan that times out says so, even if the CV was edited meanwhile`, async ({ page, guard }, info) => {
-      guard.allowConsole.push(NOT_SENT);
+      guard.allowConsole.push(LOST);
       await page.clock.install();
       const file = info.outputPath('my_cv.docx');
       const cv = await openWithFile(page, path, file);
@@ -393,7 +394,7 @@ test.describe('CV file changed after it was chosen', () => {
   }
 
   test('/clinic: a CV edited while waiting in the queue gets the same message', async ({ page, guard }, info) => {
-    guard.allowConsole.push(/status of 503/, NOT_SENT);
+    guard.allowConsole.push(/status of 503/);
     const file = info.outputPath('my_cv.docx');
     expect((await page.request.post('/__user-check/next-upload/BUSY')).status()).toBe(200);
     await openWithFile(page, '/clinic', file);

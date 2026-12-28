@@ -444,17 +444,19 @@ document.addEventListener('DOMContentLoaded', () => {
         hideError();
     }
 
-    // A browser won't send a file that was edited, moved or deleted after it was
-    // chosen, and the request fails as if there were no connection. Reading the
-    // first byte tells the two apart. Offline, a file kept in the cloud can't be
-    // read either, so that is always a connection problem.
-    function fileChanged(file) {
-        if (navigator.onLine === false) return Promise.resolve(false);
-        return new Promise((resolve) => {
+    // Browsers can't send a file that was edited, moved or deleted after it was
+    // chosen. Chromium fails the request as if there were no connection, and
+    // Firefox sends a broken one. Reading the whole file first finds out, and
+    // the copy it read is what gets sent.
+    function readCV(file, signal) {
+        return new Promise((resolve, reject) => {
             const reader = new FileReader();
-            reader.onload = () => resolve(false);
-            reader.onerror = () => resolve(true);
-            reader.readAsArrayBuffer(file.slice(0, 1));
+            reader.onload = () => resolve(new Blob([reader.result], { type: file.type }));
+            // Offline, a file kept in the cloud can't be read either, so that is a connection problem.
+            reader.onerror = () => reject(new Error(navigator.onLine === false ? 'offline' : 'file changed'));
+            reader.onabort = () => reject(new DOMException('Too slow', 'AbortError'));
+            signal.addEventListener('abort', () => reader.abort());
+            reader.readAsArrayBuffer(file);
         });
     }
 
@@ -499,9 +501,7 @@ document.addEventListener('DOMContentLoaded', () => {
             formData.append('journey_id', journeyId);
 
             const sentFile = activeTab === 'upload' ? resumeFile.files[0] : null;
-            if (sentFile) {
-                formData.append('resume_file', sentFile);
-            } else if (activeTab === 'paste' && resumeText) {
+            if (activeTab === 'paste' && resumeText) {
                 formData.append('resume_text', resumeText);
             }
 
@@ -510,6 +510,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
             let response;
             try {
+                if (sentFile) formData.append('resume_file', await readCV(sentFile, controller.signal), sentFile.name);
                 response = await fetch('/api/scan', {
                     method: 'POST',
                     body: formData,
@@ -523,7 +524,7 @@ document.addEventListener('DOMContentLoaded', () => {
                     showError('The scan is taking longer than usual. Please try again in a moment. Your text is still here.');
                     return;
                 }
-                if (sentFile && await fileChanged(sentFile)) {
+                if (err.message === 'file changed') {
                     trackEvent('scan_failed');
                     // The same file can't work a second time.
                     if (resumeFile.files[0] === sentFile) removeFileBtn.click();
