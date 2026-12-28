@@ -12,6 +12,7 @@ import ast
 import io
 import json
 import os
+import pathlib
 import socket
 import subprocess
 import sys
@@ -20,9 +21,14 @@ import unittest
 from contextlib import redirect_stdout
 from unittest.mock import patch
 
+import docx
+import pypdf
 from docx import Document
 from fpdf import FPDF
 from pypdf import PdfReader, PdfWriter
+from pypdf.generic import (
+    ArrayObject, DecodedStreamObject, DictionaryObject, NameObject, NullObject, NumberObject,
+)
 from werkzeug.exceptions import RequestEntityTooLarge
 
 from backend import resume_parser, upload_reader
@@ -55,6 +61,35 @@ def _pdf(password=None):
         writer.write(buf)
         content = buf.getvalue()
     return content
+
+
+def _pdf_with_form(form_text=b'(Led a team of five) Tj', before=b'', empty_image=False):
+    """A page that says "Built Python services", then draws a form. The form is
+    the last thing on the page, so nothing after it can notice a problem.
+    `before` is drawn first, and can use /X2, a form with no text."""
+    name = NameObject
+    font = DictionaryObject({name('/Type'): name('/Font'), name('/Subtype'): name('/Type1'),
+                             name('/BaseFont'): name('/Helvetica')})
+    fonts = DictionaryObject({name('/Font'): DictionaryObject({name('/F1'): font})})
+    writer = PdfWriter()
+    page = writer.add_blank_page(600, 800)
+    form = DecodedStreamObject()
+    form.set_data(b'BT /F1 12 Tf 10 700 Td ' + form_text + b' ET')
+    form.update({name('/Type'): name('/XObject'), name('/Subtype'): name('/Form'), name('/Resources'): fonts,
+                 name('/BBox'): ArrayObject(map(NumberObject, (0, 0, 600, 800)))})
+    blank = DecodedStreamObject()
+    blank.set_data(b'0 0 9 9 re f')
+    blank.update({name('/Type'): name('/XObject'), name('/Subtype'): name('/Form'), name('/Resources'): fonts})
+    content = DecodedStreamObject()
+    content.set_data(b'BT /F1 12 Tf 10 750 Td (Built Python services) Tj ET ' + before + b' /X1 Do')
+    page[name('/Contents')] = writer._add_object(content)
+    page[name('/Resources')] = DictionaryObject({
+        **fonts, name('/XObject'): DictionaryObject({
+            name('/X1'): NullObject() if empty_image else writer._add_object(form),
+            name('/X2'): writer._add_object(blank)})})
+    buf = io.BytesIO()
+    writer.write(buf)
+    return buf.getvalue()
 
 
 def _reader(body, setup=''):
@@ -132,6 +167,92 @@ class CeilingTests(unittest.TestCase):
         with _reader('import resource\nreturn {"text": str(resource.getrlimit(resource.RLIMIT_CORE)), '
                      '"error": None, "word_count": 1}'):
             self.assertEqual(_read()[0]['text'], '(0, 0)')
+
+
+class NothingMissingTests(unittest.TestCase):
+    """A CV is refused rather than scored with part of its text missing because
+    the reader reached a limit or couldn't read a form."""
+
+    # Every place in the installed libraries that catches any error, so might
+    # skip text and carry on. If an upgrade changes this list, check whether
+    # _watch_for_skipped_pdf_parts still notices, then update it.
+    CATCHES_ANY_ERROR = {
+        # Forms, limits and unpacking: noticed by _watch_for_skipped_pdf_parts.
+        'pypdf/_page.py _extract_text',
+        'pypdf/_reader.py _read_xref', 'pypdf/_reader.py _read_xref_other_error',
+        'pypdf/_reader.py _read_xref_tables_and_trailers', 'pypdf/_reader.py _rebuild_xref_table',
+        'pypdf/_reader.py root_object', 'pypdf/generic/_data_structures.py read_from_stream',
+        # One number, name, character or position at a time, with a fallback.
+        'pypdf/_cmap.py _parse_encoding', 'pypdf/_codecs/__init__.py fill_from_encoding',
+        'pypdf/_reader.py _read_standard_xref_table', 'pypdf/_reader.py get_object',
+        'pypdf/_text_extraction/__init__.py crlf_space_check', 'pypdf/_text_extraction/__init__.py get_text_operands',
+        'pypdf/_text_extraction/_text_extractor.py _handle_cm',
+        'pypdf/_text_extraction/_text_extractor.py _handle_restore_graphics_state',
+        'pypdf/_text_extraction/_text_extractor.py _handle_tf', 'pypdf/generic/_base.py __new__',
+        'pypdf/generic/_base.py read_from_stream', 'pypdf/generic/_utils.py create_string_object',
+        # Not used to read text: links, passwords, images, copying and editing.
+        'pypdf/_doc_common.py get_pages_showing_field', 'pypdf/_doc_common.py open_destination',
+        'pypdf/_encryption.py _encode_password', 'pypdf/_page.py __delitem__', 'pypdf/_page.py _debug_for_extract',
+        'pypdf/generic/_base.py _reference_clone', 'pypdf/generic/_data_structures.py __init__',
+        'pypdf/generic/_data_structures.py _clone', 'pypdf/generic/_data_structures.py clone',
+        'pypdf/generic/_data_structures.py insert_child', 'pypdf/generic/_data_structures.py replicate',
+        'pypdf/generic/_image_xobject.py _xobj_to_image',
+    }
+
+    def test_no_new_place_in_the_libraries_can_skip_text_unnoticed(self):
+        found = set()
+
+        def look(node, where, function):
+            for child in ast.iter_child_nodes(node):
+                if isinstance(child, ast.ExceptHandler):
+                    names = {n.id for n in ast.walk(child.type) if isinstance(n, ast.Name)} if child.type else set()
+                    if not names or names & {'Exception', 'BaseException', 'MemoryError'}:
+                        found.add(f'{where} {function}')
+                look(child, where, getattr(child, 'name', None) or function)
+
+        for library in (docx, pypdf):
+            folder = pathlib.Path(library.__file__).parent
+            for path in folder.rglob('*.py'):
+                if path.name != '_writer.py':   # the app never writes a PDF with pypdf
+                    look(ast.parse(path.read_text(encoding='utf-8')), path.relative_to(folder.parent).as_posix(), '')
+        self.assertEqual(found, self.CATCHES_ANY_ERROR)
+
+    def test_a_part_that_needs_too_much_memory_refuses_the_whole_pdf(self):
+        for caught in ('Exception', 'MemoryError'):
+            with self.subTest(caught=caught), _reader(
+                    f'try: filters.decode_stream_data(None)\nexcept {caught}: pass',
+                    'from pypdf import filters\ndef short(stream): raise MemoryError\n'
+                    'filters.decode_stream_data = short'):
+                self.assertEqual(_read()[0]['error'], upload_reader.TOO_HEAVY)
+
+
+    def test_a_pdf_with_a_readable_form_is_read_in_full(self):
+        text = _read(_pdf_with_form())[0]['text']
+        self.assertIn('Built Python services', text)
+        self.assertIn('Led a team of five', text)
+
+    def test_a_pdf_with_an_unreadable_form_is_refused(self):
+        result, log = _read(_pdf_with_form(b'(Led a team) Tj /Bad Tz'))
+        self.assertEqual((result['text'], result['error']), (None, resume_parser.PDF_UNREADABLE))
+        self.assertNotIn('Led a team', log)
+
+    def test_an_image_that_is_missing_does_not_refuse_the_pdf(self):
+        self.assertIn('Built Python services', _read(_pdf_with_form(empty_image=True))[0]['text'])
+
+    def test_a_form_drawn_after_thousands_of_others_is_read(self):
+        self.assertIn('Led a team of five', _read(_pdf_with_form(before=b'/X2 Do ' * 5001))[0]['text'])
+
+    def test_limits_reached_inside_a_form_refuse_the_whole_pdf(self):
+        too_long = b'(%s) Tj ' % (b'word ' * 2000) * (resume_parser.MAX_PDF_TEXT_CHARS // 10_000 + 1)
+        self.assertEqual(_read(_pdf_with_form(too_long))[0]['error'], resume_parser._PDF_TOO_MUCH)
+        with patch.object(resume_parser, 'PDF_EXTRACT_SECONDS', -1):
+            text, error = resume_parser.extract_text_from_pdf(io.BytesIO(_pdf_with_form()))
+        self.assertEqual((text, error), (None, resume_parser._PDF_TOO_COMPLEX))
+
+    def test_a_limit_pypdf_reaches_and_carries_on_from_is_noticed(self):
+        with _reader('from pypdf.errors import LimitReachedError\n'
+                     'try: raise LimitReachedError("full")\nexcept Exception: pass'):
+            self.assertEqual(_read()[0]['error'], resume_parser.PDF_UNREADABLE)
 
 
 class OneAtATimeTests(unittest.TestCase):

@@ -158,9 +158,40 @@ def _limit_this_process(file_type):
     return lambda: memory('VmPeak:') > before + READ_MEMORY_BYTES
 
 
+def _watch_for_skipped_pdf_parts():
+    """pypdf may catch an error, skip that part of the file and carry on, and a
+    CV must never be scored with part of its text missing. Returns two lists
+    that fill up if it did: parts that were too heavy, and other parts.
+
+    NothingMissingTests lists every place in the libraries that catches any
+    error, so an upgrade that adds one has to be checked."""
+    from pypdf import PageObject, _page, errors, filters
+    too_heavy, unreadable = [], []
+
+    def noting(read, caught, note):
+        def noted(*args, **kwargs):
+            try:
+                return read(*args, **kwargs)
+            except caught:
+                note.append(True)
+                raise
+        return noted
+
+    # Only unpacking a part can ask for so much memory at once that it is
+    # refused while the peak still looks low.
+    filters.decode_stream_data = noting(filters.decode_stream_data, MemoryError, too_heavy)
+    # A form is a part of the page that is kept separately.
+    PageObject.extract_xform_text = noting(PageObject.extract_xform_text, Exception, unreadable)
+    errors.LimitReachedError.__init__ = lambda *_args: unreadable.append(True)
+    # pypdf ignores the forms after this many. The time allowed is the limit here.
+    _page.MAX_XFORM_INVOCATIONS_PER_EXTRACTION = float('inf')
+    return too_heavy, unreadable
+
+
 def _main(file_type):
-    from backend.resume_parser import load_library, parse_resume
+    from backend.resume_parser import PDF_UNREADABLE, load_library, parse_resume
     load_library(file_type)   # before the limits, which are for the file alone
+    heavy_parts, unreadable_parts = _watch_for_skipped_pdf_parts() if file_type == 'pdf' else ([], [])
     too_heavy = _limit_this_process(file_type)
     content = BytesIO(sys.stdin.buffer.read())
     # Lines the parser logs go back with the result, for the server's own log.
@@ -170,9 +201,12 @@ def _main(file_type):
         log_safe.set_up_logging()
     with redirect_stdout(log):
         result = parse_resume(file_path=content, file_type=file_type)
-        if too_heavy():
+        if too_heavy() or heavy_parts:
             print("Upload not read: too much memory")
             result = _refused(TOO_HEAVY)
+        elif result["text"] and unreadable_parts:
+            print("Upload not read: part of the PDF was skipped")
+            result = _refused(PDF_UNREADABLE)
         elif result["text"] and len(result["text"]) > MAX_TEXT_CHARS:
             result = _refused(TOO_MUCH_TEXT)
     sys.stdout.write(json.dumps({**result, "log": log.getvalue().strip()}))

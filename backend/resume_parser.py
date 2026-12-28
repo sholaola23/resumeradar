@@ -56,10 +56,12 @@ _PDF_TOO_MUCH = ("That file holds more text than a CV usually does. "
                  "Please upload just your CV or paste your CV text.")
 _PDF_TOO_COMPLEX = ("That PDF is more complex than we can process, often because of "
                     "heavy graphics. Please save a simpler version or paste your CV text.")
+PDF_UNREADABLE = "Could not read that PDF. Please try a different file or paste your CV text."
 
 
-class _PdfBudgetExceeded(Exception):
-    pass
+class _PdfBudgetExceeded(BaseException):
+    """Not an Exception, because pypdf carries on after any Exception raised
+    inside a form, which would hand back the text without that form's part."""
 
 
 def _pdf_content_size_ok(reader):
@@ -235,7 +237,7 @@ def extract_text_from_pdf(file_path):
         print(f"PDF parse error: {log_safe.describe(e)}")
         if "decrypt" in str(e).lower() or "password" in str(e).lower():
             return None, "That PDF is password-protected. Please remove the password or paste your CV text."
-        return None, "Could not read that PDF. Please try a different file or paste your CV text."
+        return None, PDF_UNREADABLE
 
 
 def _docx_zip_is_safe(file_path):
