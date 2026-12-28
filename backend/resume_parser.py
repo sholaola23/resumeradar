@@ -233,23 +233,24 @@ def extract_text_from_pdf(file_path):
         try:
             for page in reader.pages:
                 typed = list(pdf_text.typed_on(page, fields_read, _check_time))
-                positions = set()
+                drawn = []
 
-                def _check_time_and_position(operator, _operands, cm, tm):
-                    _check_time()
-                    pdf_text.note_position(positions, operator, cm, tm)
+                def _count_and_place_text(text, cm, tm, *_args):
+                    _count_text(text)
+                    if text.strip():
+                        drawn.append((text, pdf_text.places_of(cm, tm)))
 
                 page_text = page.extract_text(
-                    visitor_operand_before=_check_time_and_position if typed else _check_time,
-                    visitor_text=_count_text,
+                    visitor_operand_before=_check_time,
+                    visitor_text=_count_and_place_text if typed else _count_text,
                 )
                 if page_text:
                     text_parts.append(page_text)
                     pages_have_text = pages_have_text or bool(page_text.strip())
-                words = f" {' '.join(page_text.split())} "
+                without_spaces = "".join(page_text.split())
                 for answer, area in typed:
                     _check_time()
-                    if not pdf_text.is_drawn(answer, area, words, positions):
+                    if not pdf_text.is_drawn(answer, area, without_spaces, drawn):
                         _count_text(answer)
                         text_parts.append(answer)
         except _PdfBudgetExceeded as exc:

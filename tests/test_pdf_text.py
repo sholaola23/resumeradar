@@ -197,8 +197,22 @@ class TypedAnswerTests(unittest.TestCase):
         # "Go" counts as a skill in the answer, but not in this sentence.
         self.assertReads(form(field('Go'), drawn=show(PAGE) + show('Go above and beyond', 50, 700)),
                          'Go above and beyond', 'Go')
-        # Nor because the box has something else printed in it.
+        # Nor because the box has something else printed in it, such as a hint.
         self.assertReads(form(field('R'), drawn=show(PAGE) + show('Results', 102, 612)), 'Results', 'R')
+        self.assertReads(form(field('Go'), drawn=show(PAGE) + show('Go above', 50, 700) + show('Skill 1', 102, 612)),
+                         'Go above', 'Skill 1', 'Go')
+
+    def test_a_faulty_field_with_no_answer_does_not_refuse_the_cv(self):
+        faulty = [[1, 'Junior'], ['s'], 7, [ByteStringObject(b'\x9f'), 'Lead'], ['s', 'Senior']]
+        for what, (note, lines) in {
+                'a choice nobody made': (field('', FT='/Ch', Opt=[['', 'Choose one'], *faulty]), []),
+                'choices nobody picked': (field('s', FT='/Ch', Opt=faulty), ['Senior']),
+                'a signature with a broken box': (field({}, FT='/Sig', Rect=[1, 2]), []),
+                'an empty field with a broken box': (field('', Rect=['/A']), []),
+                'a setting of the wrong kind': (field('SQL', F='/A', Ff='/B'), ['SQL']),
+        }.items():
+            with self.subTest(what):
+                self.assertReads(form(note), *lines)
 
     def test_a_form_we_cannot_read_is_refused(self):
         for what, content in {
@@ -298,6 +312,13 @@ class ScoreTests(unittest.TestCase):
         reply = self.scan(mixed('ABpythonC kubernetes, terraformAB'))[1]
         self.assertEqual(reply['missing_keywords'], self.scan(mixed('python kubernetes, terraform'))[1]['missing_keywords'])
         self.assertIn('kubernetes', str(reply['matched_keywords']).lower())
+
+    def test_the_clinic_sends_no_passport_number_typed_into_a_form(self):
+        # The labels are on the page, so they are read before the answers.
+        text = '\n'.join(read(form(field('12345678'), field('British'), drawn=show(PAGE) + show('Passport No:')))[0])
+        self.assertIn('12345678', text)
+        self.assertNotIn('12345678', product.clinic.remove_identifiers(text))
+        self.assertIn('British', product.clinic.remove_identifiers(text))
 
     def test_a_form_we_cannot_read_gets_no_score(self):
         self.assertEqual(self.scan(form(field(7))), (400, {'error': PDF_UNREADABLE}))

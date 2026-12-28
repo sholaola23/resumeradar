@@ -16,8 +16,12 @@ class CannotReadAll(Exception):
 
 _HIDDEN = 1 << 1 | 1 << 5   # flags of a field that isn't shown on screen
 _PASSWORD = 1 << 13
-# Fields shift what they show in from their edge, and round where it goes.
+# How far outside its box, in points, a drawn answer may start.
 _NEARBY = 2
+
+
+def _has(flags, wanted):
+    return isinstance(flags, int) and bool(flags & wanted)
 
 
 def _look_up(holder, key):
@@ -48,6 +52,15 @@ def _as_text(value):
     return '\n'.join(value.splitlines())   # Acrobat ends a line with \r
 
 
+def _words_shown_for(chosen, options):
+    """An option can be stored as a code with the words that are shown for it."""
+    for option in options:
+        option = option.get_object()
+        if isinstance(option, list) and len(option) == 2 and option[0].get_object() == chosen:
+            return _as_text(option[1].get_object())
+    return chosen
+
+
 def _answer(field, check_time):
     """(what the field shows, where that is kept). Only text boxes and lists
     hold words: the rest are tick boxes, buttons and signatures."""
@@ -58,41 +71,41 @@ def _answer(field, check_time):
         return next((pair for pair in found if pair[0] is not None), (None, None))
 
     kind = setting('/FT')[0]
-    if kind not in ('/Tx', '/Ch') or (kind == '/Tx' and (setting('/Ff')[0] or 0) & _PASSWORD):
-        return '', None
     value, kept_in = setting('/V')
-    if value is None:
+    if value is None or kind not in ('/Tx', '/Ch') or (kind == '/Tx' and _has(setting('/Ff')[0], _PASSWORD)):
         return '', None
     if kind == '/Tx':
         return _as_text(value), kept_in
-    # An option can be stored as a code with the words that are shown for it.
-    options = [option.get_object() for option in setting('/Opt')[0] or ()]
-    shown = {_as_text(option[0].get_object()): _as_text(option[1].get_object())
-             for option in options if isinstance(option, list)}
     chosen = [_as_text(one.get_object()) for one in (value if isinstance(value, list) else [value])]
-    return '\n'.join(shown.get(one, one) for one in chosen), kept_in
+    options = setting('/Opt')[0] or ()
+    return '\n'.join(_words_shown_for(one, options) for one in chosen if one), kept_in
 
 
 def typed_on(page, already_read, check_time):
     """Yields (text, (left, bottom, right, top)) for each filled-in field on the
     page, and each piece of text typed on top of it. One answer can show in
-    many places. `already_read` keeps track of those, across all the pages."""
-    from pypdf.generic import NumberObject
+    many places. `already_read` keeps track of those, across all the pages.
+
+    Nothing is asked of a field with no answer, so a fault in one doesn't
+    refuse the CV."""
     for note in _look_up(page, '/Annots') or ():
         check_time()
         note = note.get_object()
         kind = _look_up(note, '/Subtype') if isinstance(note, dict) else None
-        if kind not in ('/Widget', '/FreeText') or (_look_up(note, '/F') or 0) & _HIDDEN:
+        if kind not in ('/Widget', '/FreeText') or _has(_look_up(note, '/F'), _HIDDEN):
             continue
-        x1, y1, x2, y2 = (float(side.get_object()) for side in _look_up(note, '/Rect') or [NumberObject(0)] * 4)
-        if x1 == x2 or y1 == y2:
-            continue   # no size, so it isn't shown
         if kind == '/Widget':
             text, kept_in = _answer(note, check_time)
         else:
             contents = _look_up(note, '/Contents')
             text, kept_in = '' if contents is None else _as_text(contents), note
-        if text.strip() and id(kept_in) not in already_read:
+        if not text.strip() or id(kept_in) in already_read:
+            continue
+        box = _look_up(note, '/Rect')
+        if box is None:
+            continue
+        x1, y1, x2, y2 = (float(side.get_object()) for side in box)
+        if x1 != x2 and y1 != y2:   # with no size, it isn't shown
             already_read[id(kept_in)] = kept_in   # held, so its id isn't used again
             yield text, (min(x1, x2), min(y1, y2), max(x1, x2), max(y1, y2))
 
@@ -104,25 +117,26 @@ def is_whole_form_missing(reader):
     return needs_drawing is not None and bool(needs_drawing.value)
 
 
-def note_position(positions, operator, cm, tm):
-    """Adds where the page is about to draw some text, or a part kept separately."""
+def places_of(cm, tm):
+    """Where on the page some text may start: for a part that is kept
+    separately, pypdf also passes on where the text before it was."""
     from pypdf._text_extraction import mult
-    if operator in (b'Tj', b'TJ', b"'", b'"'):
-        x, y = mult(tm, cm)[4:]
-    elif operator == b'Do':
-        x, y = cm[4:]
-    else:
-        return
-    positions.add((round(x), round(y)))
+    return mult(tm, cm)[4:], cm[4:]
 
 
-def is_drawn(text, area, page_text, positions):
+def is_drawn(answer, area, page_text, drawn):
     """Whether the page itself also draws this answer, in the same place. Some
-    programs do that and leave the field there too. `page_text` is the page's
-    words with one space around each."""
+    programs do that and leave the field there too. `drawn` is each piece of
+    the page's text and the places it may start."""
+    def bare(text):
+        return ''.join(text.split())
+
+    if bare(answer) not in page_text:   # quick, and settles nearly all of them
+        return False
     left, bottom, right, top = area
-    return f" {' '.join(text.split())} " in page_text and any(
-        left - _NEARBY <= x <= right + _NEARBY and bottom - _NEARBY <= y <= top + _NEARBY for x, y in positions)
+    inside = (text for text, places in drawn if any(
+        left - _NEARBY <= x <= right + _NEARBY and bottom - _NEARBY <= y <= top + _NEARBY for x, y in places))
+    return bare(''.join(inside)) == bare(answer)
 
 
 @functools.cache

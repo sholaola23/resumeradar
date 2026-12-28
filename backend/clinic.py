@@ -289,6 +289,9 @@ _LABELLED_ID_RE = re.compile(
 # Runs of digits with spaces, dashes, dots or brackets on one line,
 # optionally after "+".
 _PHONE_RE = re.compile(r"(?<![\w+])\+?\(?\d[\d \t().\-]{6,}\d(?!\w)")
+# A number of 5 or more digits with a line to itself. Its label may be somewhere
+# else, as in a filled-in form.
+_LONE_NUMBER_RE = re.compile(r"(?m)^[ \t]*\d(?:[ \-]?\d){4,}[ \t]*$")
 _YEAR_RE = re.compile(r"(?:19|20)\d\d")
 
 
@@ -297,6 +300,14 @@ def _labelled_or_keep(match):
     if len(re.sub(r"\D", "", match.group(2))) < 5:
         return match.group(0)
     return match.group(1) + REMOVED
+
+
+def _lone_number_or_keep(match):
+    # "2019 - 2023" and "2019-05" are dates.
+    groups = re.findall(r"\d+", match.group(0))
+    if all(len(g) <= 2 or _YEAR_RE.fullmatch(g) for g in groups):
+        return match.group(0)
+    return REMOVED
 
 
 def _phone_or_keep(match):
@@ -325,7 +336,8 @@ def remove_identifiers(text):
     text = _LABELLED_ID_RE.sub(_labelled_or_keep, text)
     text = _ID_CARD_RE.sub(REMOVED, text)
     text = _PASSPORT_RE.sub(REMOVED, text)
-    return _PHONE_RE.sub(_phone_or_keep, text)
+    text = _PHONE_RE.sub(_phone_or_keep, text)
+    return _LONE_NUMBER_RE.sub(_lone_number_or_keep, text)
 
 
 # ---------------------------------------------------------------------------

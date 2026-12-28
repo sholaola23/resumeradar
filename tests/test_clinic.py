@@ -400,14 +400,16 @@ class IdentifierTests(unittest.TestCase):
                            ('Passport A1234 5678', 'Passport '), ('NRIC: 123456-78-9012', 'NRIC: '),
                            ('ID 1234 5678 9', 'ID '), ('ID card number: S1234567D', 'ID card number: ')):
             self.assertEqual(clinic.remove_identifiers(text), kept + clinic.REMOVED, text)
-        for text, want in (('Tel (+44 20 7946 0958)', 'Tel ([removed])'), ('(07700 900123)', '([removed])')):
+        for text, want in (('Tel (+44 20 7946 0958)', 'Tel ([removed])'), ('(07700 900123)', '([removed])'),
+                           ('Passport No:\nNationality:\n 12345678 \nBritish', 'Passport No:\nNationality:\n[removed]\nBritish'),
+                           ('1234-5678', '[removed]')):
             self.assertEqual(clinic.remove_identifiers(text), want, text)
 
     def test_kept(self):
         for text in ('2019 - 2023', 'Jan 2018 - Dec 2020', '2018-2020 2021', 'ISO 27001:2022',
                      'GPA 3.75', 'Raised 1,200,000', 'Python 3.11', 'AWS', 'team of 12',
                      '01.2019 - 03.2023', '2019.01 - 2023.03', '85.5 90.2 77.1',
-                     'IC design 2', 'a 12000000 budget', 'ID 42'):
+                     'IC design 2', '2019-05', '20192023 users', '1234', 'a 12000000 budget', 'ID 42'):
             self.assertEqual(clinic.remove_identifiers(text), text, text)
 
 

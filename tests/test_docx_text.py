@@ -138,6 +138,14 @@ class EveryPlaceTests(unittest.TestCase):
                      field(para(run('List your leadership skills')), settings='<w:showingPlcHdr/>')),
             'Skills: Python')
 
+    def test_a_heading_left_as_the_template_wrote_it_is_read(self):
+        def prompt(text):
+            return field(para(run(text)), settings='<w:temporary/><w:showingPlcHdr/>')
+        self.assertReads(
+            document(prompt('Experience'), prompt('Work History:'), prompt('Skills &amp; Abilities'),
+                     prompt('Leadership'), prompt('List your skills'), prompt('Experience with Python')),
+            'Experience', 'Work History:', 'Skills & Abilities')
+
     def test_tables_inside_tables(self):
         inner = table(row(cell(para(run('Kubernetes'))), cell(para(run('Terraform')))))
         self.assertReads(document(table(row(cell(para(run('Skills')), inner, para()), cell(para(run('Experience')))))),
@@ -248,7 +256,8 @@ class EveryPlaceTests(unittest.TestCase):
                 'another document': '<w:altChunk r:id="rId1"/>',
                 'a linked document': para('<w:subDoc r:id="rId1"/>'),
                 'a newer chart': para('<w:r><mc:AlternateContent><mc:Choice><cx:chart/></mc:Choice></mc:AlternateContent></w:r>'),
-                'a spreadsheet': para('<w:r><w:object><o:OLEObject DrawAspect="Content"/></w:object></w:r>'),
+                **{program: para(f'<w:r><w:object><o:OLEObject DrawAspect="Content" ProgID="{program}"/></w:object></w:r>')
+                   for program in ('Excel.Sheet.12', 'Word.Document.12', 'Equation.3')},
                 'an object in a text box': para(text_box(para(
                     '<w:r><w:object><o:OLEObject DrawAspect="Content"/></w:object></w:r>'))),
                 'a chart that is missing from the file': para('<w:r><w:drawing><c:chart r:id="rId999"/></w:drawing></w:r>'),
@@ -256,9 +265,13 @@ class EveryPlaceTests(unittest.TestCase):
             with self.subTest(what):
                 self.assertEqual(read(document(para(run('Led a team')), hidden)), (None, CANNOT_READ))
 
-    def test_an_attachment_shown_as_an_icon_does_not_refuse_the_cv(self):
-        self.assertReads(document(para(run('Led a team'), '<w:r><w:object><o:OLEObject DrawAspect="Icon"/></w:object></w:r>')),
-                         'Led a team')
+    def test_an_attachment_or_picture_does_not_refuse_the_cv(self):
+        for settings in ('DrawAspect="Icon" ProgID="Excel.Sheet.12"',
+                         'DrawAspect="Content" ProgID="Package"',   # how Word often saves an attached file
+                         'DrawAspect="Content" ProgID="PBrush"'):
+            with self.subTest(settings):
+                self.assertReads(document(para(run('Led a team'), f'<w:r><w:object><o:OLEObject {settings}/></w:object></w:r>')),
+                                 'Led a team')
 
     def test_the_log_never_quotes_the_cv(self):
         log = io.StringIO()

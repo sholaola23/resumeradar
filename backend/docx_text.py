@@ -45,6 +45,17 @@ _UNREADABLE = {_W + 'altChunk', _W + 'subDoc', _CX + 'chart', _C + 'userShapes'}
 # Drawings whose text is in a separate part of the file, and what points to it.
 _KEPT_ELSEWHERE = {_C + 'chart': _R + 'id', _DGM + 'relIds': _R + 'dm'}
 
+# Objects that show as an icon or a picture, whatever their DrawAspect says.
+# Word often saves an attached file as a Package shown as "Content".
+_NO_TEXT_SHOWN = {'Package', 'PBrush', 'Paint.Picture'}
+# A template's prompts for text nobody typed are left out, except its headings,
+# which are right as they are. None of these is a skill.
+_HEADINGS = {
+    'experience', 'work experience', 'professional experience', 'relevant experience', 'employment history',
+    'work history', 'education', 'education and training', 'skills', 'key skills', 'skills summary',
+    'skills and abilities', 'summary', 'professional summary', 'profile', 'about me', 'objective', 'projects',
+    'certifications', 'qualifications', 'awards', 'achievements', 'activities', 'interests', 'references', 'contact'}
+
 
 def _is_on(setting):
     return setting is not None and setting.get(_W + 'val') not in ('0', 'false', 'off')
@@ -54,6 +65,20 @@ def _shows_text(element):
     """Whether there is anything in `element` that _walk would read or refuse."""
     return any(found.tag not in _TEXT or (found.text or '').strip()
                for found in element.iter(*_TEXT, *_UNREADABLE, *_KEPT_ELSEWHERE, _WORDART, _DROP_DOWN, _OBJECT))
+
+
+def _is_unfilled(field):
+    """Whether a fill-in field still holds only the template's prompt, such as "[Skills you have]"."""
+    if not _is_on(field.find(f'{_W}sdtPr/{_W}showingPlcHdr')):
+        return False
+    prompt = ' '.join(''.join(t.text or '' for t in field.iter(_W + 't')).split())
+    return prompt.rstrip(': ').replace('&', 'and').lower() not in _HEADINGS
+
+
+def _is_unreadable(element):
+    if element.tag == _OBJECT:
+        return element.get('DrawAspect') != 'Icon' and element.get('ProgID') not in _NO_TEXT_SHOWN
+    return element.tag in _UNREADABLE
 
 
 def _choice(drop_down):
@@ -130,13 +155,13 @@ class _Part:
                 text.append('\n' if child.get(_W + 'type', 'textWrapping') == 'textWrapping' else '')
             elif tag == _MC + 'AlternateContent':
                 self._walk_one_version(child, text, blocks)
-            elif tag == _W + 'sdt' and _is_on(child.find(f'{_W}sdtPr/{_W}showingPlcHdr')):
-                continue   # still the template's prompt, such as "[Skills]"
+            elif tag == _W + 'sdt' and _is_unfilled(child):
+                continue
             elif tag == _DROP_DOWN:
                 text.append(_choice(child))
             elif tag in _KEPT_ELSEWHERE and child.get(_KEPT_ELSEWHERE[tag]):   # a chart's own part has a c:chart too
                 self._add_drawing(child.get(_KEPT_ELSEWHERE[tag]), blocks)
-            elif tag in _UNREADABLE or (tag == _OBJECT and child.get('DrawAspect') != 'Icon'):
+            elif _is_unreadable(child):
                 raise CannotReadAll(tag)
             else:
                 self._walk(child, text, blocks)
