@@ -421,12 +421,14 @@ document.addEventListener('DOMContentLoaded', () => {
         const ext = '.' + file.name.split('.').pop().toLowerCase();
 
         if (!allowedTypes.includes(file.type) && !allowedExtensions.includes(ext)) {
+            resumeFile.value = ''; // or the Scan button would still send it
             showUploadError('Please upload a PDF or DOCX file.');
             return;
         }
 
         if (file.size > 5 * 1024 * 1024) {
-            showUploadError('File too large. Maximum size is 5MB.');
+            resumeFile.value = '';
+            showUploadError('Your CV is too large. Please choose a file under 5MB or paste your CV text.');
             return;
         }
 

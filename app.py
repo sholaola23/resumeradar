@@ -378,6 +378,15 @@ MAX_JOB_DESCRIPTION_CHARS = 20_000
 MAX_RESUME_CHARS = 50_000
 JOB_DESCRIPTION_TOO_LONG_MESSAGE = f"The job description is too long. Please paste just the job advert (up to {MAX_JOB_DESCRIPTION_CHARS:,} characters)."
 RESUME_TEXT_TOO_LONG_MESSAGE = f"Your CV text is too long. Please paste just your CV (up to {MAX_RESUME_CHARS:,} characters)."
+FILE_TOO_LARGE_MESSAGE = "Your CV is too large. Please choose a file under 5MB or paste your CV text."
+TOO_MUCH_TEXT_MESSAGE = (f"That is too much text. Please paste just your CV (up to {MAX_RESUME_CHARS:,} characters) "
+                         f"and the job advert (up to {MAX_JOB_DESCRIPTION_CHARS:,} characters).")
+
+
+def _too_long(text, limit):
+    """Is text over a limit we quote to visitors? Browsers send each line break
+    in a form as two characters (\\r\\n), and nobody counts it as two."""
+    return len(text) - text.count('\r\n') > limit
 
 
 def allowed_file(filename):
@@ -451,6 +460,16 @@ def _cv_builder_disabled():
             or (path.startswith('/static/')
                 and posixpath.basename(posixpath.normpath(path)) in ('builder.js', 'builder.css'))):
         abort(404)
+
+
+@app.before_request
+def _refuse_too_large():
+    """Refuse an over-limit request before any route runs. Flask only notices
+    when a route first reads the body, where the route's own `except Exception`
+    can turn the refusal into "Something went wrong"."""
+    if (request.content_length or 0) > request.max_content_length:
+        abort(413)
+
 
 @app.context_processor
 def _site_copy():
@@ -710,14 +729,14 @@ def scan_resume():
         if len(job_description.split()) < 10:
             return jsonify({"error": "The job description seems too short. Please paste the full job description."}), 400
 
-        if len(job_description) > MAX_JOB_DESCRIPTION_CHARS:
+        if _too_long(job_description, MAX_JOB_DESCRIPTION_CHARS):
             return jsonify({"error": JOB_DESCRIPTION_TOO_LONG_MESSAGE}), 400
 
         # 2. Get the resume (file upload or pasted text)
         resume_text = request.form.get('resume_text', '').strip()
         resume_file = request.files.get('resume_file')
 
-        if not (resume_file and resume_file.filename) and len(resume_text) > MAX_RESUME_CHARS:
+        if not (resume_file and resume_file.filename) and _too_long(resume_text, MAX_RESUME_CHARS):
             return jsonify({"error": RESUME_TEXT_TOO_LONG_MESSAGE}), 400
 
         # 3. Parse the resume
@@ -737,7 +756,7 @@ def scan_resume():
 
         # A file passes the 5MB and page limits but can still hold far more
         # text than a CV (for example 50 dense pages), so check what came out.
-        if len(extracted_resume_text) > MAX_RESUME_CHARS:
+        if _too_long(extracted_resume_text, MAX_RESUME_CHARS):
             return jsonify({"error": f"That file holds more text than a CV usually does (over {MAX_RESUME_CHARS:,} characters). Please upload just your CV."}), 400
 
         # 4. Extract keywords from both resume and job description
@@ -817,6 +836,8 @@ def scan_resume():
 
         return jsonify(response)
 
+    except RequestEntityTooLarge:
+        raise  # too_large() says what the limit is
     except Exception as e:
         print(f"Scan error: {log_safe.describe(e)}")
         return jsonify({"error": "Something went wrong during the analysis. Please try again."}), 500
@@ -846,9 +867,10 @@ def generate_cover_letter_endpoint():
     Bundle users bypass daily limit but are still subject to burst limiter.
     """
     try:
-        data = request.get_json()
-        if not data:
-            return jsonify({"error": "Invalid request."}), 400
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict) or not all(
+                isinstance(data.get(name) or '', str) for name in ('resume_text', 'job_description', 'bundle_token')):
+            return jsonify({"error": "We couldn't read that request. Please reload the page and try again."}), 400
 
         resume_text = (data.get('resume_text') or '').strip()
         job_description = (data.get('job_description') or '').strip()
@@ -861,10 +883,10 @@ def generate_cover_letter_endpoint():
 
         # Same limits as /api/scan. Checked before the bundle credit and the
         # daily allowance, so a refused request uses up neither.
-        if len(job_description) > MAX_JOB_DESCRIPTION_CHARS:
+        if _too_long(job_description, MAX_JOB_DESCRIPTION_CHARS):
             return jsonify({"error": JOB_DESCRIPTION_TOO_LONG_MESSAGE}), 400
 
-        if len(resume_text) > MAX_RESUME_CHARS:
+        if _too_long(resume_text, MAX_RESUME_CHARS):
             return jsonify({"error": RESUME_TEXT_TOO_LONG_MESSAGE}), 400
 
         # In-handler daily rate limit with bundle override (H6, H7)
@@ -899,8 +921,6 @@ def generate_cover_letter_endpoint():
 
         return _ai_tool_response(generate_cover_letter(resume_text, job_description), use)
 
-    except RequestEntityTooLarge:
-        return jsonify({"error": JOB_DESCRIPTION_TOO_LONG_MESSAGE}), 400
     except Exception as e:
         print(f"Cover letter endpoint error: {log_safe.describe(e)}")
         return jsonify({"error": "Something went wrong. Please try again."}), 500
@@ -924,7 +944,7 @@ def enhance_bullet_endpoint():
         if not bullet_text or len(bullet_text) < 10:
             return jsonify({"error": "Please provide a bullet point (at least 10 characters)."}), 400
 
-        if len(bullet_text) > 500:
+        if _too_long(bullet_text, 500):
             return jsonify({"error": "Bullet point is too long (max 500 characters)."}), 400
 
         # In-handler daily cap, keyed on the real visitor (_client_ip).
@@ -1782,6 +1802,8 @@ def build_generate_from_upload():
             "storage": "client",
         })
 
+    except RequestEntityTooLarge:
+        raise  # too_large() says what the limit is
     except Exception as e:
         print(f"CV Builder upload-generate error: {log_safe.describe(e)}")
         return jsonify({"error": "Something went wrong. Please try again."}), 500
@@ -3675,7 +3697,7 @@ def clinic_scan():
         job_description = request.form.get('job_description', '').strip()
         if not job_description or len(job_description.split()) < 10:
             return _clinic_json({"error": "Please paste the full job advert."}, 400)
-        if len(job_description) > MAX_JOB_DESCRIPTION_CHARS:
+        if _too_long(job_description, MAX_JOB_DESCRIPTION_CHARS):
             return _clinic_json({"error": f"The job advert is too long (up to {MAX_JOB_DESCRIPTION_CHARS:,} characters)."}, 400)
         role = clinic.ROLES.get(request.form.get('role', ''))
 
@@ -3683,14 +3705,14 @@ def clinic_scan():
         resume_file = request.files.get('resume_file')
         if resume_file and resume_file.filename:
             if not allowed_file(resume_file.filename):
-                return _clinic_json({"error": "Please upload a PDF or DOCX file."}, 400)
+                return _clinic_json({"error": "Please upload a PDF or DOCX file.", "bad_file": True}, 400)
             if clinic.ai_slots_full():   # don't read a file only to turn it away
                 return _clinic_json({"error": CLINIC_BUSY_MESSAGE, "busy": True}, 503)
             # A whole room uploads at once, and the page queues by itself, so
             # don't hold the public site's threads while waiting.
             parse_result = _parse_upload(resume_file, clinic.reading_visitor(device), wait=1)
         elif resume_text:
-            if len(resume_text) > MAX_RESUME_CHARS:
+            if _too_long(resume_text, MAX_RESUME_CHARS):
                 return _clinic_json({"error": f"Your CV text is too long (up to {MAX_RESUME_CHARS:,} characters)."}, 400)
             parse_result = parse_resume(pasted_text=resume_text)
         else:
@@ -3698,13 +3720,14 @@ def clinic_scan():
         if parse_result.get("status") == 503:   # the page waits and tries again by itself
             return _clinic_json({"error": CLINIC_BUSY_MESSAGE, "busy": True}, 503)
         if parse_result["error"]:
-            return _clinic_json({"error": parse_result["error"]}, parse_result.get("status", 400))
+            return _clinic_json({"error": parse_result["error"], "bad_file": bool(resume_file)}, parse_result.get("status", 400))
         # Contact details are removed before anything else sees the text, but
         # the formatting check (local, rule-based) reads the original, so it
         # doesn't tell people to add details they had.
         cv_text = clinic.remove_identifiers(parse_result["text"])
-        if len(cv_text) > MAX_RESUME_CHARS:
-            return _clinic_json({"error": "That file holds more text than a CV usually does. Please paste just your CV."}, 400)
+        if _too_long(cv_text, MAX_RESUME_CHARS):
+            return _clinic_json({"error": "That file holds more text than a CV usually does. Please paste just your CV.",
+                                 "bad_file": bool(resume_file)}, 400)
 
         use = clinic.take("scan", device)
         if not use:
@@ -3748,6 +3771,8 @@ def clinic_scan():
             # The CV text with identifiers removed, for the Canva-ready step.
             "resume_text": cv_text,
         })
+    except RequestEntityTooLarge:
+        raise  # too_large() says what the limit is
     except Exception as e:
         print(f"Clinic scan error: {log_safe.describe(e)}")
         return _clinic_json({"error": "Something went wrong. Please try again."}, 500)
@@ -3765,9 +3790,9 @@ def clinic_rewrite():
         data = request.get_json(silent=True) or {}
         resume_text = clinic.remove_identifiers(str(data.get('resume_text') or '').strip())
         job_description = str(data.get('job_description') or '').strip()
-        if len(resume_text) < 50 or len(resume_text) > MAX_RESUME_CHARS:
+        if len(resume_text) < 50 or _too_long(resume_text, MAX_RESUME_CHARS):
             return _clinic_json({"error": "Please check your CV first."}, 400)
-        if len(job_description.split()) < 10 or len(job_description) > MAX_JOB_DESCRIPTION_CHARS:
+        if len(job_description.split()) < 10 or _too_long(job_description, MAX_JOB_DESCRIPTION_CHARS):
             return _clinic_json({"error": "Please paste the full job advert."}, 400)
         role = clinic.ROLES.get(str(data.get('role') or ''))
 
@@ -3786,8 +3811,6 @@ def clinic_rewrite():
             # Paid for but unusable: keep the go and count it per IP too.
             return _clinic_json(result, 500)
         return _clinic_json(result)
-    except RequestEntityTooLarge:
-        return _clinic_json({"error": "Please paste the full job advert."}, 400)
     except Exception as e:
         print(f"Clinic rewrite error: {log_safe.describe(e)}")
         return _clinic_json({"error": "Something went wrong. Please try again."}, 500)
@@ -4069,7 +4092,13 @@ def ratelimit_handler(e):
 
 @app.errorhandler(413)
 def too_large(e):
-    return jsonify({"error": "File too large. Maximum size is 5MB."}), 413
+    # Only a multipart form can hold a file. Werkzeug also answers 413 for a
+    # pasted text field over 500 KB in a form under the 5 MB limit. One of
+    # exactly 5 MB is over it: Werkzeug refuses that too.
+    within_limit = request.content_length is not None and request.content_length < MAX_CONTENT_LENGTH
+    if within_limit or request.mimetype != 'multipart/form-data':
+        return jsonify({"error": TOO_MUCH_TEXT_MESSAGE}), 413
+    return jsonify({"error": FILE_TOO_LARGE_MESSAGE}), 413
 
 
 @app.errorhandler(404)
