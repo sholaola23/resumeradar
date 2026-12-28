@@ -332,6 +332,9 @@ class ReservationTest(_RedisTestCase):
         while (r := ai_budget.reserve(self.MODEL, 'x' * 4000, 1000)) is not None:
             held.append(r)
         self.assertEqual(refusal(), ai_budget.AI_UNAVAILABLE_MESSAGE)
+        # Unless they died and nothing will settle them: a day of "try again" would be wrong.
+        self.redis.delete(ai_budget._running_key(ai_budget.PUBLIC, ai_budget._today_key()))
+        self.assertEqual(refusal(), ai_budget.BUDGET_EXCEEDED_MESSAGE)
         # The same money, really spent.
         for r in held:
             ai_budget.settle(r, 10_000_000, 0)

@@ -228,12 +228,14 @@ def spent_fraction(pool=PUBLIC):
 # otherwise add it to today's cost and count, and to the in-flight total
 # (reservations not yet settled). Returns 1 if reserved, 0 if the day's budget
 # is spent, and -1 if the call would fit once the calls now running are settled.
+# KEYS[4] lasts as long as a call can run: without it, what the third key holds
+# was left behind by a worker that died, and nothing will settle it.
 _RESERVE_SCRIPT = """
 local cost = tonumber(redis.call('GET', KEYS[1]) or '0')
 local calls = tonumber(redis.call('GET', KEYS[2]) or '0')
 if cost + tonumber(ARGV[1]) > tonumber(ARGV[2]) or calls + 1 > tonumber(ARGV[3]) then
   local running = tonumber(redis.call('GET', KEYS[3]) or '0')
-  if cost - running + tonumber(ARGV[1]) <= tonumber(ARGV[2]) and calls + 1 <= tonumber(ARGV[3]) then
+  if redis.call('EXISTS', KEYS[4]) == 1 and cost - running + tonumber(ARGV[1]) <= tonumber(ARGV[2]) and calls + 1 <= tonumber(ARGV[3]) then
     return -1
   end
   return 0
@@ -244,6 +246,7 @@ redis.call('INCR', KEYS[2])
 redis.call('EXPIRE', KEYS[2], ARGV[4])
 redis.call('INCRBYFLOAT', KEYS[3], ARGV[1])
 redis.call('EXPIRE', KEYS[3], ARGV[4])
+redis.call('SET', KEYS[4], '1', 'EX', ARGV[5])
 return 1
 """
 
@@ -299,6 +302,13 @@ def _mark_down(error):
         _down_until = time.monotonic() + _DOWN_BACKOFF_SECONDS
 
 
+_LONGEST_CALL = 120  # seconds: make_client() times out at 60, and gunicorn kills a worker at 120
+
+
+def _running_key(pool, day):
+    return f"{pool.inflight_prefix}recent:{day}"
+
+
 # Whether this thread's last refusal was because the day's budget is spent.
 _last_refusal = threading.local()
 
@@ -329,9 +339,10 @@ def reserve(model, prompt, max_tokens, pool=PUBLIC):
     try:
         today = _today_key()
         ok = _redis.eval(
-            _RESERVE_SCRIPT, 3,
+            _RESERVE_SCRIPT, 4,
             f"{pool.cost_prefix}{today}", f"{pool.budget_prefix}{today}", f"{pool.inflight_prefix}{today}",
-            repr(cost), repr(pool.cost_limit()), str(pool.call_limit()), str(_DAY_TTL),
+            _running_key(pool, today),
+            repr(cost), repr(pool.cost_limit()), str(pool.call_limit()), str(_DAY_TTL), str(_LONGEST_CALL),
         )
         _last_refusal.spent = int(ok) == 0
         return Reservation(today, model, cost, pool) if int(ok) == 1 else None
@@ -394,8 +405,8 @@ def billed_create(client, *, model, max_tokens, messages, pool=PUBLIC, **kwargs)
     Send one Claude request inside the daily budget.
 
     Returns the reply, or None when the budget is spent (or cannot be
-    checked): refused_message() says which. Exceptions from the request are re-raised once the
-    reservation is closed. The client must not retry on its own
+    checked): refused_message() says which. Exceptions from the request are
+    re-raised once the reservation is closed. The client must not retry on its own
     (ai_analyzer.make_client sets max_retries=0), or a retry would be a
     billed request no reservation covers. This function retries once
     itself after a 429 or 529, with a fresh reservation. pool is the daily

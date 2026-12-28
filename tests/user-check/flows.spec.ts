@@ -32,6 +32,8 @@ test.describe('Scan with a CV and a job description', () => {
     const error = page.locator('#uploadError');
     await files.setInputFiles({ name: 'photo.png', mimeType: 'image/png', buffer: Buffer.from('x') });
     await expect(error).toHaveText("That file isn't a PDF or DOCX. Please choose one of those or paste your CV text.");
+    // The refused file is dropped, so Scan can't send it.
+    expect(await files.evaluate((el: HTMLInputElement) => el.files!.length)).toBe(0);
     const docx = await (await page.request.get('/__user-check/short-cv.docx')).body();
     await files.setInputFiles({
       name: 'short_cv.docx',
@@ -475,6 +477,25 @@ test.describe('Report: download and email', () => {
       expect(await outboxFor(page, address)).toHaveLength(2);
     });
   }
+
+  test('a lost report is not sent twice when the page did not see the address confirmed', async ({ page, guard }) => {
+    guard.allowConsole.push(/ERR_CONNECTION_RESET/);
+    const address = `twice.${test.info().project.name}@example.com`;
+    await scanPasted(page);
+    await askForReport(page, address);
+    await page.locator('#emailChangeBtn').click(); // the page stops waiting for the link
+    const [link] = await outboxFor(page, address);
+    const token = /confirm-email\?t=([^\s"&]+)/.exec(link.text)?.[1] ?? '';
+    expect((await page.request.post('/confirm-email', { form: { t: token } })).status()).toBe(200);
+    await LOST['between us and the visitor'](page);
+    await page.locator('#emailInput').fill(address.toUpperCase());
+    await page.locator('#sendEmailBtn').click();
+    await expect(page.locator('#emailSendError')).toHaveText(NOT_CONFIRMED);
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await page.waitForTimeout(6000); // past the next check for a confirmed address
+    const all = (await (await page.request.get('/__user-check/outbox')).json()) as any[];
+    expect(all.map((m) => m.attachments.length)).toEqual([0, 1]);
+  });
 
   test('a report that fails while the box is closed opens it again with the reason', async ({ page, guard }) => {
     guard.allowConsole.push(/status of 500/);

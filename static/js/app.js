@@ -421,11 +421,13 @@ document.addEventListener('DOMContentLoaded', () => {
         const ext = '.' + file.name.split('.').pop().toLowerCase();
 
         if (!allowedTypes.includes(file.type) && !allowedExtensions.includes(ext)) {
+            resumeFile.value = ''; // or the Scan button would still send it
             showUploadError("That file isn't a PDF or DOCX. Please choose one of those or paste your CV text.");
             return;
         }
 
         if (file.size > 5 * 1024 * 1024) {
+            resumeFile.value = '';
             showUploadError('File too large. Maximum size is 5MB.');
             return;
         }
@@ -1131,7 +1133,6 @@ Nice to Have
     // if the server says to slow down: well inside the status route's limit.
     const CONFIRM_WAIT_MS = 60 * 60 * 1000; // the link's own lifetime
     let emailConfirmWait = null; // { email, scan, timer, until, started, busy, slow, unconfirmed }
-    const confirmedAddresses = []; // { email, scan }: the next email to one is the report, not a link
 
     function confirmPollDelay(wait) {
         if (wait.slow) return 60000;
@@ -1162,6 +1163,20 @@ Nice to Have
         wait.timer = setTimeout(() => checkConfirmed(wait), confirmPollDelay(wait));
     }
 
+    // Has this address confirmed it wants this scan's report? null if we couldn't find out.
+    async function askConfirmed(email, scan) {
+        try {
+            const response = await fetch('/api/email-report/status', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ email, scan_data: ResumeRadarScan.reportPayload(scan) }),
+            });
+            return { confirmed: response.ok ? (await response.json()).confirmed === true : null, slow: response.status === 429 };
+        } catch (err) {
+            return { confirmed: null, slow: false }; // network blip
+        }
+    }
+
     async function checkConfirmed(wait) {
         if (wait !== emailConfirmWait || wait.busy) return;
         // A new scan replaces the report this address was confirming.
@@ -1171,27 +1186,15 @@ Nice to Have
             return;
         }
         wait.busy = true;
-        let confirmed = false;
-        try {
-            const response = await fetch('/api/email-report/status', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ email: wait.email, scan_data: ResumeRadarScan.reportPayload(wait.scan) }),
-            });
-            if (response.ok) confirmed = (await response.json()).confirmed === true;
-            wait.slow = response.status === 429;
-        } catch (err) {
-            // Network blip: try again on the next tick.
-        } finally {
-            wait.busy = false;
-        }
+        const { confirmed, slow } = await askConfirmed(wait.email, wait.scan);
+        wait.slow = slow;
+        wait.busy = false;
         if (wait !== emailConfirmWait) return;
         if (confirmed) {
             stopConfirmWait();
-            confirmedAddresses.push({ email: wait.email, scan: wait.scan });
             if (wait.unconfirmed && emailModal.style.display === 'flex') showEmailStep('wait');
             emailWaitText.textContent = `Address confirmed. Sending your report to ${wait.email}...`;
-            await sendReportEmail(wait.email, wait.scan);
+            await sendReportEmail(wait.email, wait.scan, false);
         } else {
             scheduleConfirmCheck();
         }
@@ -1206,7 +1209,8 @@ Nice to Have
     document.addEventListener('visibilitychange', checkConfirmedNow);
     window.addEventListener('focus', checkConfirmedNow);
 
-    async function sendReportEmail(email, scan) {
+    // firstEmail: this one can only be the confirm link, because the address isn't confirmed.
+    async function sendReportEmail(email, scan, firstEmail) {
         const response = await fetch('/api/email-report', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
@@ -1243,8 +1247,8 @@ Nice to Have
             return;
         }
         showSendError(email, scan, message);
-        const wasTheReport = confirmedAddresses.some((c) => c.email === email && c.scan === scan);
-        if (unconfirmed && !wasTheReport && emailInput.value.trim() === email) startConfirmWait(email, scan, true);
+        // Never after a lost report: the next check would find the address confirmed and send it twice.
+        if (unconfirmed && firstEmail && emailInput.value.trim() === email) startConfirmWait(email, scan, true);
     }
 
     sendEmailBtn.addEventListener('click', async () => {
@@ -1269,7 +1273,9 @@ Nice to Have
         emailSendError.hidden = true;
 
         try {
-            await sendReportEmail(email, lastScanData);
+            const scan = lastScanData;
+            const { confirmed } = await askConfirmed(email, scan);
+            await sendReportEmail(email, scan, confirmed === false);
         } finally {
             sendText.style.display = 'inline';
             sendLoading.style.display = 'none';
