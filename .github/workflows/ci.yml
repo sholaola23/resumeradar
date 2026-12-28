@@ -14,6 +14,8 @@ name: CI
 #   tests/user-check/serve.py. That launcher fakes Claude, Resend and Beehiiv,
 #   runs a private Redis and refuses any connection off the runner, so the
 #   job spends no AI credit and sends no email. The builder stays off.
+#   It runs as three jobs side by side, each with a third of the tests and
+#   its own server, so it stays well inside its time limit (#164).
 #
 # No secrets or keys are used. The tests run with no ANTHROPIC_API_KEY, Redis,
 # Resend or Stripe keys, so they never call a paid API or send anything.
@@ -105,9 +107,15 @@ jobs:
         run: node --test tests/scan_utils.test.cjs
 
   user-check:
-    name: User check
+    name: User check (${{ matrix.part }} of ${{ strategy.job-total }})
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    strategy:
+      # One red part doesn't stop the others, so one run shows every failure.
+      fail-fast: false
+      matrix:
+        # To add a part, add it here. The name and --shard count this list.
+        part: [1, 2, 3]
     defaults:
       run:
         working-directory: tests/user-check
@@ -149,4 +157,7 @@ jobs:
         run: bun x playwright install --with-deps chromium
 
       - name: Walk every flow at 375px and 1280px
-        run: bun x playwright test
+        # Playwright splits the tests, so a new test always lands in one part.
+        # --fully-parallel lets it split inside a spec file. Tests in a part
+        # still run one at a time (workers: 1 in playwright.config.ts).
+        run: bun x playwright test --fully-parallel --shard=${{ matrix.part }}/${{ strategy.job-total }}
