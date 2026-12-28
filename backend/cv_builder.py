@@ -573,7 +573,7 @@ CRITICAL: Same number of experience and education entries as input. Do NOT inven
         if message is None:
             ai_metrics.record_budget_reject(TOOL)
             return {
-                "error": ai_budget.BUDGET_EXCEEDED_MESSAGE,
+                "error": ai_budget.refused_message(),
                 "ai_polished": False,
             }
 
@@ -799,7 +799,7 @@ Respond with ONLY valid JSON:
         if message is None:
             ai_metrics.record_budget_reject(TOOL)
             return {
-                "error": ai_budget.BUDGET_EXCEEDED_MESSAGE,
+                "error": ai_budget.refused_message(),
                 "ai_polished": False,
             }
 

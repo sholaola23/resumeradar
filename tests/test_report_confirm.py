@@ -241,6 +241,44 @@ class ReportConfirmTest(unittest.TestCase):
         self.assertEqual(self.ask().status_code, 500)
         self.assertTrue(all(v == 0 for v in self.redis.counts.values()), self.redis.counts)
 
+    # --- what we say when Resend fails --------------------------------------
+
+    def test_not_sent_is_only_said_when_it_is_known(self):
+        import requests
+        from resend.exceptions import ResendError
+        from urllib3.exceptions import MaxRetryError, NewConnectionError, ProtocolError
+
+        def no_connection():
+            return requests.ConnectionError(MaxRetryError(None, '/', NewConnectionError(None, 'refused')))
+        not_sent = [ResendError(429, 'rate_limit_exceeded', 'no', ''), ResendError('422', 'validation_error', 'no', ''),
+                    no_connection()]
+        maybe_sent = [requests.ReadTimeout('slow'), requests.ConnectionError(ProtocolError('dropped')),
+                      requests.ConnectionError(), ResendError(500, 'application_error', 'no', ''),
+                      RuntimeError('anything else')]
+        for kind in ('confirm link', 'report'):
+            for error in not_sent + maybe_sent:
+                with self.subTest(kind=kind, error=repr(error)):
+                    self.redis.counts.clear()
+                    self.send.side_effect = error
+                    r = self.ask()
+                    self.assertEqual(r.status_code, 500)
+                    body = r.get_json()
+                    if error in maybe_sent:
+                        self.assertEqual(body, {'error': app_module.EMAIL_NOT_CONFIRMED_MESSAGE, 'unconfirmed': True})
+                    else:
+                        self.assertEqual(body, {'error': app_module.EMAIL_NOT_SENT_MESSAGE})
+                    self.assertTrue(all(v == 0 for v in self.redis.counts.values()), self.redis.counts)
+            if kind == 'confirm link':
+                self.send.side_effect = None
+                self.ask()
+                click_confirm(self.client, self.send.call_args[0][0])
+
+    def test_a_report_that_cannot_be_built_was_not_sent(self):
+        self.ask()
+        click_confirm(self.client, self.send.call_args[0][0])
+        with patch.object(app_module, 'generate_pdf_report', side_effect=RuntimeError('no pdf')):
+            self.assertEqual(self.ask().get_json(), {'error': app_module.EMAIL_NOT_SENT_MESSAGE})
+
     # --- fail closed -------------------------------------------------------
 
     def test_no_redis_refuses_every_email(self):

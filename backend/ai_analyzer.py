@@ -458,7 +458,7 @@ Write the cover letter body now:"""
         )
         if message is None:
             ai_metrics.record_budget_reject(tool)
-            return {"error": ai_budget.BUDGET_EXCEEDED_MESSAGE}
+            return {"error": ai_budget.refused_message()}
 
         ai_metrics.record_claude_call(tool)
 
@@ -538,7 +538,7 @@ Rewritten bullet:"""
         )
         if message is None:
             ai_metrics.record_budget_reject(tool)
-            return {"error": ai_budget.BUDGET_EXCEEDED_MESSAGE}
+            return {"error": ai_budget.refused_message()}
 
         ai_metrics.record_claude_call(tool)
 
@@ -612,7 +612,7 @@ Professional Summary:"""
         )
         if message is None:
             ai_metrics.record_budget_reject(tool)
-            return {"error": ai_budget.BUDGET_EXCEEDED_MESSAGE}
+            return {"error": ai_budget.refused_message()}
 
         ai_metrics.record_claude_call(tool)
 
@@ -708,7 +708,7 @@ Respond with ONLY valid JSON, no other text:
             pool=ai_budget.CLINIC,
         )
         if message is None:
-            return {"error": ai_budget.BUDGET_EXCEEDED_MESSAGE, "unbilled": True}
+            return {"error": ai_budget.refused_message(), "unbilled": True}
         text = first_text(message)
         start, end = text.find("{"), text.rfind("}")
         try:

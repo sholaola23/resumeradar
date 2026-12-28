@@ -34,7 +34,7 @@ Known gap: if the server process is killed while it is parsing, the upload can s
 - It refuses calls when Redis errors, or when Redis is expected but missing. Only a local run with neither `REDIS_URL` nor `RENDER` set is uncapped.
 - If `AI_DAILY_COST_LIMIT_USD` is missing or unreadable, the cap is 5.00. A higher value does raise the public cap, because the code sets no ceiling on it. The clinic pool does have a ceiling in code.
 - The Anthropic client never retries by itself (`make_client` in `backend/ai_analyzer.py`), so no billed request goes uncounted.
-- Scans switch to a cheaper model at 60% of the day's budget. At the cap they return rule-based suggestions, and cover letters return a "temporarily unavailable" message.
+- Scans switch to a cheaper model at 60% of the day's budget. At the cap they return rule-based suggestions, and cover letters say the day's free AI allowance is used up.
 - `tests/test_ai_budget.py` checks the caps and the refusals, and that the two modules which use Claude never call it directly.
 
 ## Threat 3: abuse of the free tools

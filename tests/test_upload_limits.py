@@ -393,6 +393,20 @@ class EveryRouteTests(unittest.TestCase):
                 resp = product.app.test_client().post(path, **_form('cv.pdf', _pdf()))
                 self.assertEqual((resp.status_code, resp.get_json()['error']), (400, upload_reader.TOO_HEAVY))
 
+    @LINUX
+    def test_every_upload_view_refuses_a_file_with_almost_no_text(self):
+        # The minimum pasted text has. Without it a CV made of pictures scored 0%.
+        for view, path in UPLOADS.items():
+            for name, content in (('cv.docx', _docx('Jo Bloggs ' * 9)), ('cv.pdf', _pdf())):
+                with self.subTest(view=view, name=name), \
+                        patch.dict(os.environ, {'CV_BUILDER_ENABLED': 'true'}), \
+                        patch.object(product, 'extract_keywords_from_text') as scored, \
+                        patch.object(product.clinic, 'is_open', return_value=True), \
+                        patch.object(product, '_clinic_device', return_value='device'):
+                    resp = product.app.test_client().post(path, **_form(name, content))
+                    self.assertEqual((resp.status_code, resp.get_json()['error']), (400, product.FILE_TOO_SHORT_MESSAGE))
+                    scored.assert_not_called()
+
     def test_a_sender_of_slow_files_is_paused_and_nobody_else(self):
         product.limiter.enabled = True
         self.addCleanup(product.limiter.storage.reset)
@@ -472,7 +486,7 @@ class EveryRouteTests(unittest.TestCase):
         product.limiter.enabled = True
         product.limiter.storage.reset()
         self.addCleanup(product.limiter.storage.reset)
-        read = {'text': CV, 'error': None, 'word_count': 12, 'seconds': 2.0}
+        read = {'text': CV * 2, 'error': None, 'word_count': 24, 'seconds': 2.0}
 
         def send():
             return product.app.test_client().post('/api/clinic/scan', **_form('cv.docx', _docx())).get_json()

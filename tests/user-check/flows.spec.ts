@@ -25,6 +25,30 @@ test.describe('Scan with a CV and a job description', () => {
     await expect(page.locator('#missingKeywords')).not.toBeEmpty();
   });
 
+  test('a file we cannot score says why beside the file, not under the scan button', async ({ page, guard }) => {
+    guard.allowConsole.push(/status of 400/);
+    await page.goto('/');
+    const files = page.locator('#resumeFile');
+    const error = page.locator('#uploadError');
+    await files.setInputFiles({ name: 'photo.png', mimeType: 'image/png', buffer: Buffer.from('x') });
+    await expect(error).toHaveText("That file isn't a PDF or DOCX. Please choose one of those or paste your CV text.");
+    const docx = await (await page.request.get('/__user-check/short-cv.docx')).body();
+    await files.setInputFiles({
+      name: 'short_cv.docx',
+      mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+      buffer: docx,
+    });
+    await expect(error).toBeHidden();
+    await page.locator('#jobDescription').fill(fixtures.job_description);
+    await page.locator('#scanBtn').click();
+    await expect(error).toHaveText("We found almost no text in that file, so we can't score it. Please paste your CV text instead.");
+    await expect(error).toBeInViewport();
+    await expect(page.locator('#removeFile')).toBeFocused();
+    await expect(page.locator('#errorMessage')).toBeHidden();
+    await expect(page.locator('#results')).toBeHidden();
+    await checkPage(page, 'file with almost no text');
+  });
+
   test('scan with pasted text shows the results page with suggestions', async ({ page }) => {
     await scanPasted(page);
     await expect(page.locator('#scoreHeading')).toContainText(/keyword coverage|match/i);
@@ -143,7 +167,7 @@ for (const [state, label] of [
       await button.click();
       expect((await call).status()).toBe(state === 'budget-spent' ? 503 : 500);
       await expect(page.locator('#coverLetterError')).toContainText(
-        state === 'budget-spent' ? 'temporarily unavailable' : 'Could not generate cover letter',
+        state === 'budget-spent' ? 'free AI allowance for today has been used up. Please try again tomorrow.' : 'Could not generate cover letter',
       );
       // The note above already says the key points work, so the error doesn't repeat it.
       await expect(page.locator('#coverLetterError')).not.toContainText('key points above');
@@ -320,7 +344,7 @@ test.describe('Report: download and email', () => {
     expect((await download).suggestedFilename()).toMatch(/\.pdf$/);
   });
 
-  test('a wrong address shows its error by the field, or in front of the email dialog', async ({ page, guard }) => {
+  test('a wrong address shows its error by the field', async ({ page, guard }) => {
     guard.allowConsole.push(/status of 400/);
     await scanPasted(page);
     await page.locator('#emailReportBtn').click();
@@ -332,17 +356,137 @@ test.describe('Report: download and email', () => {
     await expect(input).toHaveAccessibleDescription('Please provide a valid email address.');
     await expect(input).toBeFocused();
     await checkPage(page, 'email dialog error');
-    // Typing clears it. An address only the server refuses gets the toast.
-    await input.fill('jordan@example');
+    // Typing clears it. An address only the server refuses gets the same error.
+    await input.fill('jordan@exa;mple.com');
     await expect(page.locator('#emailError')).toBeEmpty();
     await expect(input).not.toHaveAttribute('aria-invalid');
+    const refused = page.waitForResponse(isApi('/api/email-report'));
     await page.locator('#sendEmailBtn').click();
-    await expect(page.locator('#toast')).toBeVisible();
-    const inFront = await page.locator('#toast').evaluate((toast) => {
-      const box = toast.getBoundingClientRect();
-      return toast.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
+    expect((await refused).status()).toBe(400);
+    await expect(page.locator('#emailError')).toHaveText('Please provide a valid email address.');
+    await expect(input).toHaveAttribute('aria-invalid', 'true');
+    await expect(input).toBeFocused();
+    await expect(page.locator('#emailSendError')).toBeHidden();
+  });
+
+  test('a wrong address is also caught on leaving the field, and Cancel still works', async ({ page }) => {
+    await scanPasted(page);
+    await page.locator('#emailReportBtn').click();
+    const input = page.locator('#emailInput');
+    await input.press('Tab'); // an empty field is not an error yet
+    await expect(page.locator('#emailError')).toBeEmpty();
+    await input.fill('jordan@example');
+    await expect(page.locator('#emailError')).toBeEmpty(); // nor while typing
+    await input.press('Tab');
+    await expect(page.locator('#emailError')).toHaveText('Please provide a valid email address.');
+    await expect(input).not.toBeFocused();
+    await input.fill('jordan@example');
+    await page.locator('#cancelModal').click();
+    await expect(page.locator('#emailModal')).toBeHidden();
+  });
+
+  const NOT_SENT = "The email wasn't sent. Please try again in a few minutes, or download your report instead.";
+  const NOT_CONFIRMED = "We couldn't confirm the email was sent. Check your inbox and spam folder before trying again.";
+  const askForReport = async (page: Page, address: string) => {
+    await page.locator('#emailReportBtn').click();
+    await page.locator('#emailInput').fill(address);
+    await page.locator('#sendEmailBtn').click();
+  };
+  const outboxFor = async (page: Page, address: string) =>
+    ((await (await page.request.get('/__user-check/outbox')).json()) as any[]).filter((m) => m.to.includes(address));
+  const pressConfirm = async (page: Page, address: string) => {
+    const token = /confirm-email\?t=([^\s"&]+)/.exec((await outboxFor(page, address)).at(-1).text)?.[1];
+    const inbox = await page.context().newPage();
+    await inbox.goto(`/confirm-email?t=${token}`);
+    await inbox.getByRole('button').first().click();
+    await expect(inbox.locator('body')).toContainText(/confirmed/i);
+    await inbox.close();
+    await page.bringToFront();
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  };
+
+  test('an email that was refused says so in the box, and the message stays', async ({ page, guard }) => {
+    guard.allowConsole.push(/status of 500/);
+    await scanPasted(page);
+    await page.request.post('/__user-check/resend/down');
+    await askForReport(page, 'jordan@example.com');
+    const error = page.locator('#emailSendError');
+    await expect(page.locator('#emailModal').getByRole('alert').filter({ hasText: NOT_SENT })).toBeVisible();
+    await expect(page.locator('#sendEmailBtn')).toBeFocused();
+    await expect(page.locator('#emailInput')).toHaveValue('jordan@example.com');
+    await page.waitForTimeout(4000); // longer than the pop-up message it replaced
+    await expect(error).toBeInViewport({ ratio: 1 });
+    const box = (await error.boundingBox())!;
+    const buttons = (await page.locator('#emailFormStep .modal-actions').boundingBox())!;
+    expect(box.y + box.height, 'error above the buttons').toBeLessThanOrEqual(buttons.y);
+    await checkPage(page, 'email not sent');
+    await page.locator('#emailInput').fill('sam@example.com');
+    await expect(error).toBeHidden();
+    // It really can be tried again.
+    await page.request.post('/__user-check/resend/ok');
+    await page.locator('#sendEmailBtn').click();
+    await expect(page.locator('#emailWaitText')).toContainText('sam@example.com');
+  });
+
+  const isRoute = /\/api\/email-report$/;
+  // Every way the answer can be lost after the email has gone.
+  const LOST: Record<string, (page: Page) => Promise<unknown>> = {
+    'between us and Resend': (page) => page.request.post('/__user-check/resend/lost'),
+    'between us and the visitor': (page) => page.route(isRoute, async (route) => {
+      await route.fetch();
+      await route.abort('connectionreset');
+    }, { times: 1 }),
+    'behind a gateway error page': (page) => page.route(isRoute, async (route) => {
+      await route.fetch();
+      await route.fulfill({ status: 502, contentType: 'text/html', body: '<h1>Bad gateway</h1>' });
+    }, { times: 1 }),
+    'cut short': (page) => page.route(isRoute, async (route) => {
+      await route.fetch();
+      await route.fulfill({ status: 200, contentType: 'application/json', body: '{"stat' });
+    }, { times: 1 }),
+  };
+  for (const [how, lose] of Object.entries(LOST)) {
+    test(`an answer lost ${how} never says the email failed or was sent`, async ({ page, guard }) => {
+      guard.allowConsole.push(/status of 50[02]|ERR_CONNECTION_RESET/);
+      const address = `lost.${test.info().project.name}@example.com`;
+      await scanPasted(page);
+      await lose(page);
+      await askForReport(page, address);
+      const error = page.locator('#emailSendError');
+      await expect(error).toHaveText(NOT_CONFIRMED);
+      await expect(page.locator('#toast')).toBeHidden();
+      await page.request.post('/__user-check/resend/ok');
+      if (how === 'between us and Resend') await checkPage(page, 'email not confirmed');
+
+      // The link did arrive, so pressing it still brings the report, once.
+      expect(await outboxFor(page, address)).toHaveLength(1);
+      const lostReport = how === 'between us and the visitor';
+      if (lostReport) await lose(page);
+      await pressConfirm(page, address);
+      if (lostReport) {
+        // Now the report's own answer is lost: say so, and don't send it again.
+        await expect.poll(async () => (await outboxFor(page, address)).length).toBe(2);
+        await expect(error).toHaveText(NOT_CONFIRMED);
+        await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+        await page.waitForTimeout(6000); // past the next check for a confirmed address
+      } else {
+        await expect(page.locator('#toastMessage')).toContainText(`Report sent to ${address}`, { timeout: 20_000 });
+      }
+      expect(await outboxFor(page, address)).toHaveLength(2);
     });
-    expect(inFront, 'the error is in front of the dialog').toBe(true);
+  }
+
+  test('a report that fails while the box is closed opens it again with the reason', async ({ page, guard }) => {
+    guard.allowConsole.push(/status of 500/);
+    const address = `closed.${test.info().project.name}@example.com`;
+    await scanPasted(page);
+    await askForReport(page, address);
+    await page.locator('#emailWaitCloseBtn').click();
+    await expect(page.locator('#emailModal')).toBeHidden();
+    await page.request.post('/__user-check/resend/down');
+    await pressConfirm(page, address);
+    await expect(page.locator('#emailSendError')).toHaveText(NOT_SENT);
+    await expect(page.locator('#emailInput')).toHaveValue(address);
   });
 
   test('email dialog fits above the keyboard, also with page zoom', async ({ page }) => {

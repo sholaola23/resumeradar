@@ -28,6 +28,7 @@ TTL: 86400 (auto-expires at end of day)
 import logging
 import math
 import os
+import threading
 import time
 from datetime import datetime, timezone
 
@@ -56,10 +57,17 @@ _PRICING = {
 # daily cap fires sooner rather than later — better to over-protect spend).
 _DEFAULT_PRICING = (3.00, 15.00)
 
+# What a visitor is told when billed_create() returns None. The first is only
+# true once the day's budget is spent; every other refusal clears in minutes.
 BUDGET_EXCEEDED_MESSAGE = (
-    "This tool is temporarily unavailable due to high demand. "
-    "Please try again later."
+    "ResumeRadar's free AI allowance for today has been used up. "
+    "Please try again tomorrow."
 )
+AI_UNAVAILABLE_MESSAGE = (
+    "The AI tools aren't available right now. "
+    "Please try again in a few minutes."
+)
+REFUSED_MESSAGES = (BUDGET_EXCEEDED_MESSAGE, AI_UNAVAILABLE_MESSAGE)
 
 # ---------------------------------------------------------------------------
 # Module-level Redis reference (set via init())
@@ -218,11 +226,16 @@ def spent_fraction(pool=PUBLIC):
 
 # Reserve atomically: refuse if the worst case would pass either cap,
 # otherwise add it to today's cost and count, and to the in-flight total
-# (reservations not yet settled). Returns 1 if reserved.
+# (reservations not yet settled). Returns 1 if reserved, 0 if the day's budget
+# is spent, and -1 if the call would fit once the calls now running are settled.
 _RESERVE_SCRIPT = """
 local cost = tonumber(redis.call('GET', KEYS[1]) or '0')
 local calls = tonumber(redis.call('GET', KEYS[2]) or '0')
 if cost + tonumber(ARGV[1]) > tonumber(ARGV[2]) or calls + 1 > tonumber(ARGV[3]) then
+  local running = tonumber(redis.call('GET', KEYS[3]) or '0')
+  if cost - running + tonumber(ARGV[1]) <= tonumber(ARGV[2]) and calls + 1 <= tonumber(ARGV[3]) then
+    return -1
+  end
   return 0
 end
 redis.call('INCRBYFLOAT', KEYS[1], ARGV[1])
@@ -286,6 +299,16 @@ def _mark_down(error):
         _down_until = time.monotonic() + _DOWN_BACKOFF_SECONDS
 
 
+# Whether this thread's last refusal was because the day's budget is spent.
+_last_refusal = threading.local()
+
+
+def refused_message():
+    """What to tell the visitor when billed_create() has just returned None.
+    Call it from the same thread, before another AI call."""
+    return BUDGET_EXCEEDED_MESSAGE if getattr(_last_refusal, "spent", False) else AI_UNAVAILABLE_MESSAGE
+
+
 def reserve(model, prompt, max_tokens, pool=PUBLIC):
     """
     Reserve a call's worst-case cost before it is sent.
@@ -294,6 +317,7 @@ def reserve(model, prompt, max_tokens, pool=PUBLIC):
     cost or call cap. Fails closed: None on a Redis error, and None when no
     Redis client exists but one is expected (_redis_expected()).
     """
+    _last_refusal.spent = False
     cost = _worst_case_cost(model, prompt, max_tokens)
     if not _redis:
         if _redis_expected():
@@ -309,6 +333,7 @@ def reserve(model, prompt, max_tokens, pool=PUBLIC):
             f"{pool.cost_prefix}{today}", f"{pool.budget_prefix}{today}", f"{pool.inflight_prefix}{today}",
             repr(cost), repr(pool.cost_limit()), str(pool.call_limit()), str(_DAY_TTL),
         )
+        _last_refusal.spent = int(ok) == 0
         return Reservation(today, model, cost, pool) if int(ok) == 1 else None
     except Exception as e:
         _mark_down(e)
@@ -369,7 +394,7 @@ def billed_create(client, *, model, max_tokens, messages, pool=PUBLIC, **kwargs)
     Send one Claude request inside the daily budget.
 
     Returns the reply, or None when the budget is spent (or cannot be
-    checked). Exceptions from the request are re-raised once the
+    checked): refused_message() says which. Exceptions from the request are re-raised once the
     reservation is closed. The client must not retry on its own
     (ai_analyzer.make_client sets max_retries=0), or a retry would be a
     billed request no reservation covers. This function retries once

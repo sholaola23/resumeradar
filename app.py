@@ -27,7 +27,7 @@ from werkzeug.formparser import FormDataParser
 from werkzeug.middleware.proxy_fix import ProxyFix
 
 from backend import log_safe
-from backend.resume_parser import parse_resume
+from backend.resume_parser import MIN_CV_WORDS, parse_resume
 from backend.upload_reader import read_upload
 from backend.fix_ranker import rank_fixes
 from backend.transferable_skills import find_bridges
@@ -378,6 +378,8 @@ MAX_JOB_DESCRIPTION_CHARS = 20_000
 MAX_RESUME_CHARS = 50_000
 JOB_DESCRIPTION_TOO_LONG_MESSAGE = f"The job description is too long. Please paste just the job advert (up to {MAX_JOB_DESCRIPTION_CHARS:,} characters)."
 RESUME_TEXT_TOO_LONG_MESSAGE = f"Your CV text is too long. Please paste just your CV (up to {MAX_RESUME_CHARS:,} characters)."
+WRONG_FILE_TYPE_MESSAGE = "That file isn't a PDF or DOCX. Please choose one of those or paste your CV text."
+FILE_TOO_SHORT_MESSAGE = "We found almost no text in that file, so we can't score it. Please paste your CV text instead."
 
 
 def allowed_file(filename):
@@ -420,6 +422,9 @@ def _parse_upload(resume_file, visitor, **options):
     try:
         result = read_upload(resume_file.stream.getvalue(), file_type, paused=paused, **options)
         _count_reading_time(visitor, result.get('seconds', 0))
+        # The same minimum as pasted text: a CV made of pictures would score 0%.
+        if result.get('text') and len(result['text'].split()) < MIN_CV_WORDS:
+            result = {**result, 'text': None, 'error': FILE_TOO_SHORT_MESSAGE}
         return result
     finally:
         resume_file.close()
@@ -723,7 +728,7 @@ def scan_resume():
         # 3. Parse the resume
         if resume_file and resume_file.filename:
             if not allowed_file(resume_file.filename):
-                return jsonify({"error": "Please upload a PDF or DOCX file."}), 400
+                return jsonify({"error": WRONG_FILE_TYPE_MESSAGE, "bad_file": True}), 400
             parse_result = _parse_upload(resume_file, _client_ip())
         elif resume_text:
             parse_result = parse_resume(pasted_text=resume_text)
@@ -731,14 +736,16 @@ def scan_resume():
             return jsonify({"error": "Please upload your CV or paste your CV text."}), 400
 
         if parse_result["error"]:
-            return jsonify({"error": parse_result["error"]}), parse_result.get("status", 400)
+            # bad_file: the page shows it beside the file, as trying again won't help.
+            status = parse_result.get("status", 400)
+            return jsonify({"error": parse_result["error"], "bad_file": bool(resume_file) and status != 503}), status
 
         extracted_resume_text = parse_result["text"]
 
         # A file passes the 5MB and page limits but can still hold far more
         # text than a CV (for example 50 dense pages), so check what came out.
         if len(extracted_resume_text) > MAX_RESUME_CHARS:
-            return jsonify({"error": f"That file holds more text than a CV usually does (over {MAX_RESUME_CHARS:,} characters). Please upload just your CV."}), 400
+            return jsonify({"error": f"That file holds more text than a CV usually does (over {MAX_RESUME_CHARS:,} characters). Please upload just your CV.", "bad_file": bool(resume_file)}), 400
 
         # 4. Extract keywords from both resume and job description
         resume_keywords = extract_keywords_from_text(extracted_resume_text)
@@ -832,7 +839,7 @@ def _ai_tool_response(result, use):
         if use is not None:
             ai_ratelimit.release(use)
     if "error" in result:
-        status = 503 if result["error"] == ai_budget.BUDGET_EXCEEDED_MESSAGE else 500
+        status = 503 if result["error"] in ai_budget.REFUSED_MESSAGES else 500
         return jsonify(result), status
     return jsonify(result)
 
@@ -976,6 +983,8 @@ def generate_summary_endpoint():
 
 REPORT_EXPIRED_MESSAGE = "This report has expired. Please run the scan again, then download or email it."
 EMAIL_UNAVAILABLE_MESSAGE = "Email is unavailable right now. Please try again later, or download your report."
+EMAIL_NOT_SENT_MESSAGE = "The email wasn't sent. Please try again in a few minutes, or download your report instead."
+EMAIL_NOT_CONFIRMED_MESSAGE = "We couldn't confirm the email was sent. Check your inbox and spam folder before trying again."
 _REPORT_SENDS_PER_SCAN = 3
 # Confirmation emails: per scan, and per address across all scans in a day,
 # so nobody can use the site to fill a stranger's inbox.
@@ -999,6 +1008,28 @@ def _valid_email(email):
 class _EmailCountersUnavailable(Exception):
     """Redis is missing or failing. Every email path refuses rather than
     sending without its caps."""
+
+
+class _EmailNotConfirmed(Exception):
+    """Resend may have sent the email: it was asked, but its answer was lost
+    or was a fault of its own."""
+
+
+def _email_error(error):
+    """What to raise when Resend fails: the error itself if the email surely
+    didn't go, otherwise _EmailNotConfirmed."""
+    from requests import ConnectionError as NoConnection
+    from resend.exceptions import ResendError
+    from urllib3.exceptions import ConnectTimeoutError, NewConnectionError
+    if isinstance(error, ResendError):
+        refused = str(error.code).startswith('4')
+    else:
+        reason = getattr(error.args[0], 'reason', None) if error.args else None
+        refused = isinstance(error, NoConnection) and isinstance(reason, (NewConnectionError, ConnectTimeoutError))
+    if refused:
+        return error
+    print(f"Email not confirmed: {log_safe.describe(error)}")
+    return _EmailNotConfirmed()
 
 
 def _report_sends_key(scan_id):
@@ -1111,10 +1142,10 @@ def _send_confirm_email(email, signed_scan, resend_key):
             "html": html_body,
             "text": text_body,
         })
-    except Exception:
+    except Exception as e:
         _give_back_email_slot(scan_key)
         _give_back_email_slot(address_key)
-        raise
+        raise _email_error(e) from None
 
     return jsonify({
         "status": "confirm_sent",
@@ -1298,18 +1329,20 @@ def email_report():
 
         try:
             resend.Emails.send(params)
-        except Exception:
+        except Exception as e:
             _give_back_email_slot(report_sends_key)
-            raise
+            raise _email_error(e) from None
 
         return jsonify({
             "success": True,
             "message": f"Report sent to {email}!"
         })
 
+    except _EmailNotConfirmed:
+        return jsonify({"error": EMAIL_NOT_CONFIRMED_MESSAGE, "unconfirmed": True}), 500
     except Exception as e:
         print(f"Email sending error: {log_safe.describe(e)}")
-        return jsonify({"error": f"Failed to send email. Please try downloading the report instead."}), 500
+        return jsonify({"error": EMAIL_NOT_SENT_MESSAGE}), 500
 
 
 @app.route('/api/email-report/status', methods=['POST'])
@@ -1576,7 +1609,7 @@ def build_generate():
         polished = polish_cv_sections(cv_data, tier=tier)
 
         if polished.get("error"):
-            status = 503 if polished["error"] == ai_budget.BUDGET_EXCEEDED_MESSAGE else 500
+            status = 503 if polished["error"] in ai_budget.REFUSED_MESSAGES else 500
             return jsonify({"error": polished["error"]}), status
 
         # Generate a token and store in Redis
@@ -1660,7 +1693,7 @@ def build_generate_from_scan():
         polished = extract_and_polish(resume_text, job_description, scan_keywords, tier=tier)
 
         if polished.get("error"):
-            status = 503 if polished["error"] == ai_budget.BUDGET_EXCEEDED_MESSAGE else 500
+            status = 503 if polished["error"] in ai_budget.REFUSED_MESSAGES else 500
             return jsonify({"error": polished["error"]}), status
 
         # Generate token and store
@@ -1728,7 +1761,7 @@ def build_generate_from_upload():
             return jsonify({"error": "Please upload a resume file (PDF or DOCX)."}), 400
 
         if not allowed_file(resume_file.filename):
-            return jsonify({"error": "Please upload a PDF or DOCX file."}), 400
+            return jsonify({"error": WRONG_FILE_TYPE_MESSAGE}), 400
 
         parse_result = _parse_upload(resume_file, _client_ip())
 
@@ -1752,7 +1785,7 @@ def build_generate_from_upload():
         polished = extract_and_polish(resume_text, job_description, tier=tier)
 
         if polished.get("error"):
-            status = 503 if polished["error"] == ai_budget.BUDGET_EXCEEDED_MESSAGE else 500
+            status = 503 if polished["error"] in ai_budget.REFUSED_MESSAGES else 500
             return jsonify({"error": polished["error"]}), status
 
         # Generate token and store (same pattern as generate-from-scan)
@@ -3683,7 +3716,7 @@ def clinic_scan():
         resume_file = request.files.get('resume_file')
         if resume_file and resume_file.filename:
             if not allowed_file(resume_file.filename):
-                return _clinic_json({"error": "Please upload a PDF or DOCX file."}, 400)
+                return _clinic_json({"error": WRONG_FILE_TYPE_MESSAGE}, 400)
             if clinic.ai_slots_full():   # don't read a file only to turn it away
                 return _clinic_json({"error": CLINIC_BUSY_MESSAGE, "busy": True}, 503)
             # A whole room uploads at once, and the page queues by itself, so

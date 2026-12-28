@@ -27,6 +27,10 @@ def _load_docx():
     return Document
 
 
+# Fewer words than this can't be a CV, pasted or uploaded.
+MIN_CV_WORDS = 20
+
+
 def load_library(file_type):
     """Import what reading this type needs, ahead of reading it."""
     return {'pdf': _load_pypdf, 'docx': _load_docx}[file_type]()
@@ -378,7 +382,7 @@ def extract_text_from_paste(text):
 
     cleaned = clean_text(text)
 
-    if len(cleaned.split()) < 20:
+    if len(cleaned.split()) < MIN_CV_WORDS:
         return None, "The pasted text seems too short to be a CV. Please paste your full CV content."
 
     return cleaned, None

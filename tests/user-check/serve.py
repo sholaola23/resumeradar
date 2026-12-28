@@ -53,6 +53,9 @@ PORT = int(sys.argv[1]) if len(sys.argv) > 1 else int(os.getenv('USER_CHECK_PORT
 
 OUTBOX = []
 BEEHIIV = []
+# How the fake senders answer. Set through /__user-check/resend/<mode>; reset puts 'ok' back.
+# down: Resend refuses the email. lost: Resend sends it, but its answer never arrives.
+SENDERS = {'resend': 'ok'}
 BLOCKED = []
 _lock = threading.Lock()
 
@@ -230,6 +233,8 @@ import resend  # noqa: E402
 
 
 def _fake_resend_send(params, *_, **__):
+    if SENDERS['resend'] == 'down':
+        raise resend.exceptions.ResendError(429, 'rate_limit_exceeded', 'user check: refused', '')
     with _lock:
         OUTBOX.append({
             'to': list(params.get('to') or []),
@@ -238,6 +243,8 @@ def _fake_resend_send(params, *_, **__):
             'html': params.get('html', ''),
             'attachments': [a.get('filename') for a in params.get('attachments') or []],
         })
+    if SENDERS['resend'] == 'lost':
+        raise requests.ConnectionError('user check: the answer was lost')
     return {'id': f'fake-{len(OUTBOX)}'}
 
 
@@ -307,7 +314,16 @@ def _reset():
         BEEHIIV.clear()
         BLOCKED.clear()
     AI_STATE['mode'] = 'ok'
+    SENDERS.update(resend='ok')
     return jsonify({'reset': True})
+
+
+@flask_app.post('/__user-check/<sender>/<mode>')
+def _sender_mode(sender, mode):
+    if sender not in SENDERS:
+        return jsonify({'error': 'unknown sender'}), 400
+    SENDERS[sender] = mode
+    return jsonify({sender: mode})
 
 
 @flask_app.post('/__user-check/ai/<mode>')
@@ -333,9 +349,18 @@ def _ai_mode(mode):
 
 @flask_app.get('/__user-check/sample-cv.docx')
 def _sample_docx():
+    return _docx(FIXTURES['cv_text'])
+
+
+@flask_app.get('/__user-check/short-cv.docx')
+def _short_docx():
+    return _docx('Jordan Example\nData analyst')  # its text is in a picture, say
+
+
+def _docx(text):
     from docx import Document
     doc = Document()
-    for line in FIXTURES['cv_text'].split('\n'):
+    for line in text.split('\n'):
         doc.add_paragraph(line)
     buf = io.BytesIO()
     doc.save(buf)
@@ -345,7 +370,7 @@ def _sample_docx():
 
 
 # The user check's own routes skip the app's rate limits.
-for _name in ('_outbox', '_beehiiv', '_blocked', '_reset', '_sample_docx', '_ai_mode'):
+for _name in ('_outbox', '_beehiiv', '_blocked', '_reset', '_sample_docx', '_short_docx', '_ai_mode', '_sender_mode'):
     resumeradar.limiter.exempt(flask_app.view_functions[_name])
 
 
