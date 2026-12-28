@@ -6,6 +6,14 @@ test('unknown score is never represented as zero percent', () => {
   assert.equal(utils.scoreText?.(null), 'Not scored');
   assert.equal(utils.scoreText?.(0), '0%');
 });
+test('dates read "28 Dec 2026", with the time where asked', () => {
+  const when = new Date(2026, 11, 28, 9, 5);
+  assert.equal(utils.dateText?.(when), '28 Dec 2026');
+  assert.equal(utils.dateTimeText?.(when), '28 Dec 2026, 09:05');
+  assert.equal(utils.dateTimeText?.(when.toISOString()), '28 Dec 2026, 09:05');
+  assert.equal(utils.dateText?.(new Date(2026, 8, 4)), '4 Sep 2026');
+  assert.equal(utils.dateTimeText?.('not a date'), '');
+});
 test('only same job and scoring version produce a progress delta', () => {
   const current = {score: 70, jobKey:'job-a', scoreVersion:'2'};
   assert.equal(utils.scoreDelta?.(current, {score:50,jobKey:'job-b',scoreVersion:'2'}), null);

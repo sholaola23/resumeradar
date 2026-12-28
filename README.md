@@ -2,7 +2,7 @@
 
 **Make your experience clear for the job.**
 
-ResumeRadar is a free ATS resume scanner. Upload your resume, paste a job description, and get your match score, missing keywords, and AI-powered fixes in ~30 seconds.
+ResumeRadar is a free ATS resume scanner. Upload your resume, paste a job description, and get your match score, missing keywords, and suggestions written by AI.
 
 > **November 2026:** the paid CV builder is switched off. `/build` and every `/api/build/*` route return 404 (see `_cv_builder_disabled` in `app.py`). The builder code is kept so it can be restored later.
 

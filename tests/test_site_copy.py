@@ -37,6 +37,17 @@ def read(*parts):
         return handle.read()
 
 
+# Sales words, and "AI-powered" (say "written by AI" where AI wrote it).
+SALES = re.compile(r'ai[- ]powered|smart suggestions|join the movement|are you next|\binstant(ly)?\b'
+                   r'|supercharge|seamless|effortless|game.chang|cutting.edge', re.I)
+# Facts about how employers behave, or how often something happens, that
+# nobody here has a source for. Role pages give advice instead.
+UNSOURCED = re.compile(
+    r'\d+\+? (applicants|candidates|applications)|\d+(\.\d+)?%|most[- ](searched|screened|common(ly)?|requested|cited)'
+    r'|\b(routinely|increasingly|almost always|nearly every|almost every)\b|by a wide margin|highest[- ](volume|weight|signal)'
+    r'|\b(recruiters?|screeners?|hiring managers?|ats(es)?( systems)?|employers)\b (often |usually |typically |now |also )?'
+    r'(search|filter|query|screen|scan|look|check|expect|reject|want|weight|skim|treat|read)', re.I)
+
 USER_TEXT_NAMES = {'resume_text', 'job_description', 'cv_text', 'response_text', 'clean_text',
                    'email', 'jd_text', 'bullet_text', 'job_context'}
 
@@ -141,6 +152,57 @@ class SiteCopyTest(unittest.TestCase):
         for slug in ROLE_PAGES:
             body = self.page(f'/ats-resume-checker/{slug}').lower().replace('ranking model', '').replace('applicant ranking', '')
             self.assertNotRegex(body, r'\b(out|under)?rank', slug)
+
+    def test_no_sales_wording_or_decorative_arrows(self):
+        import html
+        from app import ROLE_PAGES
+        for path in PAGES + ['/share', '/no-such-page'] + [f'/ats-resume-checker/{slug}' for slug in ROLE_PAGES]:
+            body = html.unescape(self.client.get(path).get_data(as_text=True))
+            body = re.sub(r'<!--.*?-->|<style.*?</style>', '', body, flags=re.S)
+            self.assertIsNone(SALES.search(body), path)
+            self.assertNotRegex(body, '[\u2192\u203a\u00bb]', path)
+            self.assertNotRegex(body, ' [\u00b7\u2022] ', path)  # words strung together with dots
+        for parts in [('static', 'llms.txt'), ('static', 'js', 'app.js'), ('backend', 'report_generator.py')]:
+            # The code's own names (ai_powered) and scroll options are not wording.
+            code = re.sub(r"^\s*(//|#).*$|'instant'", '', read(*parts), flags=re.M)
+            self.assertIsNone(SALES.search(code), parts)
+            self.assertNotRegex(code, '\u2192|->  |-> \\{| [\u00b7\u2022|] \\$?\\{', parts)
+
+    def test_no_testimonials_or_ratings_on_the_site(self):
+        # Quotes and ratings from users need a real, checkable source first.
+        from app import ROLE_PAGES
+        for path in PAGES + [f'/ats-resume-checker/{slug}' for slug in ROLE_PAGES]:
+            self.assertNotRegex(self.page(path).lower(), 'testimonial|aggregaterating|"review"', path)
+        self.assertNotIn('testimonial', read('static', 'css', 'style.css'))
+
+    def test_role_pages_make_no_claim_without_a_source(self):
+        from app import ROLE_PAGES
+        from backend.role_content import ROLE_CONTENT
+
+        def strings(value):
+            if isinstance(value, str):
+                yield value
+            elif isinstance(value, dict):
+                for v in value.values():
+                    yield from strings(v)
+            elif isinstance(value, (list, tuple)):
+                for v in value:
+                    yield from strings(v)
+        # Text in quotes is a sample CV bullet, so its numbers are not our claims.
+        claims = [m.group(0) + ' | ' + text[:120] for source in (ROLE_CONTENT, ROLE_PAGES)
+                  for text in strings(source) if (m := UNSOURCED.search(re.sub(r'"[^"]*"', '', text)))]
+        self.assertEqual(claims, [])
+
+    def test_dates_are_written_one_way(self):
+        # "28 Dec 2026", with ", 10:47" where the time helps. The browser's own
+        # formats change with its language, so they are not used for dates.
+        for name in ('app.js', 'share.js', 'feedback.js', 'clinic.js'):
+            self.assertNotRegex(read('static', 'js', name), r'toLocale(Date|Time)String|Intl\.DateTimeFormat', name)
+        from datetime import datetime
+        from backend.report_generator import report_date
+        self.assertEqual(report_date(datetime(2026, 12, 28, 10, 47)), '28 Dec 2026')
+        self.assertEqual(report_date(datetime(2026, 9, 4)), '4 Sep 2026')
+        self.assertNotIn('%B %d', read('backend', 'report_generator.py'))
 
     def test_static_text_carries_no_stale_promises(self):
         for parts in [('static', 'llms.txt'), ('static', 'js', 'app.js'),
@@ -291,7 +353,20 @@ class SiteCopyTest(unittest.TestCase):
     def test_scan_counter_uses_one_wording_function(self):
         script = read('static', 'js', 'app.js')
         self.assertEqual(script.count("fetch('/api/scan-count')"), 1)
-        self.assertNotIn("toLocaleString() + '+'", script)
+        body = script[script.index('function scanCountText'):script.index('}', script.index('scans so far'))]
+        self.assertIn("${count.toLocaleString('en-GB')} scans so far", body)
+        self.assertNotIn('+', body)
+
+    def test_the_example_report_is_left_out_of_the_scan_count(self):
+        import app as app_module
+        ai = {'summary': '', 'ai_powered': False}
+        form = {'resume_text': 'Python developer. ' * 20, 'job_description': 'We need a Python developer with SQL. ' * 5}
+        for extra, counted in [({}, 1), ({'example': '1'}, 0), ({'example': 'no'}, 1)]:
+            with patch.object(app_module, 'get_ai_suggestions', return_value=ai), \
+                    patch.object(app_module, '_increment_scan_count') as count:
+                response = self.client.post('/api/scan', data={**form, **extra})
+            self.assertEqual(response.status_code, 200, response.get_data(as_text=True)[:200])
+            self.assertEqual(count.call_count, counted, extra)
 
     def test_pdf_report_builds_with_shared_wording(self):
         pdf = bytes(generate_pdf_report({

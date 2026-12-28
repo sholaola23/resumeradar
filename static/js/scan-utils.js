@@ -4,6 +4,21 @@
         scoreText(score) {
             return Number.isFinite(score) ? `${Math.round(score)}%` : 'Not scored';
         },
+        // Every date a visitor sees is written "28 Dec 2026", in their own time zone.
+        // Not toLocaleDateString: its short months differ between browsers ("Sep", "Sept").
+        // The PDF says the same through report_date in backend/report_generator.py.
+        dateText(value) {
+            const d = new Date(value);
+            if (Number.isNaN(d.getTime())) return '';
+            const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+            return `${d.getDate()} ${months[d.getMonth()]} ${d.getFullYear()}`;
+        },
+        // "28 Dec 2026, 10:47"
+        dateTimeText(value) {
+            const d = new Date(value);
+            const two = number => String(number).padStart(2, '0');
+            return utils.dateText(d) && `${utils.dateText(d)}, ${two(d.getHours())}:${two(d.getMinutes())}`;
+        },
         // The server only needs the signed report fields, which it names, never
         // the CV text. A whole scan can be too large to send back.
         reportPayload(scan) {

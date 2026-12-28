@@ -1499,8 +1499,8 @@ def calculate_match(resume_keywords, job_keywords):
     substantive_count -= choice_extra
     results["score_status"] = "estimated"
     results["score_explanation"] = (
-        "Custom weighted keyword-overlap estimate, not an employer ATS score or hiring prediction. "
-        "Action verbs are informational and do not contribute to this match estimate."
+        "A keyword match estimate, not an employer ATS score or hiring prediction. "
+        "Action verbs are shown for information and don't count towards it."
     )
     if substantive_count < 3 or hard_count < 2:
         results["overall_score"] = None
