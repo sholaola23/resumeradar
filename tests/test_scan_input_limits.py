@@ -50,9 +50,8 @@ class ScanInputLimitTests(unittest.TestCase):
         self.assertEqual(resp.status_code, 400)
         self.assertIn('CV text is too long', resp.get_json()['error'])
 
-    def test_oversized_uploaded_cv_rejected_and_file_removed(self):
+    def test_oversized_uploaded_cv_rejected(self):
         text = "Python AWS Docker Kubernetes delivery. " * 2000  # ~78k chars
-        before = set(os.listdir(product.UPLOAD_FOLDER))
         with patch.object(product, 'extract_keywords_from_text') as kw:
             resp = self._scan(
                 {'job_description': JD,
@@ -61,7 +60,6 @@ class ScanInputLimitTests(unittest.TestCase):
             kw.assert_not_called()
         self.assertEqual(resp.status_code, 400)
         self.assertIn('more text than a CV', resp.get_json()['error'])
-        self.assertEqual(set(os.listdir(product.UPLOAD_FOLDER)), before)
 
     def test_inputs_at_the_limit_still_scan(self):
         jd = (JD * 100)[:product.MAX_JOB_DESCRIPTION_CHARS]

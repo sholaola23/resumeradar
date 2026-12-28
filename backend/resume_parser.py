@@ -6,11 +6,17 @@ Handles extraction of text from PDF, DOCX, and plain text resumes.
 import re
 import time
 import zipfile
+import pypdf.filters
 from pypdf import PdfReader
 from pypdf.generic import DictionaryObject
 from docx import Document
 
 from backend import log_safe
+
+# If the jbig2dec program is installed, pypdf saves parts of the PDF to a
+# temporary file for it to decode. A CV must never reach the disk, so pypdf is
+# told the program isn't there; no CV text is stored in that image format.
+pypdf.filters.JBIG2DEC_BINARY = None
 
 
 # ---------------------------------------------------------------------------
@@ -124,8 +130,8 @@ _MAGIC = {
 
 
 def _rewind(source):
-    """Sources are a path or, for clinic mode, an in-memory file (BytesIO),
-    which each reader must start from the beginning."""
+    """Sources are an in-memory file (BytesIO), which is how every upload
+    arrives, or a path. Each reader must start from the beginning."""
     if hasattr(source, "seek"):
         source.seek(0)
     return source
@@ -355,8 +361,7 @@ def parse_resume(file_path=None, pasted_text=None, file_type=None):
     Main entry point for resume parsing.
 
     Args:
-        file_path: Path to uploaded file (PDF or DOCX), or the file's bytes
-            in memory (a BytesIO), as clinic mode passes it
+        file_path: The uploaded PDF or DOCX in memory (a BytesIO), or a path
         pasted_text: Directly pasted resume text
         file_type: Type of file ('pdf', 'docx', or 'text')
 
