@@ -52,6 +52,11 @@ MAY_SHORTEN = {
     '_partial_note': 'joins the names of parts with commas',
     '_greets': "looks at the first letter of a word in Claude's reply",
     '_without_greeting': "looks at the first letter of Claude's reply",
+    # The routes, which hand the text over
+    '_client_ip': 'an address, for rate limits',
+    'clinic_scan': 'our own ranked list',
+    '_device_hash': 'a hash of the device cookie',
+    'tips': 'workshop tips written by us',
 }
 
 
@@ -95,11 +100,12 @@ class LongTextTests(Base):
         checked = 0
         for path in [*ROOT.glob('*.py'), *(ROOT / 'backend').rglob('*.py')]:
             source = path.read_text()
-            if path.name != 'ai_budget.py' and claude_calls(source, path.name)[0]:
+            routes = path in (ROOT / 'app.py', ROOT / 'backend' / 'clinic.py')
+            if routes or (path.name != 'ai_budget.py' and claude_calls(source, path.name)[0]):
                 checked += 1
                 self.assertEqual(shortened_in(source) - set(MAY_SHORTEN), set(),
                                  f'{path.name}: shorten text for Claude with ai_input.PromptText, which says what was left out')
-        self.assertEqual(checked, 2)
+        self.assertEqual(checked, 4)
         for source in ('def new(t): return f"{t[:3000]}"', 'def new(t):\n    n = 9\n    return t[1:n]',
                        'import textwrap\ndef new(t): return textwrap.shorten(t, 9)', 'def new(t): return t[slice(9)]',
                        'def new(t): return ai_input.shorten(t, 9)', 'async def new(t): return t[:-1]'):

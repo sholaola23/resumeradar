@@ -24,12 +24,13 @@
         var err = $('codeError');
         if (!code) { text(err, 'Type the code from the screen.'); show(err, true); return; }
         $('codeBtn').disabled = true;
+        show(err, false);
         fetch('/api/clinic/enter', { method: 'POST', headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ code: code }), credentials: 'same-origin' })
             .then(function (r) { return r.json().catch(function () { return null; }).then(function (d) { return { ok: r.ok && !!d, d: d }; }); })
             .then(function (res) {
-                if (res.ok) { show(err, false); show($('codeStep'), false); show($('scanStep'), true); $('jobDescription').focus(); }
-                else { text(err, (res.d && res.d.error) || 'Something went wrong. Please try again.'); show(err, true); }
+                if (res.ok) { show($('codeStep'), false); show($('scanStep'), true); $('jobDescription').focus(); }
+                else { text(err, (res.d && res.d.error) || 'Your code could not be checked. Please try again.'); show(err, true); }
             })
             .catch(function () { text(err, 'No connection. Check your Wi-Fi or data and try again.'); show(err, true); })
             .then(function () { $('codeBtn').disabled = false; });
@@ -43,20 +44,26 @@
     });
 
     // ---- Progress ----
+    // held: waiting in the queue, so no step is under way and none is marked.
+    var QUEUED = "The clinic is busy. You're in the queue; trying again in a moment.";
+    var RETRYING = 'Trying again now. This can take up to a minute.';
+    var VERY_BUSY = 'The clinic is very busy. Wait a minute, then try again.';
+    var REWRITE_FAILED = 'The Canva-ready version could not be made. Please try again.';
     var stepTimer = null;
-    function progress(on, message) {
+    function progress(on, message, held) {
         show($('progress'), on);
         clearInterval(stepTimer);
         if (!on) return;
         text($('progressText'), message || 'Working on it…');
         var steps = document.querySelectorAll('.steps li');
-        var i = 0;
+        var i = held ? -1 : 0;
         function mark() {
             for (var k = 0; k < steps.length; k++) {
                 steps[k].className = k < i ? 'done' : (k === i ? 'now' : '');
             }
         }
         mark();
+        if (held) return;
         stepTimer = setInterval(function () { if (i < steps.length - 1) { i++; mark(); } }, 6000);
     }
 
@@ -72,29 +79,35 @@
 
     // ---- Requests with a timeout and a queue for "busy". A timeout or a
     // dropped connection is not retried by itself: the server may already
-    // have counted the go and paid for the AI call, so the person chooses. ----
-    function send(url, options, onBusy) {
+    // have counted the go and paid for the AI call, so the person chooses.
+    // say.queued() shows that it is waiting for its next try, say.retrying() that
+    // the try is under way (the page can't tell yet if it got in). say.stale() is
+    // true once nobody is waiting for the answer, so no more tries are sent. ----
+    function send(url, options, say) {
         var busyLeft = BUSY_RETRIES;
         return new Promise(function (resolve, reject) {
             function attempt() {
+                if (say.stale && say.stale()) { resolve({ ok: false, status: 0, d: {} }); return; }
                 var ctrl = window.AbortController ? new AbortController() : null;
                 var timer = setTimeout(function () { if (ctrl) ctrl.abort(); }, TIMEOUT_MS);
+                // Not at once, or a quick "still busy" would make the message flicker.
+                var retrying = busyLeft < BUSY_RETRIES ? setTimeout(say.retrying, 2000) : null;
                 var opts = Object.assign({ credentials: 'same-origin' }, options);
                 if (ctrl) opts.signal = ctrl.signal;
                 fetch(url, opts).then(function (r) {
-                    clearTimeout(timer);
+                    clearTimeout(timer); clearTimeout(retrying);
                     return r.json().catch(function () { return null; }).then(function (d) {
                         // An answer that isn't ours (a gateway's error page) is a fault, not a result.
                         if (!d) { resolve({ ok: false, status: 500, d: {} }); return; }
                         if (r.status === 503 && d.busy && busyLeft > 0) {
-                            busyLeft--; onBusy();
+                            busyLeft--; say.queued();
                             setTimeout(attempt, 4000 + Math.random() * 5000);
                             return;
                         }
                         resolve({ ok: r.ok, status: r.status, d: d });
                     });
                 }).catch(function () {
-                    clearTimeout(timer);
+                    clearTimeout(timer); clearTimeout(retrying);
                     reject(new Error('network'));
                 });
             }
@@ -111,12 +124,25 @@
             return;
         }
         if (d.limit) { openFallback(); fail(d.error, false); return; }
-        if (d.busy) { openFallback(); fail('The clinic is very busy. Wait a minute, then try again.', true); return; }
-        fail(d.error || 'Something went wrong. Please try again.', res.status >= 500);
+        if (d.busy) { openFallback(); fail(VERY_BUSY, true); return; }
+        fail(d.error || 'Your CV could not be checked. Please try again.', res.status >= 500);
         if (res.status >= 500) openFallback();
     }
 
     // ---- Scan ----
+    $('resumeFile').addEventListener('change', function () {
+        var file = this.files[0];
+        var tooLarge = !!file && file.size > 5 * 1024 * 1024;
+        if (tooLarge) this.value = '';
+        text($('fileError'), tooLarge ? 'Your CV is too large. Please choose a file under 5MB or paste your CV text.' : '');
+        show($('fileError'), tooLarge);
+    });
+
+    // A chosen file is sent instead of the text, so newer text must replace it.
+    $('resumeText').addEventListener('input', function () {
+        if (this.value.trim()) $('resumeFile').value = '';
+    });
+
     var last = null;
     function scan() {
         var jd = $('jobDescription').value.trim();
@@ -130,18 +156,25 @@
         form.append('role', role ? role.value : '');
         if (file) form.append('resume_file', file); else form.append('resume_text', cv);
 
-        show($('scanError'), false); show($('results'), false);
+        show($('scanError'), false); show($('fileError'), false); show($('results'), false);
         $('scanBtn').disabled = true;
         progress(true, 'Checking your CV…');
         send('/api/clinic/scan', { method: 'POST', body: form },
-            function () { text($('progressText'), "The clinic is busy. You're in the queue; trying again in a moment."); })
+            { queued: function () { progress(true, QUEUED, true); }, retrying: function () { progress(true, RETRYING); } })
             .then(function (res) {
                 progress(false);
-                if (!res.ok) { handleProblem(res); return; }
+                if (!res.ok) {
+                    // A refused file can't work a second time. Drop it, or it
+                    // would be sent again in place of the text they paste.
+                    var refused = file && (res.status === 413 || res.d.bad_file);
+                    if (refused && $('resumeFile').files[0] === file) $('resumeFile').value = '';
+                    handleProblem(res);
+                    return;
+                }
                 last = { cv: res.d.resume_text, jd: jd, role: role ? role.value : '' };
                 render(res.d);
             })
-            .catch(function (e) { openFallback(); fail(e.message === 'network' ? 'No connection, or the connection is too slow. Your text is still here: try again.' : 'Something went wrong. Your text is still here: try again.', true); })
+            .catch(function (e) { openFallback(); fail(e.message === 'network' ? 'No connection, or the connection is too slow. Your text is still here: try again.' : 'Your CV could not be checked. Your text is still here: try again.', true); })
             .then(function () { $('scanBtn').disabled = false; });
     }
     $('scanForm').addEventListener('submit', function (e) { e.preventDefault(); scan(); });
@@ -181,6 +214,7 @@
         show($('winsCard'), wins.children.length > 0);
 
         $('rewrite').textContent = ''; show($('rewrite'), false); text($('rewriteStatus'), '');
+        $('rewriteBtn').disabled = false;
         show($('results'), true);
         $('resultsTitle').focus();
     }
@@ -192,15 +226,25 @@
     });
 
     // ---- Canva-ready version ----
+    // Resolves to true only when the text was copied.
+    function copyText(value) {
+        if (!navigator.clipboard || !navigator.clipboard.writeText) return Promise.resolve(false);
+        return navigator.clipboard.writeText(value).then(function () { return true; }, function () { return false; });
+    }
+
     function copyButton(getText, label) {
         var b = document.createElement('button');
         b.type = 'button';
         text(b, 'Copy ' + label);
+        var timer = null;
         b.addEventListener('click', function () {
-            var done = function () { text(b, 'Copied'); setTimeout(function () { text(b, 'Copy ' + label); }, 2000); };
-            if (navigator.clipboard && navigator.clipboard.writeText) {
-                navigator.clipboard.writeText(getText()).then(done, function () { text(b, 'Select and copy the text'); });
-            } else { text(b, 'Select and copy the text'); }
+            text($('copyStatus'), '');
+            copyText(getText()).then(function (copied) {
+                clearTimeout(timer);
+                text(b, copied ? 'Copied' : 'Could not copy. Select the text');
+                text($('copyStatus'), b.textContent); // a new button name on its own is not read out
+                if (copied) timer = setTimeout(function () { text(b, 'Copy ' + label); }, 2000);
+            });
         });
         return b;
     }
@@ -217,15 +261,20 @@
     $('rewriteBtn').addEventListener('click', function () {
         if (!last) return;
         var btn = $('rewriteBtn');
+        var asked = last;
+        // A new scan can finish first. This version is then for another job, so drop it.
+        var stale = function () { return asked !== last; };
+        var say = function (message) { if (!stale()) text($('rewriteStatus'), message); };
         btn.disabled = true;
-        text($('rewriteStatus'), 'Laying out your CV… this takes up to a minute.');
+        say('Laying out your CV… this takes up to a minute.');
         send('/api/clinic/rewrite', { method: 'POST', headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ resume_text: last.cv, job_description: last.jd, role: last.role }) },
-            function () { text($('rewriteStatus'), "The clinic is busy. You're in the queue; trying again in a moment."); })
+            { queued: function () { say(QUEUED); }, retrying: function () { say(RETRYING); }, stale: stale })
             .then(function (res) {
+                if (stale()) return;
                 if (!res.ok) {
-                    if (res.d && res.d.reenter) { handleProblem(res); return; }
-                    text($('rewriteStatus'), (res.d && res.d.error) || 'That did not work. Please try again.');
+                    if (res.d && res.d.reenter) { say(''); handleProblem(res); return; }
+                    say(res.d && res.d.busy ? VERY_BUSY : (res.d && res.d.error) || REWRITE_FAILED);
                     return;
                 }
                 var s = res.d.sections || {};
@@ -238,19 +287,17 @@
                     }).join('\n\n'));
                 }
                 if (s.education && s.education.length) addSection(box, 'Education', s.education.join('\n'));
-                text($('rewriteStatus'), (res.d.note ? res.d.note + ' ' : '') + 'Check every line is true before you use it. Add your name and contact details in Canva.');
+                say((res.d.note ? res.d.note + ' ' : '') + 'Check every line is true before you use it. Add your name and contact details in Canva.');
                 show(box, true);
             })
-            .catch(function (e) { text($('rewriteStatus'), e.message === 'network' ? 'No connection. Please try again.' : 'Something went wrong. Please try again.'); })
-            .then(function () { btn.disabled = false; });
+            .catch(function (e) { say(e.message === 'network' ? 'No connection. Please try again.' : REWRITE_FAILED); })
+            .then(function () { if (!stale()) btn.disabled = false; });
     });
 
     // ---- Fallback prompt ----
     $('copyPrompt').addEventListener('click', function () {
-        var status = $('copyPromptStatus');
-        if (navigator.clipboard && navigator.clipboard.writeText) {
-            navigator.clipboard.writeText($('fallbackPrompt').textContent)
-                .then(function () { text(status, 'Copied.'); }, function () { text(status, 'Select the text and copy it.'); });
-        } else { text(status, 'Select the text and copy it.'); }
+        copyText($('fallbackPrompt').textContent).then(function (copied) {
+            text($('copyPromptStatus'), copied ? 'Copied.' : 'Could not copy. Select the text and copy it.');
+        });
     });
 }());

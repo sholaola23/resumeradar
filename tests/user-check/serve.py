@@ -311,6 +311,7 @@ def _reset():
         BEEHIIV.clear()
         BLOCKED.clear()
     AI_STATE.update(mode='ok', reply=None, stop_reason=None)
+    resumeradar.read_upload = _real_read_upload
     return jsonify({'reset': True})
 
 
@@ -320,6 +321,24 @@ def _ai_reply():
     data = request.get_json()
     AI_STATE.update(reply=data['text'], stop_reason=data.get('stop_reason', 'end_turn'))
     return jsonify({'ok': True})
+
+
+_real_read_upload = resumeradar.read_upload
+_UPLOAD_STATUS = {'BUSY': {'status': 503}, 'PAUSED': {'status': 429}}
+
+
+@flask_app.post('/__user-check/next-upload/<answer>')
+def _next_upload(answer):
+    """Refuse the next upload with one of upload_reader's own answers, by name."""
+    from backend import resume_parser, upload_reader
+    message = resume_parser.PDF_UNREADABLE if answer == 'PDF_UNREADABLE' else getattr(upload_reader, answer)
+
+    def refuse(*_args, **_options):
+        resumeradar.read_upload = _real_read_upload
+        return upload_reader._refused(message, **_UPLOAD_STATUS.get(answer, {}))
+
+    resumeradar.read_upload = refuse
+    return jsonify({'next upload': answer})
 
 
 @flask_app.post('/__user-check/ai/<mode>')

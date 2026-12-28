@@ -61,6 +61,7 @@ Every Claude call runs through a cost-guard layer most side projects skip:
 .
 ├── app.py                        # Flask app & API routes (scan, builder, payments, webhooks, admin)
 ├── backend/
+│   ├── upload_reader.py          # Reads each upload in its own process, with limits
 │   ├── resume_parser.py          # PDF/DOCX/text parsing
 │   ├── keyword_engine.py         # Keyword extraction, matching & ATS checks
 │   ├── ai_analyzer.py            # Claude integration: scan suggestions + micro-tools

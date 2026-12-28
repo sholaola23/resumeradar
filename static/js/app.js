@@ -137,7 +137,9 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // Store the last scan data for report generation
     let lastScanData = null;
+    let lastJobText = ''; // the job description the report on screen is about
     let comparisonBaseline = null;
+    let rescanningSameCv = false; // from "Rescan my updated CV" until the next report
     // Job description segments for "View in job description". Kept apart from
     // lastScanData so the job text is never posted back with a report request.
     let lastJobView = [];
@@ -206,12 +208,12 @@ document.addEventListener('DOMContentLoaded', () => {
             const email = document.getElementById('inlineGateEmail').value.trim();
 
             if (!firstName) {
-                document.getElementById('inlineGateFirstName').style.borderColor = '#dc2626';
+                document.getElementById('inlineGateFirstName').style.borderColor = 'var(--danger)';
                 document.getElementById('inlineGateFirstName').focus();
                 return;
             }
             if (!email || !email.includes('@')) {
-                document.getElementById('inlineGateEmail').style.borderColor = '#dc2626';
+                document.getElementById('inlineGateEmail').style.borderColor = 'var(--danger)';
                 document.getElementById('inlineGateEmail').focus();
                 return;
             }
@@ -421,12 +423,14 @@ document.addEventListener('DOMContentLoaded', () => {
         const ext = '.' + file.name.split('.').pop().toLowerCase();
 
         if (!allowedTypes.includes(file.type) && !allowedExtensions.includes(ext)) {
+            resumeFile.value = ''; // or the Scan button would still send it
             showUploadError('Please upload a PDF or DOCX file.');
             return;
         }
 
         if (file.size > 5 * 1024 * 1024) {
-            showUploadError('File too large. Maximum size is 5MB.');
+            resumeFile.value = '';
+            showUploadError('Your CV is too large. Please choose a file under 5MB or paste your CV text.');
             return;
         }
 
@@ -526,6 +530,8 @@ document.addEventListener('DOMContentLoaded', () => {
             lastJobView = data.job_description_view || [];
             delete data.job_description_view;
             lastScanData = data;
+            lastJobText = jobDescription;
+            document.dispatchEvent(new CustomEvent('rr:new-scan')); // before drawing, which can fail part-way
             try { activeJobKey = await ResumeRadarScan.jobKey(jobDescription); } catch (e) { activeJobKey = ''; }
 
             // Set scan ID for event deduplication
@@ -551,7 +557,7 @@ document.addEventListener('DOMContentLoaded', () => {
             trackEvent('scan_failed');
             setLoading(false);
             showError(answered
-                ? 'Something went wrong on our side. Please try again in a moment. Your text is still here.'
+                ? 'The scan could not be finished. Please try again in a moment. Your text is still here.'
                 : 'We could not reach ResumeRadar. Check your connection and try again. Your text is still here.');
         } finally {
             setLoading(false);
@@ -561,6 +567,7 @@ document.addEventListener('DOMContentLoaded', () => {
     // Scan Again button — clear everything so user starts fresh
     scanAgainBtn.addEventListener('click', () => {
         comparisonBaseline = null;
+        rescanningSameCv = false;
         document.getElementById('rescanHint').hidden = true;
         resultsSection.style.display = 'none';
 
@@ -595,6 +602,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     function rescanUpdatedCV() {
         if (lastScanData) comparisonBaseline = scanSnapshot(lastScanData);
+        rescanningSameCv = true;
         // Keep the target job and pasted text available for editing; replace an uploaded file.
         resultsSection.style.display = 'none';
         if (resumeFile) resumeFile.value = '';
@@ -871,21 +879,8 @@ Nice to Have
 
         const reportText = generateTextReport(lastScanData);
 
-        try {
-            await navigator.clipboard.writeText(reportText);
-            showToast('Report copied to clipboard!');
-        } catch (err) {
-            // Fallback for browsers that don't support clipboard API
-            const textarea = document.createElement('textarea');
-            textarea.value = reportText;
-            textarea.style.position = 'fixed';
-            textarea.style.opacity = '0';
-            document.body.appendChild(textarea);
-            textarea.select();
-            document.execCommand('copy');
-            document.body.removeChild(textarea);
-            showToast('Report copied to clipboard!');
-        }
+        if (await ResumeRadarScan.copyText(reportText)) showToast('Report copied to clipboard!');
+        else showToast('Could not copy the report. Use Download report instead.', true);
     });
 
     // ============================================================
@@ -894,14 +889,15 @@ Nice to Have
     downloadReportBtn.addEventListener('click', async () => {
         if (!lastScanData) return;
 
-        showToast('Generating PDF...');
+        const scan = lastScanData; // a new scan can finish while this waits
+        showToast('Generating PDF...', 'progress');
         downloadReportBtn.disabled = true;
 
         try {
             const response = await fetch('/api/download-report', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(lastScanData),
+                body: JSON.stringify(ResumeRadarScan.reportPayload(scan)),
             });
 
             if (!response.ok) {
@@ -933,7 +929,7 @@ Nice to Have
                 : 'Failed to generate PDF. Downloading text version...', true);
 
             // Fallback to text download
-            const reportText = generateTextReport(lastScanData);
+            const reportText = generateTextReport(scan);
             const blob = new Blob([reportText], { type: 'text/plain;charset=utf-8' });
             const url = URL.createObjectURL(blob);
             const a = document.createElement('a');
@@ -964,6 +960,7 @@ Nice to Have
         }
         showEmailStep('form');
         emailInput.value = '';
+        clearEmailError();
         emailInput.focus();
     }
 
@@ -1022,7 +1019,9 @@ Nice to Have
     const visualViewport = window.visualViewport;
     function fitModalToViewport() {
         if (!visualViewport || emailModal.style.display !== 'flex') return;
-        if (Math.abs(visualViewport.scale - 1) > 0.01) {
+        // Compare widths, not visualViewport.scale: Safari's Page Zoom also changes the
+        // scale, but then the visible area is still as wide as the page.
+        if (Math.abs(visualViewport.width - document.documentElement.clientWidth) > 1) {
             // Pinch-zoomed: leave the overlay at full size rather than squash the dialog.
             emailModal.style.removeProperty('--modal-top');
             emailModal.style.removeProperty('--modal-height');
@@ -1031,14 +1030,37 @@ Nice to Have
         emailModal.style.setProperty('--modal-top', `${visualViewport.offsetTop}px`);
         emailModal.style.setProperty('--modal-height', `${visualViewport.height}px`);
         // The keyboard has just shrunk the dialog: keep the field being typed in on screen.
-        if (emailModal.contains(document.activeElement) && document.activeElement.tagName === 'INPUT') {
-            document.activeElement.scrollIntoView({ block: 'nearest' });
-        }
+        if (document.activeElement === emailInput) keepTypingInView();
+    }
+    function keepTypingInView() {
+        // The buttons pinned below the field are taller when they stack.
+        const pinned = emailModal.querySelector('#emailFormStep .modal-actions');
+        emailModal.querySelector('.modal').style.scrollPaddingBottom = `${pinned.offsetHeight}px`;
+        (emailError.textContent ? emailError : emailInput).scrollIntoView({ block: 'nearest' });
     }
     if (visualViewport) {
         visualViewport.addEventListener('resize', fitModalToViewport);
         visualViewport.addEventListener('scroll', fitModalToViewport);
     }
+
+    // Beside the field, not in the toast: focus stays in the field, so a phone's
+    // keyboard stays open and would hide the toast.
+    const emailError = document.getElementById('emailError');
+    function showEmailError(msg) {
+        emailInput.setAttribute('aria-invalid', 'true');
+        emailInput.focus();
+        emailError.textContent = '';
+        // A moment later, so screen readers read the same message again on a second try.
+        setTimeout(() => {
+            emailError.textContent = msg;
+            keepTypingInView();
+        }, 50);
+    }
+    function clearEmailError() {
+        emailInput.removeAttribute('aria-invalid');
+        emailError.textContent = '';
+    }
+    emailInput.addEventListener('input', clearEmailError);
 
     // Return in the email field sends, as it would in a form.
     emailInput.addEventListener('keydown', (e) => {
@@ -1068,12 +1090,6 @@ Nice to Have
     function confirmPollDelay(wait) {
         if (wait.slow) return 60000;
         return Date.now() - wait.started < 5 * 60 * 1000 ? 5000 : 15000;
-    }
-
-    // The server only needs the signed report fields, never the CV text.
-    function reportPayload(scan) {
-        const { resume_text, ...rest } = scan; // eslint-disable-line no-unused-vars
-        return rest;
     }
 
     function stopConfirmWait() {
@@ -1110,7 +1126,7 @@ Nice to Have
             const response = await fetch('/api/email-report/status', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ email: wait.email, scan_data: reportPayload(wait.scan) }),
+                body: JSON.stringify({ email: wait.email, scan_data: ResumeRadarScan.reportPayload(wait.scan) }),
             });
             if (response.ok) confirmed = (await response.json()).confirmed === true;
             wait.slow = response.status === 429;
@@ -1142,7 +1158,7 @@ Nice to Have
         const response = await fetch('/api/email-report', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ email: email, scan_data: reportPayload(scan) }),
+            body: JSON.stringify({ email: email, scan_data: ResumeRadarScan.reportPayload(scan) }),
         }).catch(() => null);
         let result = {};
         try { result = response ? await response.json() : {}; } catch (e) { result = {}; }
@@ -1178,8 +1194,7 @@ Nice to Have
         const email = emailInput.value.trim();
 
         if (!email || !email.includes('@')) {
-            emailInput.style.borderColor = '#dc2626';
-            emailInput.focus();
+            showEmailError('Please provide a valid email address.');
             return;
         }
 
@@ -1191,7 +1206,7 @@ Nice to Have
         sendText.style.display = 'none';
         sendLoading.style.display = 'inline';
         sendEmailBtn.disabled = true;
-        emailInput.style.borderColor = '';
+        clearEmailError();
 
         try {
             await sendReportEmail(email, lastScanData);
@@ -1248,19 +1263,26 @@ Nice to Have
     // ============================================================
     // TOAST NOTIFICATION
     // ============================================================
-    function showToast(message, isError = false) {
+    // kind: false (it worked), true (it failed) or 'progress' (still working: no tick, and
+    // it stays until the result's own message replaces it).
+    let toastTimer = null;
+    function showToast(message, kind = false) {
+        const isError = kind === true;
         const toast = document.getElementById('toast');
         const toastMessage = document.getElementById('toastMessage');
         const toastIcon = toast.querySelector('.toast-icon');
 
         toastMessage.textContent = message;
-        toastIcon.textContent = isError ? '⚠️' : '✅';
+        toastIcon.textContent = isError ? '!' : '✓';
+        toastIcon.hidden = kind === 'progress';
         toast.className = isError ? 'toast toast-error' : 'toast';
         toast.style.display = 'flex';
         announce(document.getElementById('toastLive'), message);
 
+        clearTimeout(toastTimer); // or the last message's timer would hide this one early
+        if (kind === 'progress') return;
         // Auto-hide after 3 seconds
-        setTimeout(() => {
+        toastTimer = setTimeout(() => {
             toast.style.display = 'none';
             // Don't leave the message (which can hold an email address) in the page.
             const live = document.getElementById('toastLive');
@@ -1548,10 +1570,10 @@ Nice to Have
 
         // Color based on score
         let color;
-        if (!Number.isFinite(score)) color = '#64748b';
-        else if (score >= 75) color = '#0E5C4A';
-        else if (score >= 50) color = '#B45309';
-        else color = '#B91C1C';
+        if (!Number.isFinite(score)) color = 'var(--gray-400)';
+        else if (score >= 75) color = 'var(--success)';
+        else if (score >= 50) color = 'var(--warning)';
+        else color = 'var(--danger)';
         scoreFill.style.stroke = color;
 
         // Summary text
@@ -1607,27 +1629,27 @@ Nice to Have
         let tier, tierColor, tierText, tierBg, tierMsg;
         if (score >= 75) {
             tier = 'High keyword coverage';
-            tierColor = '#0E5C4A';
-            tierText = '#0A4638';
-            tierBg = '#E6F1EC';
+            tierColor = 'var(--success)';
+            tierText = 'var(--primary-dark)';
+            tierBg = 'var(--success-light)';
             tierMsg = 'This describes recognised terms, not your suitability for the role. Check required experience and qualifications separately.';
         } else if (score >= 50) {
             tier = 'Moderate keyword coverage';
-            tierColor = '#B45309';
-            tierText = '#92400e';
-            tierBg = '#fef3c7';
+            tierColor = 'var(--warning)';
+            tierText = 'var(--warning-dark)';
+            tierBg = 'var(--warning-light)';
             tierMsg = 'This describes recognised terms, not your suitability for the role. Check required experience and qualifications separately.';
         } else if (score >= 30) {
             tier = 'Some keyword coverage';
-            tierColor = '#C2410C';
-            tierText = '#9a3412';
-            tierBg = '#fff7ed';
+            tierColor = 'var(--danger)';
+            tierText = 'var(--danger)';
+            tierBg = 'var(--danger-light)';
             tierMsg = 'This describes recognised terms, not your suitability for the role. Check required experience and qualifications separately.';
         } else {
             tier = 'Low keyword coverage';
-            tierColor = '#B91C1C';
-            tierText = '#991B1B';
-            tierBg = '#fee2e2';
+            tierColor = 'var(--danger)';
+            tierText = 'var(--danger)';
+            tierBg = 'var(--danger-light)';
             tierMsg = 'This describes recognised terms, not your suitability for the role. Check required experience and qualifications separately.';
         }
 
@@ -1637,7 +1659,7 @@ Nice to Have
         // Animate
         setTimeout(() => {
             fill.style.width = fillPercent + '%';
-            fill.style.background = `linear-gradient(90deg, ${tierColor}88, ${tierColor})`;
+            fill.style.background = tierColor;
             marker.style.left = fillPercent + '%';
             marker.style.borderColor = tierColor;
         }, 300);
@@ -1746,9 +1768,9 @@ Nice to Have
         let detailsHTML = '';
         if (checklist && checklist.length > 0) {
             const items = checklist.map(item => {
-                const icon = item.passed ? '✅' : '❌';
+                const icon = item.passed ? mark('good', '✓', 'Passed') : mark('bad', '✕', 'Not passed');
                 const detail = item.detail ? `: ${escapeHtml(item.detail)}` : '';
-                return `<div class="subscore-item"><span class="subscore-icon">${icon}</span><span class="subscore-label">${escapeHtml(item.label)}${detail}</span><span class="subscore-pts">${escapeHtml(String(item.points))} pts</span></div>`;
+                return `<div class="subscore-item">${icon}<span class="subscore-label">${escapeHtml(item.label)}${detail}</span><span class="subscore-pts">${escapeHtml(String(item.points))} pts</span></div>`;
             }).join('');
             detailsHTML = `<div class="subscore-details" style="display:none;">${items}</div>`;
         }
@@ -1767,10 +1789,10 @@ Nice to Have
         }
 
         bar.innerHTML = `
-            <div class="category-header subscore-header" style="cursor:pointer;">
+            <button type="button" class="category-header subscore-header" aria-expanded="false">
                 <span class="category-name">${label}</span>
-                <span class="category-score">${Math.round(score)}%<span class="subscore-toggle"> ▸</span></span>
-            </div>
+                <span class="category-score">${Math.round(score)}%<span class="subscore-toggle" aria-hidden="true"> ▸</span></span>
+            </button>
             <div class="bar-bg">
                 <div class="bar-fill ${barClass}" style="width: 0%"></div>
             </div>
@@ -1795,6 +1817,7 @@ Nice to Have
                 details.style.display = visible ? 'none' : 'block';
                 if (flagged) flagged.style.display = visible ? 'none' : 'block';
                 toggle.textContent = visible ? ' ▸' : ' ▾';
+                header.setAttribute('aria-expanded', String(!visible));
             }
         });
     }
@@ -1804,11 +1827,11 @@ Nice to Have
         container.innerHTML = '';
 
         const labels = {
-            technical_skills: 'Technical Skills',
-            soft_skills: 'Soft Skills',
+            technical_skills: 'Technical skills',
+            soft_skills: 'Soft skills',
             certifications: 'Certifications',
             education: 'Education',
-            action_verbs: 'Action Verbs',
+            action_verbs: 'Action verbs',
         };
 
         let hasAny = false;
@@ -1967,7 +1990,7 @@ Nice to Have
                 div.className = `ai-item ${priority}-priority`;
                 div.innerHTML = `
                     <p><span class="label">${escapeHtml(item.section)}:</span> ${escapeHtml(item.issue)}</p>
-                    <p style="margin-top: 6px; color: var(--primary);">→ ${escapeHtml(item.suggestion)}</p>
+                    <p class="advice">→ ${escapeHtml(item.suggestion)}</p>
                 `;
                 section.appendChild(div);
             });
@@ -1984,7 +2007,7 @@ Nice to Have
                 div.className = 'ai-item';
                 div.innerHTML = `
                     <p><span class="label">"${escapeHtml(item.keyword)}"</span> → Add to: ${escapeHtml(item.where_to_add)}</p>
-                    <p style="margin-top: 6px; color: var(--gray-500);">${escapeHtml(item.how_to_add)}</p>
+                    <p>${escapeHtml(item.how_to_add)}</p>
                 `;
                 section.appendChild(div);
             });
@@ -2001,7 +2024,7 @@ Nice to Have
                 div.className = 'ai-item';
                 div.innerHTML = `
                     <p><span class="label">${escapeHtml(item.section)}:</span> ${escapeHtml(item.current_issue)}</p>
-                    <p style="margin-top: 6px; color: var(--primary);">→ ${escapeHtml(item.suggested_approach)}</p>
+                    <p class="advice">→ ${escapeHtml(item.suggested_approach)}</p>
                 `;
                 section.appendChild(div);
             });
@@ -2040,11 +2063,9 @@ Nice to Have
             copyBtn.onclick = function () {
                 const text = points.map((p, i) => `${i + 1}. ${p}`).join('\n\n');
                 const fullText = 'Cover Letter Key Points (from ResumeRadar)\n' + '='.repeat(45) + '\n\n' + text;
-                navigator.clipboard.writeText(fullText).then(() => {
-                    showToast('Cover letter points copied!');
-                }).catch(() => {
-                    showToast('Could not copy. Try selecting the text manually', true);
-                });
+                ResumeRadarScan.copyText(fullText).then(copied => copied
+                    ? showToast('Cover letter points copied!')
+                    : showToast('Could not copy. Try selecting the text manually', true));
             };
         }
     }
@@ -2056,19 +2077,45 @@ Nice to Have
         const btn = document.getElementById('generateCoverLetterBtn');
         if (!btn) return;
 
+        // A letter goes with the next scan, even if it is still being written: that scan may be
+        // another job or another person's CV. It stays, with any edits, only after "Rescan my
+        // updated CV" for the same job.
+        let letterJob = '';
+        let run = 0; // goes up when a letter being written is no longer wanted
+
+        function showWriting(on) {
+            document.getElementById('coverLetterLoading').style.display = on ? 'flex' : 'none';
+            btn.disabled = on;
+            btn.querySelector('.cl-btn-text').textContent = on ? 'Writing...' : 'Write a first draft';
+        }
+
+        document.addEventListener('rr:new-scan', () => {
+            const output = document.getElementById('coverLetterOutput');
+            const hasLetter = btn.disabled || output.style.display === 'block'; // being written, or shown
+            const sameCv = rescanningSameCv;
+            rescanningSameCv = false;
+            if (sameCv && hasLetter && letterJob === lastJobText) return;
+            run += 1;
+            output.style.display = 'none';
+            document.getElementById('coverLetterBody').textContent = '';
+            document.getElementById('coverLetterError').style.display = 'none';
+            showWriting(false);
+        });
+
         btn.addEventListener('click', async () => {
             const output = document.getElementById('coverLetterOutput');
-            const loading = document.getElementById('coverLetterLoading');
             const errorDiv = document.getElementById('coverLetterError');
             const body = document.getElementById('coverLetterBody');
-            const showMessage = (message) => {
+            // isNote: about a letter that was written, so not in the error style.
+            const showMessage = (message, isNote = false) => {
+                errorDiv.className = isNote ? 'cl-note' : 'cl-error';
                 errorDiv.style.display = 'block';
                 announce(errorDiv, message);
             };
 
-            // Get CV text from last scan data, job description from form
+            // The CV and job description of the report on screen
             const resumeText = lastScanData && lastScanData.resume_text;
-            const jobDesc = document.getElementById('jobDescription') && document.getElementById('jobDescription').value.trim();
+            const jobDesc = lastJobText;
 
             if (!resumeText || !jobDesc) {
                 showMessage('Please complete a scan first so we have your CV and job description.');
@@ -2076,9 +2123,9 @@ Nice to Have
             }
 
             // Show loading, hide others
-            btn.disabled = true;
-            btn.querySelector('.cl-btn-text').textContent = 'Writing...';
-            loading.style.display = 'flex';
+            const thisRun = run += 1;
+            letterJob = jobDesc;
+            showWriting(true);
             output.style.display = 'none';
             errorDiv.style.display = 'none';
             trackEvent('cover_letter_started');
@@ -2093,6 +2140,7 @@ Nice to Have
 
                 answered = true;
                 const data = await resp.json();
+                if (thisRun !== run) return;
 
                 if (!resp.ok || data.error) {
                     // Show the server's own text: a 429 can be the daily cap or
@@ -2118,16 +2166,14 @@ Nice to Have
                 body.innerHTML = escapeHtml(data.cover_letter).replace(/\n\n/g, '</p><p>').replace(/\n/g, '<br>');
                 body.innerHTML = '<p>' + body.innerHTML + '</p>';
                 output.style.display = 'block';
-                if (data.note) showMessage(data.note);
+                if (data.note) showMessage(data.note, true);
 
                 // Copy handler
                 document.getElementById('copyCoverLetterFull').onclick = () => {
                     const text = body.innerText;
-                    navigator.clipboard.writeText(text).then(() => {
-                        showToast('Cover letter copied!');
-                    }).catch(() => {
-                        showToast('Could not copy. Try selecting the text manually', true);
-                    });
+                    ResumeRadarScan.copyText(text).then(copied => copied
+                        ? showToast('Cover letter copied!')
+                        : showToast('Could not copy. Try selecting the text manually', true));
                 };
 
                 // Download handler
@@ -2143,18 +2189,24 @@ Nice to Have
                     showToast('Cover letter downloaded!');
                 };
             } catch (err) {
+                if (thisRun !== run) return;
                 showMessage(answered
-                    ? 'Something went wrong on our side. Please try again in a moment.'
+                    ? 'The cover letter could not be written. Please try again in a moment.'
                     : 'Network error. Please check your connection and try again.');
             } finally {
-                loading.style.display = 'none';
-                btn.disabled = false;
-                btn.querySelector('.cl-btn-text').textContent = 'Write a first draft';
-                // Disabling the button dropped keyboard focus to the top of the page.
-                if (document.activeElement === document.body) btn.focus({ preventScroll: true });
+                if (thisRun === run) {
+                    showWriting(false);
+                    // Disabling the button dropped keyboard focus to the top of the page.
+                    if (document.activeElement === document.body) btn.focus({ preventScroll: true });
+                }
             }
         });
     })();
+
+    // A tick, cross or "!" with the same meaning in words for screen readers.
+    function mark(kind, symbol, meaning) {
+        return `<span class="mark mark-${kind}" aria-hidden="true">${symbol}</span><span class="sr-only">${meaning}: </span>`;
+    }
 
     function renderATSFormatting(ats) {
         const container = document.getElementById('atsFormatting');
@@ -2166,13 +2218,13 @@ Nice to Have
         contactDiv.className = 'contact-check';
         contactDiv.innerHTML = `
             <span class="contact-item ${contactInfo.email ? 'found' : 'missing'}">
-                ${contactInfo.email ? '✅' : '❌'} Email
+                ${contactInfo.email ? mark('good', '✓', 'Found') : mark('bad', '✕', 'Not found')} Email
             </span>
             <span class="contact-item ${contactInfo.phone ? 'found' : 'missing'}">
-                ${contactInfo.phone ? '✅' : '❌'} Phone
+                ${contactInfo.phone ? mark('good', '✓', 'Found') : mark('bad', '✕', 'Not found')} Phone
             </span>
             <span class="contact-item ${contactInfo.linkedin ? 'found' : 'missing'}">
-                ${contactInfo.linkedin ? '✅' : '❌'} LinkedIn
+                ${contactInfo.linkedin ? mark('good', '✓', 'Found') : mark('bad', '✕', 'Not found')} LinkedIn
             </span>
         `;
         container.appendChild(contactDiv);
@@ -2180,11 +2232,11 @@ Nice to Have
         // Issues
         if (ats.issues && ats.issues.length > 0) {
             ats.issues.forEach(issue => {
-                const icons = { critical: '🚫', warning: '⚠️', info: 'ℹ️' };
+                const icons = { critical: mark('bad', '✕', 'Problem'), warning: mark('warn', '!', 'Warning') };
                 const div = document.createElement('div');
                 div.className = `ats-issue ${issue.type}`;
                 div.innerHTML = `
-                    <span class="ats-issue-icon">${icons[issue.type] || 'ℹ️'}</span>
+                    ${icons[issue.type] || mark('good', 'i', 'Note')}
                     <div class="ats-issue-content">
                         <div class="ats-issue-title">${escapeHtml(issue.message)}</div>
                         <div class="ats-issue-detail">${escapeHtml(issue.detail)}</div>
@@ -2196,7 +2248,7 @@ Nice to Have
             const success = document.createElement('div');
             success.className = 'ats-issue success';
             success.innerHTML = `
-                <span class="ats-issue-icon">✅</span>
+                ${mark('good', '✓', 'Passed')}
                 <div class="ats-issue-content">
                     <div class="ats-issue-title">No major ATS formatting issues detected</div>
                     <div class="ats-issue-detail">Your CV structure looks good for ATS systems.</div>
@@ -2222,6 +2274,7 @@ Nice to Have
     // ============================================================
     const HISTORY_KEY = 'resumeradar_scan_history';
     const MAX_HISTORY = 20;
+    let unsavedScanId = null; // the last scan the browser would not save
 
     function saveScanToHistory(data) {
         try {
@@ -2229,8 +2282,7 @@ Nice to Have
             if (history.some(entry => entry.id === currentScanId)) return;
 
             // Label the entry with the job title: the first line of the job description.
-            const jdEl = document.getElementById('jobDescription');
-            const jdSnippet = ResumeRadarScan.jobTitle(jdEl ? jdEl.value : '');
+            const jdSnippet = ResumeRadarScan.jobTitle(lastJobText);
 
             const entry = {
                 id: currentScanId,
@@ -2248,7 +2300,8 @@ Nice to Have
             if (history.length > MAX_HISTORY) history.length = MAX_HISTORY;
             localStorage.setItem(HISTORY_KEY, JSON.stringify(history));
         } catch (e) {
-            // localStorage might be full or disabled — silently ignore
+            // localStorage is full or blocked. The history card says so if it shows.
+            unsavedScanId = currentScanId;
         }
     }
 
@@ -2279,25 +2332,27 @@ Nice to Have
         card.style.display = 'block';
 
         // --- Mini bar chart (last 10 scans, oldest to newest) ---
-        const latest = history[0];
-        const chartData = history.filter(entry => ResumeRadarScan.scoreDelta(latest, entry) !== null).slice(0, 10).reverse();
-        const maxScore = 100;
-        chart.innerHTML = `
-            <p class="history-chart-title">This job: ${escapeHtml(ResumeRadarScan.jobTitle(latest.jdSnippet))}</p>
+        // "This job" is the scan on screen, not the newest one saved: another tab may have
+        // saved a later scan, and this one may not be saved at all (#146).
+        const current = history.find(entry => entry.id === currentScanId);
+        const chartData = !current ? [] : history.slice(history.indexOf(current))
+            .filter(entry => ResumeRadarScan.scoreDelta(current, entry) !== null).slice(0, 10).reverse();
+        chart.innerHTML = !current ? (unsavedScanId !== currentScanId ? '' :
+            '<p>This scan could not be saved to your history. Clearing your history may make room for the next one.</p>') : `
+            <p class="history-chart-title">This job: ${escapeHtml(ResumeRadarScan.jobTitle(current.jdSnippet))}</p>
             ${chartData.length < 2 ? '' : `<div class="history-bars">
                 ${chartData.map((entry, i) => {
-                    const height = Math.max(4, (entry.score / maxScore) * 100);
                     let barColor = entry.score >= 75 ? 'var(--success)' : entry.score >= 50 ? 'var(--warning)' : 'var(--danger)';
                     const isLatest = i === chartData.length - 1;
                     return `
                         <div class="history-bar-wrap ${isLatest ? 'latest' : ''}" title="${entry.score}%, ${new Date(entry.date).toLocaleDateString()}">
                             <span class="history-bar-score">${entry.score}%</span>
-                            <div class="history-bar" style="height: ${height}%; background: ${barColor};"></div>
+                            <div class="history-bar" style="--score: ${Math.max(4, entry.score) / 100}; background: ${barColor};"></div>
                         </div>
                     `;
                 }).join('')}
             </div>`}
-            ${Number.isFinite(latest.score) ? _trendIndicator(chartData) : ''}
+            ${Number.isFinite(current.score) ? _trendIndicator(chartData) : ''}
         `;
 
         // --- History list (last 5) ---
@@ -2387,10 +2442,14 @@ Nice to Have
 
     // Put text into a live region a moment after it is shown, so screen readers
     // notice the change even when the region has just been unhidden.
+    // The newest text wins: without the clearTimeout, a quick failure was followed by
+    // "Generating PDF..." for a moment.
+    const announceTimers = new Map();
     function announce(region, msg) {
         if (!region) return;
         region.textContent = '';
-        setTimeout(() => { region.textContent = msg; }, 50);
+        clearTimeout(announceTimers.get(region));
+        announceTimers.set(region, setTimeout(() => { region.textContent = msg; }, 50));
     }
 
     // focusEl: the field the error is about. Without one, focus moves to the message

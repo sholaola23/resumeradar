@@ -39,6 +39,51 @@ test.describe('Scan with a CV and a job description', () => {
     await checkPage(page, 'results');
   });
 
+  test('ten past scans with a long job title fit the scan history card', async ({ page }) => {
+    await scanPasted(page);
+    // Nine more copies of the saved scan, at the widest label, then one real rescan.
+    await page.evaluate(() => {
+      const key = 'resumeradar_scan_history';
+      const [first] = JSON.parse(localStorage.getItem(key) || '[]');
+      const copies = Array.from({ length: 9 }, (_, i) => ({ ...first, id: `copy-${i}`, score: 100, jdSnippet: 'Senior '.repeat(8) }));
+      localStorage.setItem(key, JSON.stringify([first, ...copies]));
+    });
+    await scanPasted(page);
+    const card = page.locator('#scanHistoryCard');
+    await expect(card.locator('.history-bar')).toHaveCount(10);
+    // Phones show only the first and latest label, but a screen reader still gets all ten.
+    const read = await card.locator('.history-bars').ariaSnapshot();
+    expect(read.match(/\d+%/g) ?? [], 'scores a screen reader can read').toHaveLength(10);
+    const spill = await card.evaluate((el) => {
+      const edge = el.getBoundingClientRect().right;
+      return [...el.querySelectorAll('.history-bar, .history-bar-score, .history-entry')].filter((x) => x.getBoundingClientRect().right > edge).length;
+    });
+    expect(spill, 'parts of the history outside its card').toBe(0);
+    await checkPage(page, 'scan history');
+  });
+
+  test('a higher score always has a taller history bar', async ({ page }) => {
+    await scanPasted(page);
+    // Newest first, as the app saves them.
+    await page.evaluate(() => {
+      const key = 'resumeradar_scan_history';
+      const [first] = JSON.parse(localStorage.getItem(key) || '[]');
+      const scans = [95, 92, 88, 85, 80, 60, 30].map((score, i) => ({ ...first, id: `rising-${i}`, score }));
+      localStorage.setItem(key, JSON.stringify(scans));
+    });
+    // The latest scan is the best one.
+    await page.route('**/api/scan', async (route) => {
+      const response = await route.fetch();
+      await route.fulfill({ response, json: { ...(await response.json()), match_score: 98 } });
+    });
+    await scanPasted(page);
+    const bars = page.locator('#scanHistoryCard .history-bar');
+    await expect(bars).toHaveCount(8);
+    await expect(page.locator('.history-bar-wrap.latest')).toContainText('98%');
+    const heights = await bars.evaluateAll((els) => els.map((el) => el.getBoundingClientRect().height));
+    expect(heights.every((h, i) => i === 0 || h > (heights[i - 1] ?? 0)), `bar heights ${heights.map(Math.round).join(', ')}`).toBe(true);
+  });
+
   test('example report runs a scan', async ({ page }) => {
     await page.goto('/');
     await page.locator('#demoScanBtn').click();
@@ -54,6 +99,183 @@ test.describe('Scan with a CV and a job description', () => {
     await expect(page.locator('#errorMessage')).toBeVisible();
     await expect(page.locator('#results')).toBeHidden();
     await checkPage(page, 'scan error');
+  });
+});
+
+test.describe('CV file too large', () => {
+  const pdf = (size: number) => ({ name: 'big_cv.pdf', mimeType: 'application/pdf', buffer: Buffer.alloc(size, 'x') });
+  const LIMIT = 5 * 1024 * 1024;
+  const TOO_LARGE = 'Your CV is too large. Please choose a file under 5MB or paste your CV text.';
+
+  for (const [label, file, message] of [
+    ['a file over 5 MB', pdf(LIMIT + 1), TOO_LARGE],
+    ['a file of the wrong type', { ...pdf(10), name: 'cv.txt', mimeType: 'text/plain' }, 'Please upload a PDF or DOCX file.'],
+  ] as const) {
+    test(`home page: ${label} is refused and never sent`, async ({ page }) => {
+      const sent: string[] = [];
+      page.on('request', (r) => { if (r.url().endsWith('/api/scan')) sent.push(r.url()); });
+      await page.goto('/');
+      await page.locator('#jobDescription').fill(fixtures.job_description);
+      await page.locator('#resumeFile').setInputFiles(file);
+      await expect(page.locator('#uploadError')).toHaveText(message);
+      await checkPage(page, `home ${label}`);
+      await page.locator('#scanBtn').click();
+      await expect(page.locator('#uploadError')).toContainText('Please upload your CV');
+      expect(sent).toEqual([]);
+    });
+  }
+
+  test('home page: a file of exactly 5 MB gets the reason from the server', async ({ page, guard }) => {
+    guard.allowConsole.push(/status of 413/);
+    await page.goto('/');
+    await page.locator('#jobDescription').fill(fixtures.job_description);
+    await page.locator('#resumeFile').setInputFiles(pdf(LIMIT));
+    await page.locator('#scanBtn').click();
+    await expect(page.locator('#errorMessage')).toHaveText(TOO_LARGE);
+    await checkPage(page, 'home exactly 5 MB');
+  });
+
+  test('clinic page: a large file is refused beside the file box, or by the server', async ({ page, guard }) => {
+    guard.allowConsole.push(/status of 413/);
+    await page.goto('/clinic');
+    await page.locator('#clinicCode').fill(fixtures.clinic_code);
+    await page.locator('#codeBtn').click();
+    await page.locator('#jobDescription').fill(fixtures.job_description);
+    await page.locator('#resumeFile').setInputFiles(pdf(LIMIT + 1));
+    await expect(page.locator('#fileError')).toHaveText(TOO_LARGE);
+    await expect(page.locator('#resumeFile')).toHaveValue('');
+    await page.locator('#fileError').scrollIntoViewIfNeeded();
+    await checkPage(page, 'clinic file over 5 MB');
+    await page.locator('#resumeFile').setInputFiles(pdf(LIMIT));
+    await expect(page.locator('#fileError')).toBeHidden();
+    await page.locator('#scanBtn').click();
+    await expect(page.locator('#scanErrorText')).toHaveText(TOO_LARGE);
+    await expect(page.locator('#retryBtn')).toBeHidden(); // the same file can't work
+    await checkPage(page, 'clinic exactly 5 MB');
+  });
+
+  // Each kind of file the server refuses. The rest (test_too_large_requests.py)
+  // come back marked the same way. The last column makes the fake server give
+  // that answer to the next upload, as such a file is slow to make for real.
+  const REFUSED = [
+    ['too large', pdf(LIMIT), 'too large', ''],
+    ['unreadable', pdf(1000), 'PDF', ''],
+    ['of the wrong type', { ...pdf(10), name: 'cv.txt', mimeType: 'text/plain' }, 'PDF or DOCX', ''],
+    ['too complex', pdf(1000), 'more complex than we can process', 'TOO_HEAVY'],
+    ['too long', pdf(1000), 'more text than a CV usually does', 'TOO_MUCH_TEXT'],
+    ['partly unreadable', pdf(1000), 'Could not read that PDF', 'PDF_UNREADABLE'],
+    ['sent after several slow ones', pdf(1000), 'last few files took a long time', 'PAUSED'],
+  ] as const;
+  const refuseNextUpload = async (page: Page, answer: string) => {
+    if (answer) expect((await page.request.post(`/__user-check/next-upload/${answer}`)).status()).toBe(200);
+  };
+
+  for (const [label, file, message, answer] of REFUSED) {
+    test(`home page: text pasted after a file that is ${label} is what gets scanned`, async ({ page, guard }) => {
+      guard.allowConsole.push(/status of 4(00|13|29)/);
+      await refuseNextUpload(page, answer);
+      await page.goto('/');
+      await page.locator('#jobDescription').fill(fixtures.job_description);
+      await page.locator('#resumeFile').setInputFiles(file);
+      const refusal = page.locator('#uploadError:visible, #errorMessage:visible');
+      if (!(await refusal.count())) await page.locator('#scanBtn').click();
+      await expect(refusal).toContainText(message);
+      await page.locator('.tab-btn[data-tab="paste"]').click();
+      await page.locator('#resumeText').fill(fixtures.cv_text);
+      await page.locator('#scanBtn').click();
+      await expectScanResults(page);
+    });
+
+    for (const order of ['before', 'after'] as const) {
+      test(`clinic page: text pasted ${order} a file that is ${label} is what gets scanned`, async ({ page, guard }) => {
+        guard.allowConsole.push(/status of 4(00|13|29)/);
+        await refuseNextUpload(page, answer);
+        await page.goto('/clinic');
+        await page.locator('#clinicCode').fill(fixtures.clinic_code);
+        await page.locator('#codeBtn').click();
+        await page.locator('#jobDescription').fill(fixtures.job_description);
+        if (order === 'before') await page.locator('#resumeText').fill(fixtures.cv_text);
+        await page.locator('#resumeFile').setInputFiles(file);
+        await page.locator('#scanBtn').click();
+        await expect(page.locator('#scanErrorText')).toContainText(message);
+        await expect(page.locator('#resumeFile')).toHaveValue('');
+        if (order === 'after') await page.locator('#resumeText').fill(fixtures.cv_text);
+        await page.locator('#scanBtn').click();
+        await expect(page.locator('#results')).toBeVisible();
+        await expect(page.locator('#scanError')).toBeHidden();
+      });
+    }
+  }
+
+  for (const path of ['/', '/clinic']) {
+    test(`${path}: a job advert just under the limit, with line breaks, is scanned`, async ({ page }) => {
+      await page.goto(path);
+      if (path === '/clinic') {
+        await page.locator('#clinicCode').fill(fixtures.clinic_code);
+        await page.locator('#codeBtn').click();
+      } else {
+        await page.locator('.tab-btn[data-tab="paste"]').click();
+      }
+      const advert = `${fixtures.job_description}\n`.repeat(100).replace(/(.{60}) /g, '$1\n').slice(0, 19_990);
+      await page.locator('#jobDescription').fill(advert);
+      await page.locator('#resumeText').fill(fixtures.cv_text);
+      await page.locator('#scanBtn').click();
+      await expect(page.locator('#results')).toBeVisible({ timeout: 30_000 });
+    });
+  }
+
+  test('clinic page: a file that arrives while others are read is kept and sent again', async ({ page, guard }) => {
+    guard.allowConsole.push(/status of 503/);
+    await refuseNextUpload(page, 'BUSY');
+    const docx = await (await page.request.get('/__user-check/sample-cv.docx')).body();
+    await page.goto('/clinic');
+    await page.locator('#clinicCode').fill(fixtures.clinic_code);
+    await page.locator('#codeBtn').click();
+    await page.locator('#jobDescription').fill(fixtures.job_description);
+    await page.locator('#resumeFile').setInputFiles({ name: 'cv.docx', mimeType: 'application/octet-stream', buffer: docx });
+    await page.locator('#scanBtn').click();
+    await expect(page.locator('#progressText')).toContainText("You're in the queue");
+    await expect(page.locator('#resumeFile')).toHaveValue(/cv\.docx/);
+    await expect(page.locator('#results')).toBeVisible({ timeout: 30_000 }); // it waits 4 to 9 seconds
+  });
+
+  test('clinic page: whichever was added last, the file or the text, is scanned', async ({ page }) => {
+    const docx = await (await page.request.get('/__user-check/sample-cv.docx')).body();
+    const file = { name: 'cv.docx', mimeType: 'application/octet-stream', buffer: docx };
+    const weaker = 'Shop assistant. Served customers, handled cash and kept the shelves tidy for three years in a busy high street store.';
+    await page.goto('/clinic');
+    await page.locator('#clinicCode').fill(fixtures.clinic_code);
+    await page.locator('#codeBtn').click();
+    await page.locator('#jobDescription').fill(fixtures.job_description);
+    const scan = async () => {
+      const [reply] = await Promise.all([page.waitForResponse(isApi('/api/clinic/scan')), page.locator('#scanBtn').click()]);
+      await expect(page.locator('#results')).toBeVisible();
+      return (await reply.json()).resume_text as string;
+    };
+    await page.locator('#resumeFile').setInputFiles(file);
+    const fromFile = await scan();
+    expect(fromFile).not.toContain('Shop assistant');
+    await page.locator('#resumeText').fill(weaker);
+    await expect(page.locator('#resumeFile')).toHaveValue('');
+    expect(await scan()).toContain('Shop assistant');
+    await page.locator('#resumeFile').setInputFiles(file);
+    expect(await scan()).toBe(fromFile);
+    await page.locator('#againBtn').click(); // "Check another job" keeps the file
+    await page.locator('#jobDescription').fill(fixtures.job_description);
+    expect(await scan()).toBe(fromFile);
+  });
+
+  test('clinic page: a problem with the job advert keeps the chosen file', async ({ page, guard }) => {
+    guard.allowConsole.push(/status of 400/);
+    await page.goto('/clinic');
+    await page.locator('#clinicCode').fill(fixtures.clinic_code);
+    await page.locator('#codeBtn').click();
+    await page.locator('#jobDescription').evaluate((el) => el.removeAttribute('maxlength'));
+    await page.locator('#jobDescription').fill('word '.repeat(4100));
+    await page.locator('#resumeFile').setInputFiles(pdf(1000));
+    await page.locator('#scanBtn').click();
+    await expect(page.locator('#scanErrorText')).toContainText('job advert is too long');
+    await expect(page.locator('#resumeFile')).toHaveValue(/big_cv\.pdf/);
   });
 });
 
@@ -239,6 +461,7 @@ test.describe('Broken AI replies', () => {
     await page.locator('#generateCoverLetterBtn').click();
     await expect(page.locator('#coverLetterBody')).not.toBeEmpty();
     for (const said of [cv, job]) await expect(page.locator('#coverLetterError')).toHaveText(said);
+    await expect(page.locator('#coverLetterError')).toHaveClass('cl-note'); // the letter was written, so not an error
     await page.locator('#coverLetterError').scrollIntoViewIfNeeded();
     await checkPage(page, 'cover letter long CV');
   });
@@ -279,13 +502,13 @@ test.describe('Broken AI replies', () => {
       const html = { status, contentType: 'text/html', body: '<html><body>Bad gateway</body></html>' };
       await page.route('**/api/generate/cover-letter', (route) => route.fulfill(html));
       await page.locator('#generateCoverLetterBtn').click();
-      await expect(page.locator('#coverLetterError')).toHaveText('Something went wrong on our side. Please try again in a moment.');
+      await expect(page.locator('#coverLetterError')).toHaveText('The cover letter could not be written. Please try again in a moment.');
     }
     for (const status of [502, 200]) {
       const html = { status, contentType: 'text/html', body: '<html><body>Bad gateway</body></html>' };
       await page.route('**/api/scan', (route) => route.fulfill(html));
       await page.locator('#scanBtn').click();
-      await expect(page.locator('#errorMessage')).toContainText('Something went wrong on our side');
+      await expect(page.locator('#errorMessage')).toContainText('The scan could not be finished');
       await expect(page.locator('#errorMessage')).not.toContainText(/connection/i);
     }
   });
@@ -358,21 +581,15 @@ test.describe('Cover letter', () => {
     await checkPage(page, 'cover letter daily limit');
   });
 
-  test('a job description made too long after the scan gets a clear message', async ({ page, guard }) => {
-    guard.allowConsole.push(/status of 400/);
+  test('editing the job box after the scan does not change the job the letter is for', async ({ page }) => {
     await scanPasted(page);
-    await page.evaluate((text) => {
-      (document.getElementById('jobDescription') as HTMLTextAreaElement).value = text;
-    }, 'Python and SQL required. '.repeat(1000));
-    const button = page.locator('#generateCoverLetterBtn');
-    await button.scrollIntoViewIfNeeded();
+    await page.locator('#jobDescription').fill('Staff Nurse. Python and SQL required. '.repeat(1000)); // and too long to scan
     const call = page.waitForResponse(isApi('/api/generate/cover-letter'));
-    await button.click();
-    expect((await call).status()).toBe(400);
-    await expect(page.locator('#coverLetterError'))
-      .toHaveText('The job description is too long. Please paste just the job advert (up to 20,000 characters).');
-    await expect(button).toBeEnabled();
-    await checkPage(page, 'cover letter text too long');
+    await page.locator('#generateCoverLetterBtn').click();
+    const reply = await call;
+    expect(reply.request().postDataJSON().job_description).toBe(fixtures.job_description.trim());
+    expect(reply.status()).toBe(200);
+    await expect(page.locator('#coverLetterOutput')).toBeVisible();
   });
 });
 
@@ -399,6 +616,73 @@ test.describe('Report: download and email', () => {
     const path = await file.path();
     const { readFileSync } = await import('node:fs');
     expect(readFileSync(path).subarray(0, 4).toString()).toBe('%PDF');
+  });
+
+  test('download the PDF report for a very long advert with no full stops', async ({ page }) => {
+    const skills = 'Python AWS Docker Kubernetes SQL Terraform Ansible Jenkins Java React Angular PostgreSQL MongoDB Redis Kafka Spark Hadoop Tableau Excel Salesforce Azure Linux Git Agile Scrum Jira'.split(' ');
+    const advert = 'Required: ' + Array.from({ length: 520 }, (_, i) => `experience of ${skills[i % skills.length]} in a busy team,`).join(' ');
+    await scanPasted(page, advert.slice(0, 20_000));
+    const download = page.waitForEvent('download');
+    await page.locator('#downloadReportBtn').click();
+    expect((await download).suggestedFilename()).toMatch(/\.pdf$/);
+  });
+
+  test('a wrong address shows its error by the field, or in front of the email dialog', async ({ page, guard }) => {
+    guard.allowConsole.push(/status of 400/);
+    await scanPasted(page);
+    await page.locator('#emailReportBtn').click();
+    const input = page.locator('#emailInput');
+    await input.fill('not-an-address');
+    await page.locator('#sendEmailBtn').click();
+    await expect(page.getByRole('alert').filter({ hasText: 'Please provide a valid email address.' })).toBeVisible();
+    await expect(input).toHaveAttribute('aria-invalid', 'true');
+    await expect(input).toHaveAccessibleDescription('Please provide a valid email address.');
+    await expect(input).toBeFocused();
+    await checkPage(page, 'email dialog error');
+    // Typing clears it. An address only the server refuses gets the toast.
+    await input.fill('jordan@example');
+    await expect(page.locator('#emailError')).toBeEmpty();
+    await expect(input).not.toHaveAttribute('aria-invalid');
+    await page.locator('#sendEmailBtn').click();
+    await expect(page.locator('#toast')).toBeVisible();
+    const inFront = await page.locator('#toast').evaluate((toast) => {
+      const box = toast.getBoundingClientRect();
+      return toast.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
+    });
+    expect(inFront, 'the error is in front of the dialog').toBe(true);
+  });
+
+  test('email dialog fits above the keyboard, also with page zoom', async ({ page }) => {
+    // iPhone Safari with Page Zoom at 200% and the keyboard open: a 195px page,
+    // a short visible area as wide as the page, and a scale of 2.
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await page.addInitScript(() => {
+      const fake = Object.assign(new EventTarget(), { width: 195, height: 215, offsetTop: 0, scale: 2 });
+      Object.defineProperty(window, 'visualViewport', { value: fake });
+    });
+    await scanPasted(page);
+    await page.setViewportSize({ width: 195, height: 380 });
+    await page.locator('#emailReportBtn').click();
+    await page.locator('#emailInput').focus();
+    await page.evaluate(() => window.visualViewport!.dispatchEvent(new Event('resize')));
+    for (const id of ['#cancelModal', '#sendEmailBtn', '#emailInput']) {
+      const box = await page.locator(id).boundingBox();
+      expect(box!.y, `${id} top`).toBeGreaterThanOrEqual(0);
+      expect(box!.y + box!.height, `${id} bottom, above the keyboard`).toBeLessThanOrEqual(215);
+    }
+    const covered = await page.locator('#emailInput').evaluate((el) => {
+      const box = el.getBoundingClientRect();
+      return document.elementFromPoint(box.x + 20, box.bottom - 4) !== el;
+    });
+    expect(covered, 'the buttons cover the email field').toBe(false);
+
+    // The keyboard stays open after a wrong address, so its error must fit too.
+    await page.locator('#sendEmailBtn').click();
+    await expect(page.locator('#emailError')).toHaveText(/valid email/);
+    const error = (await page.locator('#emailError').boundingBox())!;
+    const buttons = (await page.locator('#emailFormStep .modal-actions').boundingBox())!;
+    expect(error.y, 'error top').toBeGreaterThanOrEqual(0);
+    expect(error.y + error.height, 'error bottom, above the pinned buttons').toBeLessThanOrEqual(buttons.y + 1);
   });
 
   test('email the report: confirm email, press confirm, report arrives', async ({ page, context }) => {
@@ -472,6 +756,8 @@ test.describe('Share link', () => {
     await scanPasted(page);
     const button = page.locator('[data-share-job]');
     await button.scrollIntoViewIfNeeded();
+    // Already there while empty, so a screen reader reads the message when it arrives.
+    await expect(page.locator('#shareCard').getByRole('status')).toHaveCount(1);
     await button.click();
     await expect(page.locator('#shareCard [data-share-status]')).not.toBeEmpty();
     const link = await page.evaluate(() => navigator.clipboard.readText());
@@ -813,20 +1099,20 @@ test.describe('Clinic mode', () => {
       await page.goto('/clinic');
       await page.locator('#clinicCode').fill(fixtures.clinic_code);
       await page.locator('#codeBtn').click();
-      await expect(page.locator('#codeError')).toHaveText('Something went wrong. Please try again.');
+      await expect(page.locator('#codeError')).toHaveText('Your code could not be checked. Please try again.');
       await page.unroute('**/api/clinic/enter');
       await enterClinic(page);
       await page.locator('#jobDescription').fill(fixtures.job_description);
       await page.locator('#resumeText').fill(fixtures.cv_text);
       await page.route('**/api/clinic/scan', (route) => route.fulfill(html));
       await page.locator('#scanBtn').click();
-      await expect(page.locator('#scanErrorText')).toHaveText('Something went wrong. Please try again.');
+      await expect(page.locator('#scanErrorText')).toHaveText('Your CV could not be checked. Please try again.');
       await page.unroute('**/api/clinic/scan');
       await page.locator('#retryBtn').click();
       await expect(page.locator('#rewriteBtn')).toBeVisible();
       await page.route('**/api/clinic/rewrite', (route) => route.fulfill(html));
       await page.locator('#rewriteBtn').click();
-      await expect(page.locator('#rewriteStatus')).toHaveText('That did not work. Please try again.');
+      await expect(page.locator('#rewriteStatus')).toHaveText('The Canva-ready version could not be made. Please try again.');
       await page.unroute('**/api/clinic/rewrite');
     }
   });

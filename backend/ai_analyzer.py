@@ -44,6 +44,8 @@ NO_THINKING = {"thinking": {"type": "disabled"}}
 # v2: trustworthy score (PR 90); v3: "not required" terms left out; v4: prompt items kept short
 # v5: only checked replies are stored (#143), so a badly shaped v4 answer is never reused
 SCAN_CACHE_TOOL = "scan_suggestions:v5"
+# The same for cover letters. v2: the letter is checked and says what was left out.
+LETTER_CACHE_TOOL = "cover_letter:v2"
 # Set on a writing tool's result when it came from the 1-hour cache, so the
 # route can hand back the visitor's daily go (no Claude call was made). The
 # route removes it before replying.
@@ -453,7 +455,7 @@ def generate_cover_letter(resume_text, job_description):
     ai_metrics.record_request(tool)
 
     # Check cache first
-    cached = ai_cache.cache_get(tool, resume_text, job_description)
+    cached = ai_cache.cache_get(LETTER_CACHE_TOOL, resume_text, job_description)
     if cached is not None:
         ai_metrics.record_cache_hit(tool)
         cached[FROM_CACHE] = True
@@ -530,7 +532,7 @@ Write the cover letter body now:"""
         if any(notes):
             result["note"] = " ".join(filter(None, notes))
         if whole:
-            ai_cache.cache_set(tool, result, resume_text, job_description)
+            ai_cache.cache_set(LETTER_CACHE_TOOL, result, resume_text, job_description)
 
         return result
 

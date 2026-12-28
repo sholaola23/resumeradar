@@ -556,6 +556,14 @@ class PaidUnusableReplyTests(Base):
                 app_module._ai_tool_response({'error': 'Claude is down'}, use='go')
                 release.assert_called_once_with('go')
 
+    def test_a_letter_saved_before_the_release_is_not_shown(self):
+        """Letters saved under the old name were never checked (#143)."""
+        old = {'cover_letter': '{"cover_letter": "I am'}
+        with patch.object(ai_cache, 'cache_get', side_effect=lambda tool, *_: old if tool == 'cover_letter' else None):
+            result = self.ask('generate_cover_letter', FAKES['cover_letter'])
+        self.assertNotIn(old['cover_letter'], result['cover_letter'])
+        self.assertEqual(self.cached[-1][0], ai_analyzer.LETTER_CACHE_TOOL)
+
     def test_a_failed_call_counts_as_it_does_for_a_scan(self):
         """A timeout may still be billed, so it keeps the go. A call Claude turned away gives it back."""
         import app as app_module
