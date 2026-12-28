@@ -308,9 +308,14 @@ test.describe('CV file changed after it was chosen', () => {
     await page.locator('#resumeFile').setInputFiles(file);
     return cv;
   };
-  const scan = async (page: Page) => {
-    await page.locator('#scanBtn').click();
-    await expect(page.locator('#results')).toBeVisible({ timeout: 30_000 });
+  // Waits for the reply, as an earlier scan's results can still be showing. The home page moves
+  // focus to the score just after, which would take it from whatever the test checks next.
+  const scan = async (page: Page, path: string) => {
+    const api = path === '/' ? '/api/scan' : '/api/clinic/scan';
+    const [reply] = await Promise.all([page.waitForResponse(isApi(api)), page.locator('#scanBtn').click()]);
+    expect(reply.status()).toBe(200);
+    if (path === '/') await expectScanResults(page);
+    else await expect(page.locator('#results')).toBeVisible();
   };
 
   for (const { path, api, error, other, offline } of PAGES) {
@@ -318,7 +323,7 @@ test.describe('CV file changed after it was chosen', () => {
       guard.allowConsole.push(NOT_SENT);
       const file = info.outputPath('my_cv.docx');
       const cv = await openWithFile(page, path, file);
-      await scan(page);
+      await scan(page, path);
       save(file, cv);
       await page.locator('#scanBtn').click();
       await expect(page.locator(error)).toHaveText(FILE_CHANGED);
@@ -330,7 +335,7 @@ test.describe('CV file changed after it was chosen', () => {
       await page.locator(error).scrollIntoViewIfNeeded();
       await checkPage(page, `file changed ${path}`);
       await page.locator('#resumeFile').setInputFiles(file);
-      await scan(page);
+      await scan(page, path);
       await expect(page.locator(error)).toBeHidden();
     });
 
@@ -347,7 +352,7 @@ test.describe('CV file changed after it was chosen', () => {
         await expect(page.locator(error)).toHaveText(FILE_CHANGED);
         if (path === '/') await page.locator('.tab-btn[data-tab="paste"]').click();
         await page.locator('#resumeText').fill(fixtures.cv_text);
-        await scan(page);
+        await scan(page, path);
       });
     }
 
@@ -360,7 +365,7 @@ test.describe('CV file changed after it was chosen', () => {
       await expect(page.locator(path === '/' ? '#errorMessage' : '#scanErrorText')).toContainText(offline);
       await expect(page.locator('#resumeFile')).toHaveValue(/my_cv\.docx/);
       await page.unroute(`**${api}`);
-      await scan(page);
+      await scan(page, path);
       // Offline, the connection comes first even if the file can't be read.
       save(file, cv);
       await context.setOffline(true);
