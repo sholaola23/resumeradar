@@ -311,6 +311,15 @@ test.describe('Report: download and email', () => {
     expect(readFileSync(path).subarray(0, 4).toString()).toBe('%PDF');
   });
 
+  test('download the PDF report for a very long advert with no full stops', async ({ page }) => {
+    const skills = 'Python AWS Docker Kubernetes SQL Terraform Ansible Jenkins Java React Angular PostgreSQL MongoDB Redis Kafka Spark Hadoop Tableau Excel Salesforce Azure Linux Git Agile Scrum Jira'.split(' ');
+    const advert = 'Required: ' + Array.from({ length: 520 }, (_, i) => `experience of ${skills[i % skills.length]} in a busy team,`).join(' ');
+    await scanPasted(page, advert.slice(0, 20_000));
+    const download = page.waitForEvent('download');
+    await page.locator('#downloadReportBtn').click();
+    expect((await download).suggestedFilename()).toMatch(/\.pdf$/);
+  });
+
   test('a wrong address shows its error by the field, or in front of the email dialog', async ({ page, guard }) => {
     guard.allowConsole.push(/status of 400/);
     await scanPasted(page);

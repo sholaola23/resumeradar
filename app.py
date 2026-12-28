@@ -22,10 +22,13 @@ from flask import Flask, request, jsonify, render_template, send_from_directory,
 from flask_cors import CORS
 from flask_limiter import Limiter
 from dotenv import load_dotenv
+from werkzeug.exceptions import RequestEntityTooLarge
+from werkzeug.formparser import FormDataParser
 from werkzeug.middleware.proxy_fix import ProxyFix
 
 from backend import log_safe
 from backend.resume_parser import parse_resume
+from backend.upload_reader import read_upload
 from backend.fix_ranker import rank_fixes
 from backend.transferable_skills import find_bridges
 from backend.keyword_engine import extract_keywords_from_text, calculate_match, analyze_ats_formatting, calculate_recruiter_tips_score, analyze_requirements, locate_job_terms, keyword_display_map, explain_match
@@ -38,8 +41,8 @@ from backend.role_content import ROLE_CONTENT
 from backend.site_copy import STRAPLINE, PRIVACY_LINE
 from backend.cv_pdf_generator import generate_cv_pdf
 from backend.cv_docx_generator import generate_cv_docx
-import stripe
 from backend.stripe_utils import (
+    load_stripe,
     create_checkout_session, verify_checkout_payment, verify_webhook_signature,
     create_bundle_checkout_session, verify_bundle_payment,
 )
@@ -63,13 +66,35 @@ from backend import clinic
 # Load environment variables (override=True ensures .env values take priority)
 load_dotenv(override=True)
 
+class _FormParser(FormDataParser):
+    """Holds every kind of form to the same number of fields."""
+
+    def _parse_urlencoded(self, stream, *args):
+        body = stream.read()
+        if body.count(b'&') >= self.max_form_parts:
+            raise RequestEntityTooLarge()
+        return super()._parse_urlencoded(io.BytesIO(body), *args)
+
+
 class _Request(Flask.request_class):
     """Uploads stay in memory on every route, so no CV can be left on disk if
     the process dies. Werkzeug's default spills an upload over 500 KB to a
     temporary file; MAX_CONTENT_LENGTH (5 MB) bounds the memory this uses."""
 
+    form_data_parser_class = _FormParser
+
     def _get_file_stream(self, total_content_length, content_type, filename=None, content_length=None):
         return io.BytesIO()
+
+    @property
+    def max_content_length(self):
+        """Only a file upload may use the full 5 MB. Everything else a page
+        sends is text: the longest CV and job description we accept come to
+        0.3 MB at most."""
+        limit = super().max_content_length
+        if self.mimetype == 'multipart/form-data':
+            return limit
+        return min(limit, MAX_TEXT_BODY_LENGTH)
 
 
 # Initialize Flask app
@@ -206,6 +231,8 @@ limiter = Limiter(
     # Redis blip must degrade rate limiting, not 500 every limited route
     swallow_errors=True,
     in_memory_fallback_enabled=True,
+    # A Redis that stops answering must not hold requests, or the upload queue.
+    storage_options={'socket_timeout': 2.0, 'socket_connect_timeout': 2.0},
 )
 
 # Exempt static assets from rate limiting — they'd burn through global limits during spikes
@@ -216,6 +243,7 @@ def _exempt_static():
 # File upload configuration
 ALLOWED_EXTENSIONS = {'pdf', 'docx'}
 MAX_CONTENT_LENGTH = 5 * 1024 * 1024  # 5MB max file size
+MAX_TEXT_BODY_LENGTH = 600_000  # any body that is not a file upload
 
 app.config['MAX_CONTENT_LENGTH'] = MAX_CONTENT_LENGTH
 
@@ -356,13 +384,43 @@ def allowed_file(filename):
     return '.' in filename and filename.rsplit('.', 1)[1].lower() in ALLOWED_EXTENSIONS
 
 
-def _parse_upload(resume_file):
+# Everyone's uploads share one queue, so a visitor may only use so much of its
+# processor time in 5 minutes. The first part of every file is free. That covers
+# an ordinary CV, so people who share an address don't use up each other's.
+# Counted in the rate limiter's own storage. If that is down nobody is paused.
+READING_SECONDS_ALLOWED = 6
+READING_WINDOW_SECONDS = 300
+FREE_SECONDS_PER_FILE = 0.3
+
+
+def _count_reading_time(visitor, seconds, give_back=False):
+    """Count a file's processor time against its sender, or take that back."""
+    used = round((seconds - FREE_SECONDS_PER_FILE) * 1000)
+    if used > 0 and limiter.enabled:
+        try:
+            limiter.storage.incr(f'reading-time:{visitor}', READING_WINDOW_SECONDS,
+                                 amount=-used if give_back else used)
+        except Exception as e:
+            print(f"Reading time not counted: {log_safe.describe(e)}")
+
+
+def _parse_upload(resume_file, visitor, **options):
     """Read an uploaded CV that allowed_file() has accepted. Every upload route
-    uses this. The file is only ever in memory, and is dropped as soon as it is
-    read, not when the request ends."""
+    uses this, so each file is read under upload_reader's memory and time limits.
+    The file is only ever in memory, and is dropped as soon as it is read, not
+    when the request ends."""
     file_type = resume_file.filename.rsplit('.', 1)[1].lower()
+
+    def paused():
+        try:
+            return limiter.enabled and limiter.storage.get(f'reading-time:{visitor}') >= READING_SECONDS_ALLOWED * 1000
+        except Exception:
+            return False
+
     try:
-        return parse_resume(file_path=resume_file.stream, file_type=file_type)
+        result = read_upload(resume_file.stream.getvalue(), file_type, paused=paused, **options)
+        _count_reading_time(visitor, result.get('seconds', 0))
+        return result
     finally:
         resume_file.close()
 
@@ -666,14 +724,14 @@ def scan_resume():
         if resume_file and resume_file.filename:
             if not allowed_file(resume_file.filename):
                 return jsonify({"error": "Please upload a PDF or DOCX file."}), 400
-            parse_result = _parse_upload(resume_file)
+            parse_result = _parse_upload(resume_file, _client_ip())
         elif resume_text:
             parse_result = parse_resume(pasted_text=resume_text)
         else:
             return jsonify({"error": "Please upload your CV or paste your CV text."}), 400
 
         if parse_result["error"]:
-            return jsonify({"error": parse_result["error"]}), 400
+            return jsonify({"error": parse_result["error"]}), parse_result.get("status", 400)
 
         extracted_resume_text = parse_result["text"]
 
@@ -754,6 +812,8 @@ def scan_resume():
         # Lets /api/email-report and /api/download-report prove this result
         # came from us. Covers report fields only; stores nothing.
         response[report_signing.SIGNATURE_FIELD] = report_signing.sign(response)
+        # What the page sends back for a report. The rest can be far larger.
+        response["report_fields"] = [*report_signing.SIGNED_FIELDS, report_signing.SIGNATURE_FIELD]
 
         return jsonify(response)
 
@@ -839,6 +899,8 @@ def generate_cover_letter_endpoint():
 
         return _ai_tool_response(generate_cover_letter(resume_text, job_description), use)
 
+    except RequestEntityTooLarge:
+        return jsonify({"error": JOB_DESCRIPTION_TOO_LONG_MESSAGE}), 400
     except Exception as e:
         print(f"Cover letter endpoint error: {log_safe.describe(e)}")
         return jsonify({"error": "Something went wrong. Please try again."}), 500
@@ -1668,10 +1730,10 @@ def build_generate_from_upload():
         if not allowed_file(resume_file.filename):
             return jsonify({"error": "Please upload a PDF or DOCX file."}), 400
 
-        parse_result = _parse_upload(resume_file)
+        parse_result = _parse_upload(resume_file, _client_ip())
 
         if parse_result.get("error"):
-            return jsonify({"error": parse_result["error"]}), 400
+            return jsonify({"error": parse_result["error"]}), parse_result.get("status", 400)
 
         resume_text = parse_result.get("text", "")
         if not resume_text or len(resume_text.strip()) < 50:
@@ -2611,7 +2673,7 @@ def free_download_nigeria():
         # Layer 3: Verify Stripe session — unpaid + token matches metadata
         # Done BEFORE consuming nonce so transient Stripe failures allow retry
         try:
-            session = stripe.checkout.Session.retrieve(session_id)
+            session = load_stripe().checkout.Session.retrieve(session_id)
         except Exception:
             return jsonify({"error": "Could not verify checkout session."}), 400
 
@@ -3622,15 +3684,21 @@ def clinic_scan():
         if resume_file and resume_file.filename:
             if not allowed_file(resume_file.filename):
                 return _clinic_json({"error": "Please upload a PDF or DOCX file."}, 400)
-            parse_result = _parse_upload(resume_file)
+            if clinic.ai_slots_full():   # don't read a file only to turn it away
+                return _clinic_json({"error": CLINIC_BUSY_MESSAGE, "busy": True}, 503)
+            # A whole room uploads at once, and the page queues by itself, so
+            # don't hold the public site's threads while waiting.
+            parse_result = _parse_upload(resume_file, clinic.reading_visitor(device), wait=1)
         elif resume_text:
             if len(resume_text) > MAX_RESUME_CHARS:
                 return _clinic_json({"error": f"Your CV text is too long (up to {MAX_RESUME_CHARS:,} characters)."}, 400)
             parse_result = parse_resume(pasted_text=resume_text)
         else:
             return _clinic_json({"error": "Please paste your CV or choose a file."}, 400)
+        if parse_result.get("status") == 503:   # the page waits and tries again by itself
+            return _clinic_json({"error": CLINIC_BUSY_MESSAGE, "busy": True}, 503)
         if parse_result["error"]:
-            return _clinic_json({"error": parse_result["error"]}, 400)
+            return _clinic_json({"error": parse_result["error"]}, parse_result.get("status", 400))
         # Contact details are removed before anything else sees the text, but
         # the formatting check (local, rule-based) reads the original, so it
         # doesn't tell people to add details they had.
@@ -3655,6 +3723,8 @@ def clinic_scan():
         with clinic.ai_slot() as slot:
             if not slot.ok:
                 clinic.give_back(use)
+                # The page sends the same file again, so it only counts once.
+                _count_reading_time(clinic.reading_visitor(device), parse_result.get("seconds", 0), give_back=True)
                 return _clinic_json({"error": CLINIC_BUSY_MESSAGE, "busy": True}, 503)
             ai = get_ai_suggestions(cv_text, job_description, match_results, clinic=True, role=role)
         if ai.pop("unbilled", False):
@@ -3716,6 +3786,8 @@ def clinic_rewrite():
             # Paid for but unusable: keep the go and count it per IP too.
             return _clinic_json(result, 500)
         return _clinic_json(result)
+    except RequestEntityTooLarge:
+        return _clinic_json({"error": "Please paste the full job advert."}, 400)
     except Exception as e:
         print(f"Clinic rewrite error: {log_safe.describe(e)}")
         return _clinic_json({"error": "Something went wrong. Please try again."}, 500)
