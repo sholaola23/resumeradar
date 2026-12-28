@@ -169,12 +169,26 @@ def _no_em_dashes(value):
 def _found_in_unread_cv(unread, keyword_results):
     """A prompt line naming the job's terms that our keyword check found only
     in the part of the CV Claude was not sent."""
-    matched = {word for words in (keyword_results.get("matched_keywords") or {}).values() for word in words}
-    terms = [display_keyword(term) for term in sorted(matched & unread.terms)]
+    if not unread.cut:
+        return ""
+    matched = keyword_results.get("matched_keywords") or {}
+    terms = [display_keyword(term) for term in sorted(
+        {term for kind in ("technical_skills", "soft_skills", "certifications", "education")
+         for term in matched.get(kind) or [] if unread.has(kind, term)})]
     if not terms:
         return ""
     return (f"\nALREADY IN THE CV, in the part you have not been sent: {', '.join(ai_input.first(terms, _PROMPT_UNREAD_TERMS))}. "
             "Do not call these missing or suggest adding them.")
+
+
+def _claims(item):
+    """The texts of one piece of advice, each checked alone so that words from
+    two fields can't read as one name. "Education" and "None listed" also need
+    reading together."""
+    if not isinstance(item, dict):
+        return [item]
+    section, *rest = item.values()
+    return [text for value in rest for text in (value, f"{section}: {value}")]
 
 
 def _drop_untrue_advice(found, unread):
@@ -189,8 +203,7 @@ def _drop_untrue_advice(found, unread):
                                     if not unread.names(item["keyword"]) and not unread.contradicts(item["how_to_add"])]
     for field, items in found.items():
         if isinstance(items, list) and field != "keyword_suggestions":
-            found[field] = [item for item in items if not unread.contradicts(
-                " ".join(item.values()) if isinstance(item, dict) else item)]
+            found[field] = [item for item in items if not any(map(unread.contradicts, _claims(item)))]
     return [field for field in had if not found[field]]
 
 
@@ -590,7 +603,6 @@ Write the cover letter body now:"""
         cover_letter, whole = ai_reply.read_text(message)
 
         cover_letter = _no_em_dashes(_letter_body(cover_letter))
-        # Claude can't know what the candidate lacks when it did not see the whole CV.
         unread_cv = ai_claims.UnreadCV(sent.cv_read, sent.cv_unread)
         cover_letter, taken_out = ai_claims.without(cover_letter, unread_cv.disowns)
 
@@ -598,12 +610,11 @@ Write the cover letter body now:"""
             ai_metrics.record_error(tool)
             return {"error": "Could not generate cover letter. Please try again.", BILLED: True}
 
-        notes = [sent.note("Add anything important that the letter leaves out.")]
+        notes = [sent.note("Check the letter against your full CV before you send it, and add anything important it leaves out.")]
         if not whole:
             notes.insert(0, "This draft was cut short, so its ending is missing. Finish it yourself or write a new one.")
         if taken_out:
-            notes.append("We took out what it said you lack, because the AI had not read all of your CV. "
-                         "Check that the letter still reads well.")
+            notes.append("We took out wording that said you lack something your CV has, so check that the letter still reads well.")
         result = {"cover_letter": cover_letter}
         if any(notes):
             result["note"] = " ".join(filter(None, notes))

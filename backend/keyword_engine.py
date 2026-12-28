@@ -988,6 +988,32 @@ def _lower_in_step(text):
     return lower
 
 
+def _cv_texts(text):
+    """(as written, small letters) of a CV, both with denied skills blanked."""
+    lower = _positive_evidence(_lower_in_step(text))
+    if len(text) == len(lower):
+        # Blank the same denied stretches in the cased copy, so "no
+        # experience with Sage 50" does not count for case-sensitive terms.
+        text = "".join(" " if low == " " and not orig.isspace() else orig
+                       for orig, low in zip(text, lower))
+    return text, lower
+
+
+class CVTerms:
+    """Looks single terms up in a CV, with the same rules as
+    extract_keywords_from_text. Reading a long CV for every term we know takes
+    about a tenth of a second, so this is for when only a few matter."""
+
+    def __init__(self, text):
+        self._original, self._lower = _cv_texts(text)
+
+    def has(self, category, term):
+        if category == "education":
+            same = set().union({term}, *(group for group in EDUCATION_EQUIVALENCES if term in group))
+            return any(_education_in_text(word, self._lower) for word in same)
+        return bool(_term_spans(term, category, self._lower, self._original, strict=False))
+
+
 def _extract(text, *, strict=False):
     """Keywords found in `text`, plus how and where each was found.
 
@@ -999,15 +1025,7 @@ def _extract(text, *, strict=False):
         # Headings such as "Helpful but not essential" are read as written.
         as_written = _strip_jd_boilerplate(text)
         text = _job_requirement_text(text)
-    original = text  # case kept for case-sensitive terms
-    lower = _lower_in_step(text)
-    if not strict:
-        lower = _positive_evidence(lower)
-        if len(original) == len(lower):
-            # Blank the same denied stretches in the cased copy, so "no
-            # experience with Sage 50" does not count for case-sensitive terms.
-            original = "".join(" " if low == " " and not orig.isspace() else orig
-                               for orig, low in zip(original, lower))
+    original, lower = (text, _lower_in_step(text)) if strict else _cv_texts(text)
 
     found = {
         "technical_skills": set(),

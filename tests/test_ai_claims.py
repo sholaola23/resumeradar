@@ -16,12 +16,12 @@ from test_ai_cache_separation import MemoryCache
 from test_ai_reply import FAKES, SCAN, Base, message, strings
 
 from backend import ai_analyzer, ai_budget, ai_cache, ai_claims, ai_input
-from backend.keyword_engine import calculate_match, extract_keywords_from_text
+from backend.keyword_engine import _VOCABULARY, CVTerms, calculate_match, extract_keywords_from_text
 
 READ = ('Sam Sample\nLeeds\nPROFILE\nData analyst.\nEXPERIENCE\nAnalyst, Sample Retail, 2021 to 2026\n'
         + '- Wrote SQL and Python reports for fourteen store managers.\n' * 110)
 UNREAD = ('Tracked web events with Snowplow for the marketing team.\nEDUCATION\nBSc Mathematics, Example University, 2019\n'
-          'CERTIFICATIONS\nTableau Desktop Specialist, 2024\nTOOLS\nK8s, stakeholder management\n')
+          'CERTIFICATIONS\nTableau Desktop Specialist, 2024\nTOOLS\nK8s, stakeholder management, leadership, teamwork, collaboration\n')
 CV = READ + UNREAD
 JOB = ('Data analyst. You must have SQL, Python, Tableau, Kubernetes and Snowflake, a degree, and stakeholder management. '
        'You will report to the head of data in Leeds.')
@@ -36,24 +36,41 @@ LIVE_LETTER = (
 UNTRUE_ADVICE = (
     'Tableau is not mentioned in the CV.', 'There\u2019s no evidence of Tableau.', 'Tableau isn\u2019t shown anywhere.',
     'Add Tableau to your Skills section.', 'If you have used Tableau, say so.', 'You lack Kubernetes experience.',
-    'The CV is missing stakeholder management.', 'No education section is listed.', 'Your degree is not stated.',
+    'No education section is listed.', 'Your degree is not stated.',
     'Snowplow is absent.', 'Strong SQL, but no Tableau or Snowflake.', 'Learn Tableau before you apply.',
     'Certifications: none listed.', 'I cannot see any Tableau experience.', 'There is little evidence of Tableau.',
     'The CV fails to show Tableau.', 'Mention Tableau in your profile.', 'A Bachelor\u2019s is not mentioned.',
-    'No Example University course is shown.')
+    'No Example University course is shown.',
+    # From QA of PR 195.
+    'No Snowplow experience is shown.', 'The job needs Tableau, which the CV leaves out.',
+    'The job asks for Tableau but the CV only covers Power BI.', 'Your background is in Power BI rather than Tableau.',
+    'Consider getting a Tableau certification.', 'You would benefit from gaining Tableau experience.')
 TRUE_ADVICE = (
     'Snowflake is not mentioned in the CV.', 'Add Snowflake if you have used it.', 'Add a number to your store reports bullet.',
     'SQL is not mentioned in your profile.', 'Your profile lacks a clear target role.', 'Strong SQL and Python work.',
     'Include how many reports you wrote.', 'Move your Tableau certificate nearer the top.',
-    'Add Snowflake to your Skills section.', 'Your Projects are not dated.')
+    'Add Snowflake to your Skills section.', 'Your Projects are not dated.',
+    # Nothing here says the CV lacks what is in the unread part. The first two are from QA of PR 195.
+    'Include one example of leadership with a measurable result.',
+    "Mention your experience aligning finance on a single definition of 'a sale', which shows the stakeholder collaboration this role needs.",
+    'Your bullets show teamwork but not the result; add an outcome.', 'Highlight your Tableau certificate near the top.',
+    'Mention your degree in your profile if the job asks for one.', 'Your Tableau bullet has no number.',
+    'Include the time saved by your stock checks to a more exact degree.', 'No numbers back up the Tableau work.',
+    'Do not repeat Tableau in every bullet.', "Don't repeat Tableau in every bullet.", 'There is no need to repeat Tableau.')
+# What the check leaves alone on purpose: soft skills, years and general experience.
+NOT_COVERED = (
+    'The CV is missing stakeholder management.', 'The CV shows only seven years of experience, and the job asks for ten.',
+    'There is no evidence that you have managed people.')
 DENIALS = (
-    "I don't know Tableau or Snowflake yet.", 'I do not have direct experience of Snowflake.', "I haven\u2019t used Snowflake.",
-    'I have not yet worked with dbt.', "I've never used Looker.", 'I have yet to use Snowflake.',
-    "I'm not certified in Snowflake.", 'I am new to Snowflake.', 'I lack Snowflake experience.', "Snowflake is new to me.",
-    'While I have no commercial Snowflake experience, I learn fast.', "I'm still learning Snowflake.",
-    "My CV doesn't mention Snowflake.", 'Tableau is not a tool I use every day.', 'Although I have limited knowledge of dbt, I am keen.',
+    "I don't know Tableau or Snowflake yet.", 'I do not have direct experience of Tableau.', "I haven\u2019t used Tableau.",
+    'I have not yet worked with Kubernetes.', "I've never used Snowplow.", 'I have yet to use Tableau.',
+    "I'm not certified in Tableau.", 'I am new to Tableau.', 'I lack Tableau experience.', "Tableau is new to me.",
+    'While I have no commercial Tableau experience, I learn fast.', "I'm still learning Tableau.",
+    "My CV doesn't mention Tableau.", 'Tableau is not a tool I use every day.', 'Although I have limited knowledge of Kubernetes, I am keen.',
     'My experience with Tableau is limited.', 'I cannot claim Tableau experience.', 'I have only basic Tableau skills.',
-    "Snowflake isn't yet part of my toolkit.")
+    "Tableau isn't yet part of my toolkit.",
+    # From QA of PR 195.
+    'My background is in Power BI rather than Tableau.', 'I would need to get up to speed on Tableau.', 'I do not have a degree.', 'I have not been certified in Tableau.', 'I have not formally studied mathematics.')
 NOT_DENIALS = (
     'I have never missed a deadline.', "I don't just build dashboards, I get them used.", 'I have no doubt I can help.',
     'I trained 25 colleagues with no SQL background.', 'I cut reporting time without losing accuracy.',
@@ -62,7 +79,14 @@ NOT_DENIALS = (
     'I have never worked on a project that missed its deadline.', 'I have never used an excuse.', "I don't know everyone in the trade yet.",
     'I have not worked in isolation: I led a team of 12 and cut costs by 30%.',
     'As your next Operations Manager, I would cut waste without cutting service.',
-    'I bring stakeholder management without the drama.')
+    'I bring stakeholder management without the drama.',
+    # True, and nothing in the unread part says otherwise.
+    "I don't know Snowflake yet.",
+    # From QA of PR 195: the skill is only named, or someone else lacks it.
+    'I cut the backlog by 40% without adding staff, using Kubernetes planning.', 'My team had no Tableau training, so I ran weekly sessions.',
+    'I trained colleagues who had not used Tableau.', "I don't just use Tableau, I teach it.",
+    'I do not rely on Tableau alone.', 'I have no trouble moving between Tableau and SQL.', "I'm not new to Tableau.",
+    'My background is not only in Tableau but in SQL.')
 
 
 class WordCheckTests(unittest.TestCase):
@@ -72,7 +96,7 @@ class WordCheckTests(unittest.TestCase):
     def test_advice(self):
         for text in UNTRUE_ADVICE:
             self.assertTrue(self.unread.contradicts(text), text)
-        for text in TRUE_ADVICE:
+        for text in (*TRUE_ADVICE, *NOT_COVERED):
             self.assertFalse(self.unread.contradicts(text), text)
 
     def test_letters(self):
@@ -116,6 +140,24 @@ class WordCheckTests(unittest.TestCase):
         for text in ('Add Microsoft Azure if you have used it.', 'Google Analytics is missing.'):
             self.assertFalse(says('x', 'SKILLS\nMicrosoft Office, Google Sheets', text), text)
         self.assertTrue(says('x', 'SKILLS\nMicrosoft Office, Google Sheets', 'Google Sheets is missing.'))
+
+    def test_single_look_ups_agree_with_reading_the_whole_cv(self):
+        text = CV + 'No experience with Sage 50. Certified in PRINCE2. Languages: Go, French.\n'
+        found, terms = extract_keywords_from_text(text), CVTerms(text)
+        for kind, vocabulary in _VOCABULARY:
+            self.assertEqual({term for term in vocabulary if terms.has(kind, term)}, found[kind])
+        self.assertTrue(terms.has('education', 'bachelor'))
+        self.assertFalse(CVTerms(READ).has('education', 'bachelor'))
+
+    def test_the_cv_is_never_read_for_every_term_we_know(self):
+        """That took a tenth of a second for each AI call on a long CV, on top of
+        the scan's own reading, and made the budget's load test 100 times slower."""
+        def short_only(text, **options):
+            self.assertLess(len(text), 300)
+            return extract_keywords_from_text(text, **options)
+        with patch.object(ai_claims, 'extract_keywords_from_text', short_only):
+            unread = ai_claims.UnreadCV(READ, UNREAD)
+            self.assertTrue(unread.contradicts('Tableau is missing.') and unread.disowns('I lack Tableau.'))
 
     def test_a_name_on_the_cut_is_still_found(self):
         for lead in ('- Built services in Node.js and Express', 'Built services in Kubernetes and Express'):
@@ -194,6 +236,7 @@ class LongCVTests(Base):
             reply[field] = [wrong, *SCAN[field]]
         reply['critical_improvements'] = [
             {'section': 'Skills', 'issue': wrong, 'suggestion': 'Say where you used it.', 'priority': 'high'},
+            {'section': 'Skills', 'issue': 'No Snowplow experience is shown.', 'suggestion': 'Say where you used it.', 'priority': 'high'},
             {'section': 'Education', 'issue': 'None listed.', 'suggestion': 'Add it.', 'priority': 'high'},
             *SCAN['critical_improvements']]
         reply['rewrite_suggestions'] = [{'section': 'Skills', 'current_issue': 'No Tableau.', 'suggested_approach': 'Fix.'},
@@ -206,7 +249,7 @@ class LongCVTests(Base):
         for clinic in (False, True):
             result = self.scan(self.untrue_scan(), clinic=clinic)
             self.assertTrue(result['ai_powered'])
-            self.assertNotIn('Tableau', ' '.join(strings({k: result[k] for k in SCAN})))
+            self.assertNotRegex(' '.join(strings({k: result[k] for k in SCAN})), 'Tableau|Snowplow')
             self.assertEqual(result['summary'], 'Good SQL. Snowflake is missing.')
             self.assertEqual([k['keyword'] for k in result['keyword_suggestions']], ['Snowflake'])
             for field in ('strengths', 'quick_wins', 'cover_letter_points', 'critical_improvements', 'rewrite_suggestions'):
@@ -246,7 +289,8 @@ class LongCVTests(Base):
         self.assertNotIn('Tableau', result['cover_letter'])
         self.assertIn('back to its source.\n\nI\'d welcome the chance', result['cover_letter'])
         self.assertIn('Your CV is long', result['note'])
-        self.assertIn('We took out what it said you lack', result['note'])
+        self.assertIn('Check the letter against your full CV before you send it', result['note'])
+        self.assertIn('We took out wording that said you lack something your CV has', result['note'])
         self.assertEqual(self.cached[-1][1], result)
         self.assertNotIn('We took out', self.letter(FAKES['cover_letter'])['note'])
 

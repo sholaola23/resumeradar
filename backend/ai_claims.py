@@ -5,13 +5,16 @@ says so, but a prompt is only a request. This is the check behind it: with the
 part of the CV that was not sent in hand, it finds what a reply gets wrong. It
 only runs when a CV was cut, so advice on a CV of normal length is untouched.
 
-It is a word check, not an understanding of the sentence, so it can miss an
-unusual way of putting it.
+It takes something out only on proof: a skill, qualification or name that is in
+the unread part, and a phrase right beside it that says the person lacks it.
+When it is not sure, the text stays. It does not check soft skills, years of
+experience or general claims such as "no management experience".
 """
 
 import re
+from functools import cached_property
 
-from backend.keyword_engine import _expand_education, extract_keywords_from_text
+from backend.keyword_engine import CERTIFICATIONS, EDUCATION_KEYWORDS, CVTerms, extract_keywords_from_text
 
 # What advice calls these, in small letters: "add an education section", "no
 # degree is listed" about a CV that says "BSc".
@@ -22,38 +25,54 @@ _NOT_NAMES = set("""skills skill projects project references experience employme
     technologies languages interests hobbies achievements awards training courses key other additional personal
     professional technical cv i january february march april may june july august september october november december
     jan feb mar apr jun jul aug sep sept oct nov dec present""".split()).union(*_CALLED.values())
+_SECTION_WORDS = set().union(*_CALLED.values())
 _WORD = re.compile(r"[^\W_][\w+#]*(?:[.'-][\w+#]+)*")
 _MAX_NAME_WORDS = 4
 
-# Words that make a sentence about something the CV does not have.
-_ABSENT = re.compile(r"\b(?:not|never|no|none|nothing|cannot|without|missing|omit(?:s|ted)?|absent|absence|lack(?:s|ed|ing)?|"
-                     r"gaps?|yet|little|limited|minimal|weak|basic|fails?\s+to|unfamiliar|unclear|new\s+to|learn(?:ing)?)\b|n't\b",
-                     re.IGNORECASE)
-# Advice to put something in suggests that it is not there.
-_SUGGESTS = re.compile(r"\b(?:adds?|adding|includ(?:e|ing)|mention|highlight|list|state|show|if\s+you)\b", re.IGNORECASE)
-
-# The candidate saying what they can't do. No CV that was cut can back this up.
-_HOW = r"(?:(?:yet|currently|personally|formally|directly|actually|really|professionally)\s+)*"
-_ABILITY = r"(?:experience|knowledge|background|exposure|expertise|skills?|qualifications?|degree|certificat\w+)"
-_DENIES = re.compile("|".join((
-    rf"\bI\s+(?:do\s+not|don't)\s+{_HOW}(?:have|hold|possess)\b(?!\s+to\b).{{0,120}}\b{_ABILITY}\b",
-    rf"\bI\s+(?:cannot|can't)\s+{_HOW}(?:claim|offer|point\s+to)\b.{{0,120}}\b{_ABILITY}\b",
-    rf"\bI\s+have\s+(?:only\s+)?(?:no|little|limited|basic)\s+(?:[\w-]+\s+){{0,4}}{_ABILITY}\b",
-    rf"\bI(?:'m|\s+am)\s+not\s+{_HOW}(?:familiar|experienced|certified|qualified|trained|proficient|fluent)\b",
-    r"\bI(?:'m|\s+am)\s+(?:still\s+)?(?:new\s+to|unfamiliar\s+with)\b",
-    r"\bI(?:'m|\s+am)\s+still\s+learning\b",
+# Each claim is one of these phrases with the name of the missing thing close
+# by. A phrase alone, or a name elsewhere in the sentence, proves nothing.
+_SAID = r"(?:mentioned|listed|shown|stated|included|evident|evidenced|demonstrated|visible|covered|present|named|there|on|in)"
+_CV = r"(?:the|your|this)\s+CV"
+# Advice, name after the phrase: "no evidence of Tableau", "add Tableau".
+_LACKS = re.compile(r"\b(?:no(?!\s+need)|(?<!^do )not|none|cannot|missing|lack(?:s|ed|ing)?|absence\s+of|omits?|gaps?|little|limited|fails?\s+to|"
+                    r"rather\s+than|instead\s+of)\b|(?<!^do)n't\b", re.IGNORECASE)
+_SUGGESTS = re.compile(r"\b(?:add(?:ing)?|includ(?:e|ing)|mention|list|learn(?:ing)?|get(?:ting)?|gain(?:ing)?|if\s+you(?:'ve|\s+have)?)\b",
+                       re.IGNORECASE)
+# Advice, name before the phrase: "Tableau is not mentioned".
+_IS_LACKING = re.compile(rf"\s*(?:\b(?:is|are|was|were)\s+(?:(?:not|never)\s+(?:\w+\s+){{0,2}}?{_SAID}|missing|absent)\b"
+                         rf"|\b(?:isn't|aren't|wasn't)\s+(?:\w+\s+){{0,2}}?{_SAID}\b"
+                         r"|\b(?:does\s+not|doesn't|do\s+not|don't)\s+appear\b"
+                         rf"|,?\s*\b(?:which|but|and|yet)\s+{_CV}\s+(?:leaves?\s+out|lacks?|omits?|only|does\s+not|doesn't)\b"
+                         rf"|:\s*(?:none|missing|absent|not\s+{_SAID})\b)", re.IGNORECASE)
+# A letter, name after the phrase. The person must be the one who lacks it, so
+# "colleagues who had not used Excel" is left alone.
+_I = r"\bI(?:'(?:ve|m|d))?"
+_ABILITY = r"(?:experience|knowledge|background|expertise|skills?|strengths?|CV)"
+_I_LACK = re.compile("|".join((
+    rf"{_I}\s+(?:(?:do|have|am|can|did|may|could|would|had)(?:\s+not|n't)|can't|cannot|not)\s+"
+    r"(?:(?:yet|currently|personally|formally|directly|actually|really|professionally|ever|a|an|been)\s+)*(?=(?:know|ha(?:ve|d)|h[eo]ld|possess|"
+    r"used?|work(?:ed)?|touched|stud(?:y|ied)|learn(?:ed|t)?|claim|offer|familiar|experienced|certified|qualified|trained|proficient|fluent)\b)",
+    rf"{_I}\s+(?:have\s+)?(?:only\s+)?(?:no(?!\s+(?:trouble|difficulty|problem|doubt))|little|limited|basic|minimal|less)\b",
+    rf"{_I}\s+(?:have\s+)?never\s+(?:used|worked|studied|held|trained|learn(?:ed|t))\b",
+    rf"{_I}\s+(?:have\s+)?yet\s+to\b",
     r"\bI\s+lack\b",
-    r"(?:\bnot|n't)\s+(?:yet\s+)?(?:part\s+of|in)\s+my\s+(?:toolkit|skill\s?set|repertoire)\b",
-    r"\b(?:is|are|was|were|would\s+be|will\s+be)\s+(?:new|unfamiliar)\s+to\s+me\b",
-    rf"\bmy\s+(?:CV|{_ABILITY})\b[^,;]{{0,80}}\b(?:does\s+not|doesn't|do\s+not|don't)\s+(?:yet\s+)?(?:include|mention|cover|extend)\b",
-    rf"\bmy\s+{_ABILITY}\b[^,;]{{0,80}}\b(?:is|are)\s+(?:limited|basic|minimal)\b",
+    rf"{_I}\s+(?:am\s+)?(?:still\s+)?(?:new\s+to|unfamiliar\s+with|learning)\b",
+    r"\b(?:keen|eager|like|want|hope|chance|need)\s+to\s+learn\b",
+    r"\bup\s+to\s+speed\s+(?:on|with|in)\b",
+    rf"\bmy\s+{_ABILITY}\b[^,;.]{{0,60}}?\b(?:rather\s+than|instead\s+of|not(?!\s+(?:just|only))|lacks?)\b",
+    rf"\bmy\s+{_ABILITY}\b[^,;.]{{0,60}}?n't\b",
 )), re.IGNORECASE)
-# These also start good sentences ("I have never used an excuse"), so they
-# count only when a skill or a name follows, or a bare word such as "dbt".
-_NOT_A_BARE_WORD = re.compile(r"\s*(?:an?|the|my|your|our|their|this|that|it|any\w*|every\w*|what|how|why|who|when|where|if|whether|of|to)\b",
-                              re.IGNORECASE)
-_NEVER_USED = re.compile(rf"\bI(?:'ve|\s+have|\s+do)?\s*(?:not|haven't|don't|never|yet\s+to)\s+{_HOW}(?:know|used?|worked\s+with|"
-                         r"learn(?:ed|t)?|stud(?:y|ied)|touched|come\s+across|trained\s+(?:in|on))\b(.*)", re.IGNORECASE | re.DOTALL)
+# A letter, name before the phrase: "Tableau is new to me".
+_IS_NOT_MINE = re.compile(r"\s*\b(?:(?:is|are|would\s+be)\s+(?:(?:still\s+)?(?:new|unfamiliar)\s+to\s+me|(?:still\s+)?(?:limited|basic|minimal))"
+                          r"|(?:(?:is|are)\s+not|isn't|aren't)\s+(?:yet\s+)?(?:(?:\w+\s+){0,2}I\s+(?:use|know|have)|(?:part\s+of|in)\s+my))\b",
+                          re.IGNORECASE)
+# "No number in the Tableau bullet" is about the number. "Add your Tableau
+# certificate to the profile" does not say the CV has none.
+_ABOUT_SOMETHING_ELSE = re.compile(r"\b(?:how|why|what|who|where|when|whether|so|numbers?|figures?|metrics?|results?|outcomes?|"
+                                   r"details?|dates?|years?|grades?|levels?|scale|size|amounts?|percentages?|impact)\b", re.IGNORECASE)
+_YOUR = re.compile(r"\byour\b", re.IGNORECASE)
+_NEAR = 6  # words
+_TOKEN = re.compile(r"(?:[^\s;:!?.]|\.(?=\w))+|[;:!?.]")
 
 # "Education: not stated in the CV" where a qualification should be.
 _PLACEHOLDER = re.compile(r"(?:[\w ]{0,30}[:(]\s*)?(?:none|n/a|(?:not|no|none)\b.{0,60}\b(?:stated|listed|provided|given|shown|"
@@ -67,6 +86,27 @@ def _straight(text):
     return text.replace("\u2019", "'").replace("\u2018", "'")
 
 
+def _near(words):
+    """The first few words of a clause, without cutting a name in half."""
+    near = []
+    for word in words:
+        if word in ";:!?." or len(near) >= _NEAR and not word[0].isupper():
+            break
+        near.append(word)
+    return near
+
+
+def _after(text, end):
+    """The words just after a phrase, up to where another subject starts."""
+    return _ABOUT_SOMETHING_ELSE.split(" ".join(_near(_TOKEN.findall(text[end:]))))[0]
+
+
+def _before(text, start):
+    """The words just before a phrase, or "" when they are about something else."""
+    near = " ".join(reversed(_near(reversed(_TOKEN.findall(text[:start])))))
+    return "" if _ABOUT_SOMETHING_ELSE.search(near) else near
+
+
 def _heads(text, words):
     """True when a short line of text, such as "EDUCATION", has one of words."""
     return any(len(line.split()) <= 4 and words & {w.lower() for w in _WORD.findall(line)} for line in text.split("\n"))
@@ -77,21 +117,34 @@ class UnreadCV:
 
     def __init__(self, read, unread):
         self.cut = bool(unread.strip())
-        self.terms, self._skills, self._sections = set(), set(), set()
-        self._read, self._unread = "", ""
-        if not self.cut:
-            return
-        in_read, in_unread = extract_keywords_from_text(read), extract_keywords_from_text(unread)
-        for found in (in_read, in_unread):
-            found["education"] = _expand_education(found["education"])  # "BSc" is a bachelor's degree
-        # Our own keyword vocabulary, so "K8s" on the CV answers "Kubernetes".
-        hard = {kind: in_unread[kind] - in_read[kind] for kind in ("technical_skills", "certifications", "education")}
-        self._skills = set().union(*hard.values())
-        self.terms = self._skills | (in_unread["soft_skills"] - in_read["soft_skills"])
-        for kind, words in _CALLED.items():
-            if (hard[kind] or _heads(unread, words)) and not _heads(read, words):
-                self._sections |= words
-        self._read, self._unread = self._padded(read), self._padded(unread)
+        self._texts = (read, unread)
+        self._known = {}
+
+    @cached_property
+    def _terms(self):
+        return [CVTerms(text) for text in self._texts]
+
+    @cached_property
+    def _names(self):
+        return [self._padded(text) for text in self._texts]
+
+    @cached_property
+    def _sections(self):
+        """What advice may call a section that only the unread part has."""
+        words = set()
+        for (kind, called), vocabulary in zip(_CALLED.items(), (EDUCATION_KEYWORDS, CERTIFICATIONS)):
+            read, unread = self._texts
+            if not _heads(read, called) and (_heads(unread, called) or any(self.has(kind, term) for term in vocabulary)):
+                words |= called
+        return words
+
+    def has(self, kind, term):
+        """True when a term we know is only in the part Claude did not see.
+        "K8s" on the CV answers "Kubernetes", and "BSc" answers "degree"."""
+        if (kind, term) not in self._known:
+            read, unread = self._terms
+            self._known[kind, term] = unread.has(kind, term) and not read.has(kind, term)
+        return self._known[kind, term]
 
     @staticmethod
     def _padded(text):
@@ -114,39 +167,41 @@ class UnreadCV:
             for name in (run, run[1:]):
                 if 0 < len(name) <= _MAX_NAME_WORDS and not set(name) <= _NOT_NAMES:
                     whole = f" {' '.join(name)} "
-                    if whole in self._unread and whole not in self._read:
+                    if whole in self._names[1] and whole not in self._names[0]:
                         return True
             run = []
         return False
 
-    def _has(self, terms, text):
-        found = extract_keywords_from_text(text, strict=True)
-        return any(terms & words for words in found.values() if isinstance(words, set))
-
     def names(self, text):
-        """True when text names something from the part Claude did not see."""
-        return self.cut and (bool(self._sections & {w.lower() for w in _WORD.findall(text)})
-                             or self._named(text) or self._has(self.terms, text))
+        """True when text names a skill, qualification or other name that is
+        only in the part Claude did not see."""
+        if not self.cut or not text:
+            return False
+        found = extract_keywords_from_text(text, strict=True)
+        # Soft skills are left out: words such as "leadership" are too common
+        # to prove that a sentence is wrong.
+        return (any(self.has(kind, term) for kind in ("technical_skills", "certifications", "education") for term in found[kind])
+                or self._named(text)
+                or any(word in self._sections for word in {w.lower() for w in _WORD.findall(text)} & _SECTION_WORDS))
 
     def contradicts(self, text):
-        """True when advice says, or suggests, that something Claude did not
-        see is not in the CV."""
+        """True when advice says that something Claude did not see is not in
+        the CV, or tells the person to add it."""
+        if not self.cut:
+            return False
         said = _straight(text)
-        return self.cut and bool(_ABSENT.search(said) or _SUGGESTS.search(said)) and self.names(text)
+        return (any(self.names(_after(said, m.end())) for m in _LACKS.finditer(said))
+                or any(self.names(_YOUR.split(_after(said, m.end()))[0]) for m in _SUGGESTS.finditer(said))
+                or any(self.names(_before(said, m.start())) for m in _IS_LACKING.finditer(said)))
 
     def disowns(self, sentence):
-        """True when a letter has the candidate say they lack something."""
+        """True when a letter has the candidate say they lack something that
+        is in the part Claude did not see."""
         if not self.cut:
             return False
         said = _straight(sentence)
-        if _DENIES.search(said) or _ABSENT.search(said) and self._has(self._skills, sentence):
-            return True
-        never = _NEVER_USED.search(said)
-        if not never:
-            return False
-        found = extract_keywords_from_text(never[1], strict=True)
-        return bool(found["technical_skills"] or found["certifications"] or not _NOT_A_BARE_WORD.match(never[1])
-                    or any(w != w.lower() and w.split("'")[0] != "I" for w in _WORD.findall(never[1])))
+        return (any(self.names(_after(said, m.end())) for m in _I_LACK.finditer(said))
+                or any(self.names(_before(said, m.start())) for m in _IS_NOT_MINE.finditer(said)))
 
     def is_placeholder(self, text):
         """True for "Not stated in the CV" in place of a fact."""

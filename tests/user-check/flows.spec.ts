@@ -485,9 +485,22 @@ test.describe('Broken AI replies', () => {
     await page.locator('#generateCoverLetterBtn').click();
     await expect(page.locator('#coverLetterBody')).toContainText('I would welcome a chat.');
     await expect(page.locator('#coverLetterBody')).not.toContainText('Tableau');
-    await expect(page.locator('#coverLetterError')).toContainText('We took out what it said you lack, because the AI had not read all of your CV.');
+    await expect(page.locator('#coverLetterError')).toContainText('We took out wording that said you lack something your CV has');
     await page.locator('#coverLetterError').scrollIntoViewIfNeeded();
     await checkPage(page, 'cover letter untrue sentence taken out');
+    // With all of its advice taken out, the AI still answered, so the page must not say it was not available.
+    await reply(page, JSON.stringify({ summary: wrong, strengths: [], critical_improvements: [], keyword_suggestions: [],
+      rewrite_suggestions: [], quick_wins: [wrong], cover_letter_points: [] }));
+    await page.goto('/');
+    await page.locator('#jobDescription').fill(`${fixtures.job_description} You will report to the head of data.`);
+    await page.locator('.tab-btn[data-tab="paste"]').click();
+    await page.locator('#resumeText').fill(`${fixtures.cv_text}${'\nKept weekly stock records for the shop.'.repeat(200)}\nTableau Desktop Specialist, 2024`);
+    await page.locator('#scanBtn').click();
+    await expectScanResults(page);
+    await expect(page.locator('#aiRestNote')).toContainText('this report uses our own rules instead.');
+    await expect(page.locator('#coverLetterAiNote')).toBeHidden();
+    await expect(page.locator('#results')).not.toContainText(/AI .{0,20}not available/);
+    await checkPage(page, 'results all advice taken out');
   });
 
   test('a reply with nothing usable gives the report without AI', async ({ page }) => {

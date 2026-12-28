@@ -1499,8 +1499,8 @@ Nice to Have
             restNote.hidden = !aiResting && !partialNote;
         }
         const letterNote = document.getElementById('coverLetterAiNote');
-        // The letter writer has its own limit, so it still works then.
-        if (letterNote) letterNote.hidden = !aiResting || !!limitNote;
+        // AI still works past the scan limit, and when it answered but none of its advice could be used.
+        if (letterNote) letterNote.hidden = !aiResting || !!limitNote || !!partialNote;
         if (!suggestions || aiResting) {
             card.style.display = 'none';
             return;
