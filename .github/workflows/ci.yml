@@ -156,6 +156,11 @@ jobs:
       - name: Install Chromium
         run: bun x playwright install --with-deps chromium
 
+      - name: Check there are tests to run
+        # With --shard, Playwright passes when it finds no tests at all.
+        # Without it, this exits 1 with "No tests found".
+        run: bun x playwright test --list
+
       - name: Walk every flow at 375px and 1280px
         # Playwright splits the tests, so a new test always lands in one part.
         # --fully-parallel lets it split inside a spec file. Tests in a part
