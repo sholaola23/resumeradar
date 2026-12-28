@@ -1,0 +1,34 @@
+name: QA probe (throwaway, never merge)
+on:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  ci:
+    name: CI on master
+    uses: ./.github/workflows/ci.yml
+  live:
+    runs-on: ubuntu-latest
+    steps:
+      - run: 'true'
+  alert:
+    name: Nightly alert dry run
+    needs: [ci, live]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      CI_RESULT: ${{ needs.ci.result }}
+      LIVE_RESULT: ${{ needs.live.result }}
+      RUN_URL: https://example.invalid/run
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Run nightly.yml's own alert script with a stand-in gh
+        run: |
+          mkdir bin && printf '#!/bin/bash\nif [ "$1 $2" = "issue list" ]; then echo "$FAKE_OPEN"; else echo "GH CALL: $*" >&2; fi\n' > bin/gh && chmod +x bin/gh
+          python3 -c "import yaml;print(yaml.safe_load(open('.github/workflows/nightly.yml'))['jobs']['alert']['steps'][0]['run'])" > alert.sh
+          export PATH="$PWD/bin:$PATH"
+          echo "ci result: $CI_RESULT"
+          for FAKE_OPEN in "" 123; do export FAKE_OPEN; echo "== open issue: [$FAKE_OPEN]"; bash alert.sh && echo "exit 0" || echo "exit $?"; done
