@@ -1112,6 +1112,14 @@ test.describe('Clinic mode', () => {
     await expect(page.locator('#rewriteStatus')).toContainText('stock records for the shop”.');
     await page.locator('#rewriteStatus').scrollIntoViewIfNeeded();
     await checkPage(page, 'clinic jobs left out');
+    // When all of its advice was about the part it did not read, the page says so, not that the AI is down.
+    await page.request.post('/__user-check/ai-reply', { data: { stop_reason: 'end_turn', text: JSON.stringify({ summary: 'Good SQL work.', strengths: [],
+      critical_improvements: [], keyword_suggestions: [], rewrite_suggestions: [], quick_wins: ['Add Tableau.'], cover_letter_points: [] }) } });
+    await page.locator('#resumeText').fill(`${fixtures.cv_text}${'\nKept weekly stock records for the shop.'.repeat(200)}\nTableau Desktop Specialist, 2024`);
+    await page.locator('#scanBtn').click();
+    await expect(page.locator('#aiNote')).toContainText('this report uses our own rules instead.');
+    await page.locator('#aiNote').scrollIntoViewIfNeeded();
+    await checkPage(page, 'clinic all advice taken out');
   });
 
   test('an answer that is not ours never blames the connection', async ({ page, guard }) => {
