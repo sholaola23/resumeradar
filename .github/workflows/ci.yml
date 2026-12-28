@@ -166,6 +166,15 @@ jobs:
           sed -i 's/<h1/<img src="data:,"><h1/' ../../templates/404.html
           git diff --stat
 
+      - name: Fault, no spec files (PR run, part 3)
+        if: ${{ github.workflow == 'CI' && matrix.part == 3 }}
+        run: for f in *.spec.ts; do mv "$f" "${f%.spec.ts}.check.ts"; done
+
+      - name: Check there are tests to run
+        # With --shard, Playwright passes when it finds no tests at all.
+        # Without it, this exits 1 with "No tests found".
+        run: bun x playwright test --list
+
       - name: Walk every flow at 375px and 1280px
         # Playwright splits the tests, so a new test always lands in one part.
         # --fully-parallel lets it split inside a spec file. Tests in a part
