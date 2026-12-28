@@ -1,0 +1,198 @@
+"""
+Word Text Module
+Reads all the text a person sees in a Word CV, wherever Word keeps it: the
+page, text boxes, fill-in fields (content controls), tables inside tables,
+headers, footers, footnotes, SmartArt, charts and tracked insertions.
+
+python-docx only gives the plain paragraphs and the outer tables, so this
+walks the file's XML itself. It goes into every element it doesn't know:
+a new kind of wrapper is then read, not silently left out of the score.
+
+Words inside a picture, and ActiveX controls, can't be read or noticed: many
+CVs have harmless ones, such as a photo or a control pasted from a web page.
+"""
+
+
+class CannotReadAll(Exception):
+    """The file shows text that is kept in a form we can't read."""
+
+
+_W = '{http://schemas.openxmlformats.org/wordprocessingml/2006/main}'
+_A = '{http://schemas.openxmlformats.org/drawingml/2006/main}'
+_C = '{http://schemas.openxmlformats.org/drawingml/2006/chart}'
+_DGM = '{http://schemas.openxmlformats.org/drawingml/2006/diagram}'
+_M = '{http://schemas.openxmlformats.org/officeDocument/2006/math}'
+_MC = '{http://schemas.openxmlformats.org/markup-compatibility/2006}'
+_O = '{urn:schemas-microsoft-com:office:office}'
+_R = '{http://schemas.openxmlformats.org/officeDocument/2006/relationships}'
+_V = '{urn:schemas-microsoft-com:vml}'
+_CX = '{http://schemas.microsoft.com/office/drawing/2014/chartex}'
+
+_ROW, _CELL, _TABLE = _W + 'tr', _W + 'tc', _W + 'tbl'
+_WORDART, _DROP_DOWN, _OBJECT = _V + 'textpath', _W + 'ddList', _O + 'OLEObject'
+_TEXT = {_W + 't', _A + 't', _M + 't', _C + 'v'}
+_AS_TEXT = {_W + 'tab': '\t', _W + 'ptab': '\t', _W + 'cr': '\n', _A + 'br': '\n', _W + 'noBreakHyphen': '-'}
+# Read on lines of their own, after the text around them.
+_BLOCKS = {_W + 'p', _A + 'p', _C + 'pt', _WORDART, _TABLE, _ROW, _CELL}
+# Settings, and text that isn't part of the CV: deleted or moved away with
+# Track Changes on, a chart's numbers, and the reading aid above a character.
+_SKIP = {_W + name for name in (
+    'del', 'moveFrom', 'rt', 'pPr', 'rPr', 'sdtPr', 'sdtEndPr', 'tblPr', 'tblGrid', 'tblPrEx', 'trPr', 'tcPr',
+    'sectPr')} | {_A + 'pPr', _A + 'rPr', _C + 'numCache', _C + 'numLit'}
+# Other documents placed inside this one, a newer kind of chart, and shapes
+# drawn on a chart.
+_UNREADABLE = {_W + 'altChunk', _W + 'subDoc', _CX + 'chart', _C + 'userShapes'}
+# Drawings whose text is in a separate part of the file, and what points to it.
+_KEPT_ELSEWHERE = {_C + 'chart': _R + 'id', _DGM + 'relIds': _R + 'dm'}
+
+
+def _is_on(setting):
+    return setting is not None and setting.get(_W + 'val') not in ('0', 'false', 'off')
+
+
+def _shows_text(element):
+    """Whether there is anything in `element` that _walk would read or refuse."""
+    return any(found.tag not in _TEXT or (found.text or '').strip()
+               for found in element.iter(*_TEXT, *_UNREADABLE, *_KEPT_ELSEWHERE, _WORDART, _DROP_DOWN, _OBJECT))
+
+
+def _choice(drop_down):
+    """What is chosen in an old-style drop-down field, which only stores its number."""
+    chosen = drop_down.find(_W + 'result')
+    if chosen is None:
+        chosen = drop_down.find(_W + 'default')
+    entries = drop_down.findall(_W + 'listEntry')
+    number = 0 if chosen is None else int(chosen.get(_W + 'val'))
+    return entries[number].get(_W + 'val') if entries else ''
+
+
+class _Part:
+    """One part of the file: the page, a header, the footnotes."""
+
+    def __init__(self, part):
+        self.part = part
+        self.drawings = set()   # those already read
+
+    def lines(self, root, tables=None):
+        """The text of each paragraph and table row inside `root`. If `tables`
+        is a list, outer tables are added to it instead, to be read later."""
+        lines = []
+        text, blocks = [], []
+        self._walk(root, text, blocks)
+        if text:
+            lines.append(''.join(text))
+        for block in blocks:
+            if block.tag == _TABLE and tables is not None:
+                tables.append(block)
+            else:
+                self._read(block, lines)
+        return lines
+
+    def _read(self, block, lines):
+        text, blocks = [], []
+        self._walk(block, text, blocks)
+        if block.tag == _ROW:
+            if block.find(f'{_W}trPr/{_W}del') is None:
+                top = next(block.itersiblings(_ROW, preceding=True), None) is None
+                cells = ('\n'.join(self.lines(cell)).strip() for cell in blocks
+                         if top or not self._is_merged_away(cell))
+                lines.append(' | '.join(cell for cell in cells if cell))
+            return
+        if block.tag != _TABLE:
+            lines.append(block.get('string', '') if block.tag == _WORDART else ''.join(text))
+        start = len(lines)
+        for inner in blocks:
+            self._read(inner, lines)
+        if block.tag == _C + 'chartSpace':   # each series repeats the labels
+            lines[start:] = dict.fromkeys(lines[start:])
+
+    @staticmethod
+    def _is_merged_away(cell):
+        """Word shows a merged cell once, as the top one, so any text left in
+        the ones below it doesn't show. The top row has nothing to merge into."""
+        merge = cell.find(f'{_W}tcPr/{_W}vMerge')
+        return merge is not None and merge.get(_W + 'val', 'continue') == 'continue'
+
+    def _walk(self, element, text, blocks):
+        """Adds the text directly in `element` to `text`, and the paragraphs,
+        tables, rows and cells found on the way to `blocks`."""
+        for child in element:
+            tag = child.tag
+            if tag in _TEXT:
+                text.append(child.text or '')
+            elif tag in _BLOCKS:
+                blocks.append(child)
+            elif tag in _SKIP:
+                continue
+            elif tag in _AS_TEXT:
+                text.append(_AS_TEXT[tag])
+            elif tag == _W + 'br':   # the others are page and column breaks
+                text.append('\n' if child.get(_W + 'type', 'textWrapping') == 'textWrapping' else '')
+            elif tag == _MC + 'AlternateContent':
+                self._walk_one_version(child, text, blocks)
+            elif tag == _W + 'sdt' and _is_on(child.find(f'{_W}sdtPr/{_W}showingPlcHdr')):
+                continue   # still the template's prompt, such as "[Skills]"
+            elif tag == _DROP_DOWN:
+                text.append(_choice(child))
+            elif tag in _KEPT_ELSEWHERE and child.get(_KEPT_ELSEWHERE[tag]):   # a chart's own part has a c:chart too
+                self._add_drawing(child.get(_KEPT_ELSEWHERE[tag]), blocks)
+            elif tag in _UNREADABLE or (tag == _OBJECT and child.get('DrawAspect') != 'Icon'):
+                raise CannotReadAll(tag)
+            else:
+                self._walk(child, text, blocks)
+
+    def _walk_one_version(self, element, text, blocks):
+        """Word saves a text box twice, for new and old versions of Word."""
+        for version in element:
+            its_text, its_blocks = [], []
+            self._walk(version, its_text, its_blocks)
+            if ''.join(its_text).strip() or any(map(_shows_text, its_blocks)):
+                text += its_text
+                blocks += its_blocks
+                return
+
+    def _add_drawing(self, rel_id, blocks):
+        from docx.oxml.parser import parse_xml
+        if rel_id not in self.drawings:
+            self.drawings.add(rel_id)
+            blocks.append(parse_xml(self.part.related_parts[rel_id].blob))
+
+
+def _headers_or_footers(doc, kind):
+    """Lines of every header (or footer) that Word shows. A file can also hold
+    ones that are switched off."""
+    even_too = _is_on(doc.settings.element.find(_W + 'evenAndOddHeaders'))
+    in_use, shown = {}, {}   # a section without its own uses the one before
+    for section in doc.element.body.iter(_W + 'sectPr'):
+        if section.getparent().tag == _W + 'sectPrChange':
+            continue
+        for ref in section.findall(f'{_W}{kind}Reference'):
+            in_use[ref.get(_W + 'type')] = ref.get(_R + 'id')
+        first_too = _is_on(section.find(_W + 'titlePg'))
+        for name, wanted in (('first', first_too), ('default', True), ('even', even_too)):
+            if wanted and name in in_use:
+                shown[in_use[name]] = True
+    lines = []
+    for rel_id in shown:
+        part = doc.part.related_parts[rel_id]
+        lines += _Part(part).lines(part.element)
+    return dict.fromkeys(lines)   # the first page's often repeats the others'
+
+
+def _notes(doc):
+    """Lines of the footnotes and endnotes."""
+    from docx.oxml.parser import parse_xml
+    for rel in doc.part.rels.values():
+        if rel.reltype.endswith(('/footnotes', '/endnotes')):
+            yield from _Part(rel.target_part).lines(parse_xml(rel.target_part.blob))
+
+
+def read_text(doc):
+    """All the text of an open python-docx document, a line for each paragraph
+    or table row. Raises CannotReadAll if some of it can't be read."""
+    page, tables = _Part(doc.part), []
+    lines = [*_headers_or_footers(doc, 'header'), *page.lines(doc.element.body, tables)]
+    for table in tables:
+        page._read(table, lines)
+    lines += [*_notes(doc), *_headers_or_footers(doc, 'footer')]
+    return '\n'.join(line for line in lines if line.strip())

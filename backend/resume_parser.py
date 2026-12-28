@@ -7,7 +7,7 @@ import re
 import time
 import zipfile
 
-from backend import log_safe
+from backend import docx_text, log_safe
 
 
 # pypdf and python-docx are imported where they are used. Only the process that
@@ -334,29 +334,7 @@ def extract_text_from_docx(file_path):
         return None, sniff_error
 
     try:
-        doc = _load_docx()(_rewind(file_path))
-        text_parts = []
-
-        # Extract text from paragraphs
-        for paragraph in doc.paragraphs:
-            if paragraph.text.strip():
-                text_parts.append(paragraph.text)
-
-        # Also extract text from tables (common in resumes)
-        for table in doc.tables:
-            seen = set()   # python-docx gives a merged cell once for each place it covers
-            for row in table.rows:
-                row_text = []
-                for cell in row.cells:
-                    if cell._tc in seen:
-                        continue
-                    seen.add(cell._tc)
-                    if cell.text.strip():
-                        row_text.append(cell.text.strip())
-                if row_text:
-                    text_parts.append(" | ".join(row_text))
-
-        full_text = "\n".join(text_parts)
+        full_text = docx_text.read_text(_load_docx()(_rewind(file_path)))
 
         if not full_text.strip():
             return None, "The DOCX file appears to be empty. Try pasting your CV text directly."

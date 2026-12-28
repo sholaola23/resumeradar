@@ -1,0 +1,354 @@
+"""Every place Word can keep the text of a CV is read once (backend/docx_text.py),
+and a CV that python-docx already read in full gives the same text as before.
+
+The files are made up here, in the form Word saves them.
+"""
+import io
+import random
+import unittest
+from contextlib import redirect_stdout
+
+from docx import Document
+from docx.enum.section import WD_SECTION
+from docx.enum.text import WD_BREAK
+from docx.opc.constants import RELATIONSHIP_TYPE as RT
+from docx.opc.packuri import PackURI
+from docx.opc.part import Part
+from docx.oxml import parse_xml
+from docx.oxml.ns import nsmap
+
+from backend import resume_parser
+from backend.upload_reader import read_upload
+from tests.test_uploads_stay_in_memory import product
+
+SPACES = {
+    **nsmap, 'mc': 'http://schemas.openxmlformats.org/markup-compatibility/2006',
+    'wps': 'http://schemas.microsoft.com/office/word/2010/wordprocessingShape',
+    'v': 'urn:schemas-microsoft-com:vml', 'o': 'urn:schemas-microsoft-com:office:office',
+    'm': 'http://schemas.openxmlformats.org/officeDocument/2006/math',
+    'cx': 'http://schemas.microsoft.com/office/drawing/2014/chartex',
+    'c': 'http://schemas.openxmlformats.org/drawingml/2006/chart',
+    'dgm': 'http://schemas.openxmlformats.org/drawingml/2006/diagram'}
+XMLNS = ' '.join(f'xmlns:{prefix}="{uri}"' for prefix, uri in SPACES.items())
+CANNOT_READ = 'Could not read that DOCX. Please try a different file or paste your CV text.'
+
+
+def run(text):
+    return f'<w:r><w:t xml:space="preserve">{text}</w:t></w:r>'
+
+
+def para(*inside):
+    return f'<w:p>{"".join(inside)}</w:p>'
+
+
+def text_box(*blocks, only=None):
+    """A run holding a text box, saved in both of Word's forms unless `only` one."""
+    content = f'<w:txbxContent>{"".join(blocks)}</w:txbxContent>'
+    new = ('<w:drawing><wp:anchor><a:graphic><a:graphicData><wps:wsp><wps:txbx>'
+           f'{content}</wps:txbx></wps:wsp></a:graphicData></a:graphic></wp:anchor></w:drawing>')
+    old = f'<w:pict><v:shape><v:textbox>{content}</v:textbox></v:shape></w:pict>'
+    if only:
+        return f'<w:r>{new if only == "new" else old}</w:r>'
+    return ('<w:r><mc:AlternateContent><mc:Choice Requires="wps">' + new +
+            f'</mc:Choice><mc:Fallback>{old}</mc:Fallback></mc:AlternateContent></w:r>')
+
+
+def field(*inside, settings=''):
+    return f'<w:sdt><w:sdtPr>{settings}</w:sdtPr><w:sdtContent>{"".join(inside)}</w:sdtContent></w:sdt>'
+
+
+def cell(*blocks, settings=''):
+    return f'<w:tc><w:tcPr>{settings}</w:tcPr>{"".join(blocks)}</w:tc>'
+
+
+def row(*cells, settings=''):
+    return f'<w:tr><w:trPr>{settings}</w:trPr>{"".join(cells)}</w:tr>'
+
+
+def table(*rows):
+    return f'<w:tbl><w:tblPr/><w:tblGrid/>{"".join(rows)}</w:tbl>'
+
+
+def xml(text):
+    return parse_xml(f'<w:body {XMLNS}>{text}</w:body>')
+
+
+def document(*body):
+    doc = Document()
+    for element in list(xml(''.join(body))):
+        doc.element.body.insert(len(doc.element.body) - 1, element)   # before the page settings
+    return doc
+
+
+def add_part(doc, name, content, reltype):
+    """Add a part to the file; its relationship id."""
+    root = content.split('>', 1)[0].split()[0]
+    content = content.replace(root, f'{root} {XMLNS}', 1)
+    return doc.part.relate_to(Part(PackURI(f'/word/{name}'), 'application/xml', content.encode(), doc.part.package), reltype)
+
+
+def saved(doc):
+    buf = io.BytesIO()
+    doc.save(buf)
+    return buf.getvalue()
+
+
+def read(doc):
+    """(text, error) as an upload, so under the reading limits."""
+    with redirect_stdout(io.StringIO()):
+        result = read_upload(saved(doc), 'docx')
+    return result['text'], result['error']
+
+
+class EveryPlaceTests(unittest.TestCase):
+    def assertReads(self, doc, *lines):
+        self.assertEqual(read(doc), ('\n'.join(lines), None))
+
+    def test_text_boxes_are_read_once(self):
+        for only in (None, 'new', 'old'):
+            with self.subTest(saved_as=only or 'both'):
+                self.assertReads(
+                    document(para(run('Jane Sample'), text_box(para(run('Skills')), para(run('Kubernetes')), only=only)),
+                             para(run('Led a team'))),
+                    'Jane Sample', 'Skills', 'Kubernetes', 'Led a team')
+
+    def test_a_text_box_can_hold_a_table_and_another_text_box(self):
+        inner = text_box(para(run('Docker')))
+        self.assertReads(
+            document(para(text_box(table(row(cell(para(run('Python'))), cell(para(run('SQL'))))), para(inner)))),
+            'Python | SQL', 'Docker')
+
+    def test_the_old_form_is_read_if_the_new_one_has_no_text(self):
+        old = f'<mc:Fallback><w:pict>{"<w:txbxContent>" + para(run("Terraform")) + "</w:txbxContent>"}</w:pict></mc:Fallback>'
+        self.assertReads(document(para('<w:r><mc:AlternateContent><mc:Choice Requires="x"><w:drawing/></mc:Choice>'
+                                       + old + '</mc:AlternateContent></w:r>')), 'Terraform')
+
+    def test_fill_in_fields(self):
+        self.assertReads(
+            document(field(para(run('Profile'))),
+                     para(run('Knows '), field(run('Kubernetes')), run(' well')),
+                     field(field(para(run('Nested field')))),
+                     field(table(row(cell(para(run('Whole table')))))),
+                     table(field(row(field(cell(para(run('Python')))), cell(field(para(run('SQL')))))))),
+            'Profile', 'Knows Kubernetes well', 'Nested field', 'Whole table', 'Python | SQL')
+
+    def test_a_field_nobody_filled_in_is_left_out(self):
+        self.assertReads(
+            document(para(run('Skills: '), field(run('Python'), settings='<w:showingPlcHdr w:val="0"/>')),
+                     field(para(run('List your leadership skills')), settings='<w:showingPlcHdr/>')),
+            'Skills: Python')
+
+    def test_tables_inside_tables(self):
+        inner = table(row(cell(para(run('Kubernetes'))), cell(para(run('Terraform')))))
+        self.assertReads(document(table(row(cell(para(run('Skills')), inner, para()), cell(para(run('Experience')))))),
+                         'Skills', 'Kubernetes | Terraform | Experience')
+
+    def test_text_hidden_under_a_merged_cell_is_left_out(self):
+        below = '<w:vMerge/>'
+        self.assertReads(
+            document(table(row(cell(para(run('Skills')), settings='<w:vMerge w:val="restart"/>'), cell(para(run('Python')))),
+                           row(cell(para(run('Hidden')), settings=below), cell(para(run('SQL')))))),
+            'Skills | Python', 'SQL')
+        # Nothing is above the top row, so Word shows it.
+        self.assertReads(document(table(row(cell(para(run('Shown')), settings=below)))), 'Shown')
+
+    def test_tracked_changes_read_as_if_accepted(self):
+        deleted = '<w:del><w:r><w:delText>COBOL</w:delText></w:r></w:del>'
+        self.assertReads(
+            document(para(run('Knows '), f'<w:ins>{run("Kubernetes")}</w:ins>', deleted,
+                          f'<w:ins><w:del>{run("Fortran")}</w:del></w:ins>'),
+                     para(f'<w:moveFrom>{run("Moved line")}</w:moveFrom>'),
+                     para(f'<w:moveTo>{run("Moved line")}</w:moveTo>'),
+                     para(f'<w:del>{text_box(para(run("Pascal")))}</w:del>'),
+                     table(row(cell(para(run('Perl'))), settings='<w:del/>'),
+                           row(cell(para(f'<w:ins>{run("Docker")}</w:ins>'))))),
+            'Knows Kubernetes', 'Moved line', 'Docker')
+
+    def test_links_inside_other_things(self):
+        self.assertReads(
+            document(para('<w:fldSimple w:instr="AUTHOR">' + run('Jane') + '</w:fldSimple>',
+                          '<w:hyperlink><w:ins>' + run(' Sample') + '</w:ins></w:hyperlink>'),
+                     para('<w:r><w:instrText>HYPERLINK "http://example.com"</w:instrText></w:r>', run('Portfolio'))),
+            'Jane Sample', 'Portfolio')
+
+    def test_a_wrapper_nobody_has_heard_of_is_read(self):
+        self.assertReads(document('<w:something>' + para('<w:other>' + run('Kubernetes') + '</w:other>') + '</w:something>'),
+                         'Kubernetes')
+
+    def test_words_that_are_not_ordinary_text(self):
+        self.assertReads(
+            document(para(run('Applied machine '), '<w:r><w:pict><v:shapetype><v:textpath on="t"/></v:shapetype>'
+                          '<v:shape><v:textpath string="Jane Sample"/></v:shape></w:pict></w:r>', run('learning')),
+                     para('<w:r><w:ruby><w:rt>' + run('かんじ') + '</w:rt><w:rubyBase>' + run('漢字') +
+                          '</w:rubyBase></w:ruby></w:r>'),
+                     para('<m:oMath><m:r><m:t>x=1</m:t></m:r></m:oMath>')),
+            'Applied machine learning', 'Jane Sample', '漢字', 'x=1')
+
+    def test_smartart_and_charts(self):
+        doc = document()
+        point = '<dgm:pt><dgm:t><a:p><a:r><a:t>{}</a:t></a:r></a:p></dgm:t></dgm:pt>'
+        smart = add_part(doc, 'diagrams/data1.xml', '<dgm:dataModel><dgm:ptLst>' + point.format('Kubernetes')
+                         + point.format('Terraform') + '</dgm:ptLst></dgm:dataModel>', RT.DIAGRAM_DATA)
+        labels = '<c:cat><c:strRef><c:f>Sheet1!A2</c:f><c:strCache><c:ptCount val="1"/><c:pt idx="0"><c:v>Python</c:v></c:pt></c:strCache></c:strRef></c:cat>'
+        numbers = '<c:val><c:numRef><c:numCache><c:pt idx="0"><c:v>90</c:v></c:pt></c:numCache></c:numRef></c:val>'
+        series = f'<c:ser>{labels}{numbers}</c:ser>'
+        chart = add_part(doc, 'charts/chart1.xml', '<c:chartSpace><c:chart><c:title><a:p><a:r><a:t>Skills</a:t></a:r></a:p></c:title>'
+                         + series * 2 + '</c:chart></c:chartSpace>', RT.CHART)
+        for element in xml(para(f'<w:r><w:drawing><dgm:relIds r:dm="{smart}"/></w:drawing></w:r>')
+                           + para(f'<w:r><w:drawing><c:chart r:id="{chart}"/></w:drawing></w:r>')):
+            doc.element.body.insert(len(doc.element.body) - 1, element)
+        self.assertReads(doc, 'Kubernetes', 'Terraform', 'Skills', 'Python')
+        # On its own in a text box, which holds no other text.
+        doc = document()
+        smart = add_part(doc, 'diagrams/data1.xml', '<dgm:dataModel>' + point.format('Kubernetes') + '</dgm:dataModel>',
+                         RT.DIAGRAM_DATA)
+        drawing = f'<w:r><w:drawing><dgm:relIds r:dm="{smart}"/></w:drawing></w:r>'
+        doc.element.body.insert(0, xml(para(run('Led a team'), text_box(para(drawing))))[0])
+        self.assertReads(doc, 'Led a team', 'Kubernetes')
+
+    def test_a_drop_down_field(self):
+        entries = ''.join(f'<w:listEntry w:val="{name}"/>' for name in ('Excel', 'Python'))
+        for chosen, skill in (('<w:result w:val="1"/>', 'Python'), ('<w:default w:val="1"/>', 'Python'), ('', 'Excel')):
+            with self.subTest(chosen=chosen):
+                self.assertReads(document(para(run('Main skill: '), '<w:r><w:fldChar w:fldCharType="begin"><w:ffData><w:ddList>'
+                                               + chosen + entries + '</w:ddList></w:ffData></w:fldChar></w:r>')),
+                                 f'Main skill: {skill}')
+
+    def test_footnotes(self):
+        doc = document(para(run('Published two papers')))
+        add_part(doc, 'footnotes.xml', '<w:footnotes><w:footnote w:type="separator">' + para('<w:r><w:separator/></w:r>')
+                 + '</w:footnote><w:footnote>' + para(run('Journal of Kubernetes')) + '</w:footnote></w:footnotes>',
+                 RT.FOOTNOTES)
+        self.assertReads(doc, 'Published two papers', 'Journal of Kubernetes')
+
+    def test_headers_come_first_and_footers_last(self):
+        doc = document(para(run('Led a team')), table(row(cell(para(run('Python'))))))
+        doc.sections[0].header.paragraphs[0].text = 'Jane Sample'
+        doc.sections[0].header._element.append(xml(para(text_box(para(run('jane@example.com')))))[0])
+        doc.sections[0].footer.paragraphs[0].text = 'References on request'
+        self.assertReads(doc, 'Jane Sample', 'jane@example.com', 'Led a team', 'Python', 'References on request')
+
+    def test_only_headers_word_shows_and_each_once(self):
+        doc = document(para(run('Led a team')))
+        first = doc.sections[0]
+        first.header.paragraphs[0].text = 'Jane Sample'
+        first.first_page_header.paragraphs[0].text = 'Jane Sample'
+        first.first_page_header.add_paragraph('London')
+        first.even_page_header.paragraphs[0].text = 'Old even header'
+        self.assertReads(doc, 'Jane Sample', 'Led a team')
+        # The second section uses the first one's own first page.
+        second = doc.add_section(WD_SECTION.NEW_PAGE)
+        second.different_first_page_header_footer = True
+        self.assertReads(doc, 'Jane Sample', 'London', 'Led a team')
+        doc.settings.odd_and_even_pages_header_footer = True
+        self.assertReads(doc, 'Jane Sample', 'Old even header', 'London', 'Led a team')
+
+    def test_a_cv_with_text_we_cannot_read_is_refused(self):
+        for what, hidden in {
+                'another document': '<w:altChunk r:id="rId1"/>',
+                'a linked document': para('<w:subDoc r:id="rId1"/>'),
+                'a newer chart': para('<w:r><mc:AlternateContent><mc:Choice><cx:chart/></mc:Choice></mc:AlternateContent></w:r>'),
+                'a spreadsheet': para('<w:r><w:object><o:OLEObject DrawAspect="Content"/></w:object></w:r>'),
+                'an object in a text box': para(text_box(para(
+                    '<w:r><w:object><o:OLEObject DrawAspect="Content"/></w:object></w:r>'))),
+                'a chart that is missing from the file': para('<w:r><w:drawing><c:chart r:id="rId999"/></w:drawing></w:r>'),
+        }.items():
+            with self.subTest(what):
+                self.assertEqual(read(document(para(run('Led a team')), hidden)), (None, CANNOT_READ))
+
+    def test_an_attachment_shown_as_an_icon_does_not_refuse_the_cv(self):
+        self.assertReads(document(para(run('Led a team'), '<w:r><w:object><o:OLEObject DrawAspect="Icon"/></w:object></w:r>')),
+                         'Led a team')
+
+    def test_the_log_never_quotes_the_cv(self):
+        log = io.StringIO()
+        with redirect_stdout(log):
+            read_upload(saved(document(para(run('Secret name')), '<w:altChunk r:id="rId1"/>')), 'docx')
+        self.assertIn('CannotReadAll', log.getvalue())
+        self.assertNotIn('Secret', log.getvalue())
+
+
+class ScoreTests(unittest.TestCase):
+    JOB = 'Required: Python, Kubernetes and Terraform. You will run our cloud services with a small team.'
+
+    def scan(self, *body):
+        product.limiter.enabled = False
+        self.addCleanup(setattr, product.limiter, 'enabled', True)
+        with redirect_stdout(io.StringIO()):
+            reply = product.app.test_client().post('/api/scan', data={
+                'job_description': self.JOB, 'resume_file': (io.BytesIO(saved(document(*body))), 'cv.docx')})
+        return reply.status_code, reply.get_json()
+
+    def test_skills_in_a_sidebar_count_as_much_as_on_the_page(self):
+        cv, skills = para(run('Ran Python services for five years.')), para(run('Kubernetes, Terraform'))
+        _, plain = self.scan(cv, skills)
+        _, sidebar = self.scan(para(run('Ran Python services for five years.'), text_box(skills)))
+        self.assertIn('kubernetes', str(sidebar['matched_keywords']).lower())
+        for name in ('match_score', 'matched_keywords', 'missing_keywords', 'ats_formatting'):
+            self.assertEqual(sidebar[name], plain[name], name)
+
+    def test_a_cv_we_cannot_read_in_full_gets_no_score(self):
+        status, reply = self.scan(para(run('Ran Python services')), '<w:altChunk r:id="rId1"/>')
+        self.assertEqual((status, reply), (400, {'error': CANNOT_READ}))
+
+
+def as_read_before(doc):
+    """How CVs were read until December 2026: python-docx's own paragraphs, then its tables."""
+    parts = [p.text for p in doc.paragraphs if p.text.strip()]
+    for tbl in doc.tables:
+        seen = set()
+        for tr in tbl.rows:
+            cells = []
+            for tc in tr.cells:
+                if tc._tc not in seen:
+                    seen.add(tc._tc)
+                    if tc.text.strip():
+                        cells.append(tc.text.strip())
+            if cells:
+                parts.append(' | '.join(cells))
+    return resume_parser.clean_text('\n'.join(parts))
+
+
+class SameAsBeforeTests(unittest.TestCase):
+    """So their scores can't change: everything after this step only sees the text."""
+
+    WORDS = ['Python', 'led', 'a team', 'SQL', '', ' ', 'café', '简历', 'line\nbreak', 'tab\tbed', '\n', 'Kubernetes  x']
+
+    def make(self, pick):
+        doc = Document()
+        for _ in range(pick.randint(1, 12)):
+            kind = pick.random()
+            if kind < 0.6:
+                p = doc.add_paragraph(style=pick.choice([None, 'List Bullet', 'Heading 1']))
+                for _ in range(pick.randint(0, 4)):
+                    p.add_run(pick.choice(self.WORDS)).bold = pick.random() < 0.3
+                if pick.random() < 0.2:
+                    p._p.append(xml(f'<w:hyperlink r:id="x">{run("my site")}</w:hyperlink>')[0])
+                if pick.random() < 0.2:
+                    p.add_run().add_break(pick.choice(list(WD_BREAK)[:3]))   # line, page or column
+            else:
+                rows, columns = pick.randint(1, 4), pick.randint(1, 4)
+                tbl = doc.add_table(rows, columns)
+                for tr in tbl.rows:
+                    for tc in tr.cells:
+                        tc.text = pick.choice(self.WORDS)
+                        if pick.random() < 0.3:
+                            tc.add_paragraph(pick.choice(self.WORDS))
+                if pick.random() < 0.5:
+                    top, left = pick.randrange(rows), pick.randrange(columns)
+                    tbl.cell(top, left).merge(tbl.cell(pick.randrange(top, rows), pick.randrange(left, columns)))
+        return doc
+
+    def test_the_same_text_for_files_that_were_read_in_full(self):
+        with_text = 0
+        for seed in range(100):
+            doc = self.make(random.Random(seed))
+            expected = as_read_before(doc)
+            text, error = resume_parser.extract_text_from_docx(io.BytesIO(saved(doc)))
+            self.assertEqual(text, expected or None, f'seed {seed}')
+            with_text += bool(expected)
+        self.assertGreater(with_text, 80)
+
+
+if __name__ == '__main__':
+    unittest.main()
