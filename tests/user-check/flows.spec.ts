@@ -1079,7 +1079,7 @@ test.describe('Clinic mode', () => {
     await cutOff(fixtures.fake_ai.scan, 'Mention stakeholders');
     await page.locator('#scanBtn').click();
     await expect(page.locator('#winsList')).toHaveText('Add Tableau if you have used it');
-    await expect(page.locator('#aiNote')).toContainText('did not come through: quick wins.');
+    await expect(page.locator('#aiNote')).toContainText('did not come through: some of the quick wins.');
     await cutOff(fixtures.fake_ai.clinic_rewrite, 'Wrote SQL');
     await page.locator('#rewriteBtn').click();
     await expect(page.locator('#rewrite')).toContainText('Built Power BI dashboards');
