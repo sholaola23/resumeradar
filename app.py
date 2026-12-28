@@ -1399,9 +1399,10 @@ SIGN_UP_ERRORS = {
 def _beehiiv_sign_up(email, first_name, utm_source, api_key, pub_id):
     """Ask Beehiiv to add the address and say what it answered.
 
-    'subscribed': the address is on the list. 'received': Beehiiv took the
-    sign-up but is still checking it, or waits for the person to confirm by
-    email. Anything else is a key of SIGN_UP_ERRORS.
+    'received': Beehiiv took the sign-up. Anything else is a key of
+    SIGN_UP_ERRORS. An address already on the list ('active') must get the same
+    answer as a new one ('validating' or 'pending'), or anyone could type an
+    address and find out whether it is on the list.
     """
     import requests as http_requests
     try:
@@ -1435,7 +1436,7 @@ def _beehiiv_sign_up(email, first_name, utm_source, api_key, pub_id):
         return 'unsure'
     # A status not listed here is never called a success.
     return {
-        'active': 'subscribed',
+        'active': 'received',
         'validating': 'received',
         'pending': 'received',
         'invalid': 'refused',
@@ -1453,8 +1454,8 @@ def subscribe_newsletter():
         JSON body with 'email' and 'first_name'.
 
     Returns:
-        {"success": true, "status": "subscribed" or "received"} once Beehiiv
-        has taken the sign-up, otherwise {"error": ...} with a 4xx or 5xx.
+        {"success": true} once Beehiiv has taken the sign-up, otherwise
+        {"error": ...} with a 4xx or 5xx.
     """
     try:
         data = request.get_json()
@@ -1489,7 +1490,7 @@ def subscribe_newsletter():
             return jsonify({"error": message}), status
 
         funnel_metrics.record("subscribe_completed")
-        return jsonify({"success": True, "status": outcome})
+        return jsonify({"success": True})
 
     except Exception as e:
         print(f"Newsletter subscription error: {log_safe.describe(e)}")

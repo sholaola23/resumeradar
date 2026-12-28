@@ -366,7 +366,8 @@ test.describe('Progress and success messages tell the truth', () => {
     await card.scrollIntoViewIfNeeded();
     await checkPage(page, 'newsletter sign-up refused');
 
-    // Taken, but Beehiiv is still checking it or waits for a confirm click.
+    // Taken, but still being checked: the same words as for an address already on
+    // the list ('sign up from the results page' in flows.spec.ts).
     // Pressing again while it waits asks only once.
     await mode('validating');
     let asked = 0;
@@ -382,11 +383,11 @@ test.describe('Progress and success messages tell the truth', () => {
     await expect(page.locator('#toastLive')).toHaveText('Subscribing...'); // screen readers hear the wait too
     await page.keyboard.press('Enter');
     release();
-    await expect(page.locator('#toastMessage')).toHaveText('Sign-up received. Check your inbox for an email from Shola’s Tech Notes.');
+    await expect(page.locator('#toastMessage')).toHaveText('Sign-up received. If you’re new to Shola’s Tech Notes, check your inbox for an email.');
     await checkPage(page, 'newsletter sign-up received');
     await expect(card).toBeHidden();
     expect(asked).toBe(1);
-    expect(await remembered()).toBeNull();
+    expect(await remembered()).toBe('true');
   });
 
   // The card is hidden, or off the screen, by the time the sign-up fails.

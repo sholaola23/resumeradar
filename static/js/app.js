@@ -89,12 +89,6 @@ document.addEventListener('DOMContentLoaded', () => {
         if (sessionStorage.getItem('resumeradar_subscribed') === 'true') markSubscribed();
     } catch (e) { /* storage blocked: nothing to move */ }
 
-    function skipGateThisVisit() {
-        try {
-            sessionStorage.setItem('resumeradar_gate_skipped', '1');
-        } catch (e) { /* not remembered; the card still goes from this report */ }
-    }
-
     function gateSkipped() {
         try {
             return sessionStorage.getItem('resumeradar_gate_skipped') === '1';
@@ -255,17 +249,13 @@ document.addEventListener('DOMContentLoaded', () => {
 
                 const result = await response.json();
                 // The server answers only once Beehiiv has (#159), and records subscribe_completed.
-                if (response.ok && result.status === 'subscribed') {
-                    markSubscribed();
-                    showToast('Subscribed to Shola’s Tech Notes.');
-                } else if (response.ok && result.status === 'received') {
-                    // Not on the list yet, so the card goes for this visit only.
-                    skipGateThisVisit();
-                    showToast('Sign-up received. Check your inbox for an email from Shola’s Tech Notes.');
-                } else {
+                if (!response.ok || result.success !== true) {
                     failure = result.error;
                     throw new Error(failure || 'Unexpected reply');
                 }
+                markSubscribed();
+                // The same words for a new address and one already on the list.
+                showToast('Sign-up received. If you’re new to Shola’s Tech Notes, check your inbox for an email.');
                 accepted = true;
             } catch (err) {
                 console.error('Inline gate signup error:', err);
@@ -293,7 +283,9 @@ document.addEventListener('DOMContentLoaded', () => {
     const inlineGateSkip = document.getElementById('inlineGateSkip');
     if (inlineGateSkip) {
         inlineGateSkip.addEventListener('click', () => {
-            skipGateThisVisit();
+            try {
+                sessionStorage.setItem('resumeradar_gate_skipped', '1');
+            } catch (e) { /* private mode — unlock still works this render */ }
             trackOncePerScan('gate_skipped');
             if (lastScanData) renderDeepResults(lastScanData);
         });

@@ -6,6 +6,7 @@ outside service in the code themselves, so a new one fails here until it has
 a check in CHECKED that breaks the service and reads what the visitor is told.
 """
 import ast
+import json
 import os
 import sys
 import threading
@@ -139,25 +140,26 @@ class OutsideCallTests(unittest.TestCase):
             return {'data': {'status': value}}
 
         cases = [
-            ('active', reply(201, status('active')), 200, 'subscribed'),
-            ('already on the list', reply(200, status('active')), 200, 'subscribed'),
-            ('still being checked', reply(201, status('validating')), 200, 'received'),
-            ('waits for a confirm click', reply(201, status('pending')), 200, 'received'),
-            ('invalid address', reply(201, status('invalid')), 400, None),
-            ('still unsubscribed', reply(201, status('inactive')), 400, None),
-            ('a status we do not know', reply(201, status('needs_attention')), 503, None),
-            ('no status', reply(201, {'data': {}}), 503, None),
-            ('not a subscription', reply(200, []), 503, None),
-            ('not JSON', reply(200), 503, None),
-            ('address refused', reply(400), 400, None),
-            ('address refused (422)', reply(422), 400, None),
-            ('key refused', reply(401), 503, None),
-            ('too many requests', reply(429), 503, None),
-            ('broken', reply(500), 503, None),
-            ('no connection', ConnectionError('me@example.com'), 503, None),
-            ('no answer in time', TimeoutError(), 503, None),
+            ('on the list', reply(201, status('active')), 200),
+            ('already on the list', reply(200, status('active')), 200),
+            ('still being checked', reply(201, status('validating')), 200),
+            ('waits for a confirm click', reply(201, status('pending')), 200),
+            ('invalid address', reply(201, status('invalid')), 400),
+            ('still unsubscribed', reply(201, status('inactive')), 400),
+            ('a status we do not know', reply(201, status('needs_attention')), 503),
+            ('no status', reply(201, {'data': {}}), 503),
+            ('not a subscription', reply(200, []), 503),
+            ('not JSON', reply(200), 503),
+            ('address refused', reply(400), 400),
+            ('address refused (422)', reply(422), 400),
+            ('key refused', reply(401), 503),
+            ('too many requests', reply(429), 503),
+            ('broken', reply(500), 503),
+            ('no connection', ConnectionError('me@example.com'), 503),
+            ('no answer in time', TimeoutError(), 503),
         ]
-        for case, answer, code, said in cases:
+        accepted = set()
+        for case, answer, code in cases:
             with self.subTest(case), patch('requests.post', side_effect=[answer]) as post, \
                     patch.object(app_module.funnel_metrics, 'record') as record, patch('builtins.print') as log:
                 response = self.sign_up()
@@ -165,12 +167,14 @@ class OutsideCallTests(unittest.TestCase):
                 self.assertEqual(post.call_count, 1)
                 self.assertLessEqual(sum(post.call_args.kwargs['timeout']), 6)
                 self.assertNotIn('me@example.com', str(log.call_args_list))
-                if said:
-                    self.assertEqual(response.get_json(), {'success': True, 'status': said})
+                if code == 200:
+                    # Nothing here may tell a new address from one already on the list.
+                    accepted.add(response.data)
                     record.assert_called_once_with('subscribe_completed')
                 else:
                     self.assert_says_it_failed(response, case)
                     record.assert_not_called()
+        self.assertEqual([json.loads(body) for body in accepted], [{'success': True}])
 
     def test_a_slow_beehiiv_holds_only_one_visitor_and_the_next_is_told(self):
         asked, answer = threading.Semaphore(0), threading.Event()
