@@ -6,17 +6,30 @@ Handles extraction of text from PDF, DOCX, and plain text resumes.
 import re
 import time
 import zipfile
-import pypdf.filters
-from pypdf import PdfReader
-from pypdf.generic import DictionaryObject
-from docx import Document
 
 from backend import log_safe
 
-# If the jbig2dec program is installed, pypdf saves parts of the PDF to a
-# temporary file for it to decode. A CV must never reach the disk, so pypdf is
-# told the program isn't there; no CV text is stored in that image format.
-pypdf.filters.JBIG2DEC_BINARY = None
+
+# pypdf and python-docx are imported where they are used. Only the process that
+# reads an upload needs them (backend/upload_reader.py), and pypdf would add
+# about 14MB to every web worker.
+def _load_pypdf():
+    import pypdf.filters
+    # If the jbig2dec program is installed, pypdf saves parts of the PDF to a
+    # temporary file for it to decode. A CV must never reach the disk, so pypdf
+    # is told the program isn't there; no CV text is stored in that image format.
+    pypdf.filters.JBIG2DEC_BINARY = None
+    return pypdf.PdfReader
+
+
+def _load_docx():
+    from docx import Document
+    return Document
+
+
+def load_library(file_type):
+    """Import what reading this type needs, ahead of reading it."""
+    return {'pdf': _load_pypdf, 'docx': _load_docx}[file_type]()
 
 
 # ---------------------------------------------------------------------------
@@ -37,16 +50,18 @@ MAX_PDF_PAGES = 50
 # 2. while extracting, stop once the text is clearly longer than a CV, or
 #    the time budget is spent (covers forms drawn many times over).
 MAX_PDF_CONTENT_BYTES = 3 * 1024 * 1024
-MAX_PDF_TEXT_CHARS = 100_000   # raw text; app.py caps the cleaned text at 50k
+MAX_PDF_TEXT_CHARS = 100_000   # without spaces; app.py caps the cleaned text at 50k
 PDF_EXTRACT_SECONDS = 3       # heaviest realistic CV QA built: 1.0s
 _PDF_TOO_MUCH = ("That file holds more text than a CV usually does. "
                  "Please upload just your CV or paste your CV text.")
 _PDF_TOO_COMPLEX = ("That PDF is more complex than we can process, often because of "
                     "heavy graphics. Please save a simpler version or paste your CV text.")
+PDF_UNREADABLE = "Could not read that PDF. Please try a different file or paste your CV text."
 
 
-class _PdfBudgetExceeded(Exception):
-    pass
+class _PdfBudgetExceeded(BaseException):
+    """Not an Exception, because pypdf carries on after any Exception raised
+    inside a form, which would hand back the text without that form's part."""
 
 
 def _pdf_content_size_ok(reader):
@@ -62,6 +77,7 @@ def _pdf_content_size_ok(reader):
     extracts text: a form without /Resources borrows them through /Parent
     (Claude review on PR 45). pypdf raises on a /Parent cycle, which the
     caller turns into the usual "could not read" message."""
+    from pypdf.generic import DictionaryObject
     total = 0
     seen = set()
 
@@ -169,7 +185,7 @@ def extract_text_from_pdf(file_path):
         return None, "That file doesn't look like a valid PDF. Please upload a real PDF or paste your CV text."
 
     try:
-        reader = PdfReader(_rewind(file_path))
+        reader = _load_pypdf()(_rewind(file_path))
 
         page_count = len(reader.pages)
         if page_count > MAX_PDF_PAGES:
@@ -190,11 +206,25 @@ def extract_text_from_pdf(file_path):
 
         def _count_text(text, *_args):
             nonlocal chars
-            chars += len(text)
+            # Spaces don't count: a PDF can hold many more than the CV shows.
+            chars += len("".join(text.split()))
             if chars > MAX_PDF_TEXT_CHARS:
                 raise _PdfBudgetExceeded(_PDF_TOO_MUCH)
 
+        # pypdf counts a form's text as it reads it, then again at each level it
+        # is handed up. Forgetting the first count leaves each text counted once.
+        from pypdf import PageObject
+        read_form = PageObject.extract_xform_text
+
+        def _read_form(*args, **kwargs):
+            nonlocal chars
+            before = chars
+            form_text = read_form(*args, **kwargs)
+            chars = before
+            return form_text
+
         text_parts = []
+        PageObject.extract_xform_text = _read_form
         try:
             for page in reader.pages:
                 page_text = page.extract_text(
@@ -205,6 +235,8 @@ def extract_text_from_pdf(file_path):
                     text_parts.append(page_text)
         except _PdfBudgetExceeded as exc:
             return None, str(exc)
+        finally:
+            PageObject.extract_xform_text = read_form
 
         full_text = "\n".join(text_parts)
 
@@ -213,12 +245,15 @@ def extract_text_from_pdf(file_path):
 
         return clean_text(full_text), None
 
+    except MemoryError:
+        raise   # backend/upload_reader.py tells the visitor the file is too heavy
+
     except Exception as e:
         # Log the library detail, but don't hand it to the client.
         print(f"PDF parse error: {log_safe.describe(e)}")
         if "decrypt" in str(e).lower() or "password" in str(e).lower():
             return None, "That PDF is password-protected. Please remove the password or paste your CV text."
-        return None, "Could not read that PDF. Please try a different file or paste your CV text."
+        return None, PDF_UNREADABLE
 
 
 def _docx_zip_is_safe(file_path):
@@ -299,7 +334,7 @@ def extract_text_from_docx(file_path):
         return None, sniff_error
 
     try:
-        doc = Document(_rewind(file_path))
+        doc = _load_docx()(_rewind(file_path))
         text_parts = []
 
         # Extract text from paragraphs
@@ -309,9 +344,13 @@ def extract_text_from_docx(file_path):
 
         # Also extract text from tables (common in resumes)
         for table in doc.tables:
+            seen = set()   # python-docx gives a merged cell once for each place it covers
             for row in table.rows:
                 row_text = []
                 for cell in row.cells:
+                    if cell._tc in seen:
+                        continue
+                    seen.add(cell._tc)
                     if cell.text.strip():
                         row_text.append(cell.text.strip())
                 if row_text:
@@ -323,6 +362,9 @@ def extract_text_from_docx(file_path):
             return None, "The DOCX file appears to be empty. Try pasting your CV text directly."
 
         return clean_text(full_text), None
+
+    except MemoryError:
+        raise   # backend/upload_reader.py tells the visitor the file is too heavy
 
     except Exception as e:
         print(f"DOCX parse error: {log_safe.describe(e)}")

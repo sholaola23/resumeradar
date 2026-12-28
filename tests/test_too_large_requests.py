@@ -2,7 +2,8 @@
 went wrong" (issues #163 and #137).
 
 These cover routes added later as well as today's:
-- every route that takes a body answers 413 to a request over 5 MB;
+- every route that takes a body answers 413 to a request over its limit, 5 MB for
+  an upload and 600 KB for anything else;
 - every upload route (UPLOADS, which test_uploads_stay_in_memory.py keeps
   complete) also says so when only reading the body shows it is too large.
 """
@@ -20,10 +21,13 @@ from docx import Document  # noqa: E402
 from pypdf import PdfWriter  # noqa: E402
 from werkzeug.test import EnvironBuilder, run_wsgi_app  # noqa: E402
 
+from backend import upload_reader  # noqa: E402
+from backend.resume_parser import PDF_UNREADABLE  # noqa: E402
+from test_upload_limits import LINUX, NEEDS_TOO_MUCH, _pdf_with_form, _reader  # noqa: E402
 from test_uploads_stay_in_memory import JD, UPLOADS, _form, product  # noqa: E402
 
 LIMIT = 5 * 1024 * 1024
-TOO_LARGE = {'error': 'Your CV is too large. The maximum size is 5MB.'}
+TOO_LARGE = {'error': 'Your CV is too large. Please choose a file under 5MB or paste your CV text.'}
 TOO_MUCH_TEXT = {'error': 'That is too much text. Please paste just your CV (up to 50,000 characters) '
                           'and the job advert (up to 20,000 characters).'}
 LETTER = '/api/generate/cover-letter'
@@ -56,14 +60,17 @@ class TooLargeTests(unittest.TestCase):
         self.assertEqual(product.app.config['MAX_CONTENT_LENGTH'], LIMIT)
 
     def test_every_route_that_takes_a_body_says_a_request_is_too_large(self):
-        bodies = {'multipart/form-data; boundary=b': TOO_LARGE, 'application/json': TOO_MUCH_TEXT}
+        text_limit = product.MAX_TEXT_BODY_LENGTH
+        bodies = [('multipart/form-data; boundary=b', LIMIT, TOO_LARGE)]
+        bodies += [(kind, size, TOO_MUCH_TEXT) for size in (text_limit, LIMIT)
+                   for kind in ('application/json', 'application/x-www-form-urlencoded', 'text/plain', None)]
         checked = 0
         for rule in product.app.url_map.iter_rules():
             path = re.sub(r'<[^>]+>', 'x', rule.rule)
             for method in sorted(rule.methods & {'POST', 'PUT', 'PATCH', 'DELETE'}):
-                for content_type, expected in bodies.items():
-                    with self.subTest(path=path, method=method, content_type=content_type):
-                        resp = self.client.open(path, method=method, data=b'x' * (LIMIT + 1), content_type=content_type)
+                for content_type, size, expected in bodies:
+                    with self.subTest(path=path, method=method, content_type=content_type, size=size):
+                        resp = self.client.open(path, method=method, data=b'x' * (size + 1), content_type=content_type)
                         self.assertEqual((resp.status_code, resp.get_json()), (413, expected))
                     checked += 1
         self.assertGreater(checked, 20)
@@ -137,10 +144,13 @@ class ClinicRefusedFileTests(unittest.TestCase):
             patcher.start()
             self.addCleanup(patcher.stop)
 
-    def _post(self, **kwargs):
+    def _post(self, status=400, **kwargs):
         resp = product.app.test_client().post('/api/clinic/scan', **kwargs)
-        self.assertEqual(resp.status_code, 400)
+        self.assertEqual(resp.status_code, status)
         return resp.get_json()
+
+    def _assert_file_refused(self, error, status=400, name='cv.pdf', content=b'%PDF-'):
+        self.assertEqual(self._post(status, **_form(name, content)), {'error': error, 'bad_file': True})
 
     def test_every_kind_of_refused_file_is_marked(self):
         kinds = {
@@ -158,6 +168,45 @@ class ClinicRefusedFileTests(unittest.TestCase):
                 reply = self._post(**_form(name, content))
                 self.assertTrue(reply['error'])
                 self.assertIs(reply.get('bad_file'), True)
+
+    # One test for each answer of the upload reader (backend/upload_reader.py).
+
+    @LINUX
+    def test_a_file_that_needs_too_much_memory_is_marked(self):
+        with _reader(NEEDS_TOO_MUCH):
+            self._assert_file_refused(upload_reader.TOO_HEAVY)
+
+    def test_a_file_that_takes_too_long_is_marked(self):
+        with _reader('while True: pass'), patch.object(upload_reader, 'READ_SECONDS', 1):
+            self._assert_file_refused(upload_reader.TOO_HEAVY)
+
+    def test_a_file_with_far_too_much_text_is_marked(self):
+        self._assert_file_refused(upload_reader.TOO_MUCH_TEXT, name='cv.docx',
+                                  content=_docx('word ' * (upload_reader.MAX_TEXT_CHARS // 4)))
+
+    def test_a_pdf_with_an_unreadable_part_is_marked(self):
+        self._assert_file_refused(PDF_UNREADABLE, content=_pdf_with_form(b'(Led a team) Tj /Bad Tz'))
+
+    def test_a_file_sent_after_several_slow_ones_is_marked(self):
+        product.limiter.enabled = True
+        product.limiter.storage.reset()
+        self.addCleanup(product.limiter.storage.reset)
+        product._count_reading_time(product.clinic.reading_visitor('device'), product.READING_SECONDS_ALLOWED + 1)
+        self._assert_file_refused(upload_reader.PAUSED, status=429)
+
+    def test_a_file_that_only_has_to_wait_is_kept(self):
+        # The page sends the same file again by itself.
+        busy = {'error': product.CLINIC_BUSY_MESSAGE, 'busy': True}
+        with patch.object(product, 'read_upload', return_value=upload_reader._refused(upload_reader.BUSY, status=503)):
+            self.assertEqual(self._post(503, **_form('cv.pdf', b'%PDF-')), busy)
+        with patch.object(product.clinic, 'ai_slots_full', return_value=True):
+            self.assertEqual(self._post(503, **_form('cv.pdf', b'%PDF-')), busy)
+
+    def test_every_answer_of_the_upload_reader_has_a_test_here(self):
+        with open(upload_reader.__file__, encoding='utf-8') as fh:
+            answers = set(re.findall(r'_refused\((\w+)[,)]', fh.read())) - {'message'}
+        self.assertEqual(answers, {'TOO_HEAVY', 'TOO_MUCH_TEXT', 'PDF_UNREADABLE', 'PAUSED', 'BUSY'},
+                         'Add a test above for each new answer, and a row to REFUSED in tests/user-check/flows.spec.ts.')
 
     def test_other_problems_do_not_blame_the_file(self):
         for data in ({'job_description': JD, 'resume_text': 'Hi'},

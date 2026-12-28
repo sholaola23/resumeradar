@@ -23,10 +23,12 @@ from flask_cors import CORS
 from flask_limiter import Limiter
 from dotenv import load_dotenv
 from werkzeug.exceptions import RequestEntityTooLarge
+from werkzeug.formparser import FormDataParser
 from werkzeug.middleware.proxy_fix import ProxyFix
 
 from backend import log_safe
 from backend.resume_parser import parse_resume
+from backend.upload_reader import read_upload
 from backend.fix_ranker import rank_fixes
 from backend.transferable_skills import find_bridges
 from backend.keyword_engine import extract_keywords_from_text, calculate_match, analyze_ats_formatting, calculate_recruiter_tips_score, analyze_requirements, locate_job_terms, keyword_display_map, explain_match
@@ -39,8 +41,8 @@ from backend.role_content import ROLE_CONTENT
 from backend.site_copy import STRAPLINE, PRIVACY_LINE
 from backend.cv_pdf_generator import generate_cv_pdf
 from backend.cv_docx_generator import generate_cv_docx
-import stripe
 from backend.stripe_utils import (
+    load_stripe,
     create_checkout_session, verify_checkout_payment, verify_webhook_signature,
     create_bundle_checkout_session, verify_bundle_payment,
 )
@@ -64,13 +66,35 @@ from backend import clinic
 # Load environment variables (override=True ensures .env values take priority)
 load_dotenv(override=True)
 
+class _FormParser(FormDataParser):
+    """Holds every kind of form to the same number of fields."""
+
+    def _parse_urlencoded(self, stream, *args):
+        body = stream.read()
+        if body.count(b'&') >= self.max_form_parts:
+            raise RequestEntityTooLarge()
+        return super()._parse_urlencoded(io.BytesIO(body), *args)
+
+
 class _Request(Flask.request_class):
     """Uploads stay in memory on every route, so no CV can be left on disk if
     the process dies. Werkzeug's default spills an upload over 500 KB to a
     temporary file; MAX_CONTENT_LENGTH (5 MB) bounds the memory this uses."""
 
+    form_data_parser_class = _FormParser
+
     def _get_file_stream(self, total_content_length, content_type, filename=None, content_length=None):
         return io.BytesIO()
+
+    @property
+    def max_content_length(self):
+        """Only a file upload may use the full 5 MB. Everything else a page
+        sends is text: the longest CV and job description we accept come to
+        0.3 MB at most."""
+        limit = super().max_content_length
+        if self.mimetype == 'multipart/form-data':
+            return limit
+        return min(limit, MAX_TEXT_BODY_LENGTH)
 
 
 # Initialize Flask app
@@ -99,6 +123,17 @@ CORS(
 # any client-supplied values, so attackers can't spoof X-Forwarded-For to
 # bypass per-IP rate limits.
 app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1)
+
+
+def _log_crash(exc_info):
+    """Log an uncaught error without its message, which can quote the request."""
+    app.logger.error("Exception on %s [%s]\n%s", log_safe.address(request.path),
+                     request.method, log_safe.where(exc_info))
+
+
+app.log_exception = _log_crash
+# werkzeug is Flask's development server; production doesn't run it.
+log_safe.set_up_logging(app.name, 'werkzeug')
 
 # Cloudflare's published edge ranges. Only a request whose TCP peer is in one
 # of these came through Cloudflare, so only then is CF-Connecting-IP real.
@@ -196,6 +231,8 @@ limiter = Limiter(
     # Redis blip must degrade rate limiting, not 500 every limited route
     swallow_errors=True,
     in_memory_fallback_enabled=True,
+    # A Redis that stops answering must not hold requests, or the upload queue.
+    storage_options={'socket_timeout': 2.0, 'socket_connect_timeout': 2.0},
 )
 
 # Exempt static assets from rate limiting — they'd burn through global limits during spikes
@@ -206,6 +243,7 @@ def _exempt_static():
 # File upload configuration
 ALLOWED_EXTENSIONS = {'pdf', 'docx'}
 MAX_CONTENT_LENGTH = 5 * 1024 * 1024  # 5MB max file size
+MAX_TEXT_BODY_LENGTH = 600_000  # any body that is not a file upload
 
 app.config['MAX_CONTENT_LENGTH'] = MAX_CONTENT_LENGTH
 
@@ -340,6 +378,7 @@ MAX_JOB_DESCRIPTION_CHARS = 20_000
 MAX_RESUME_CHARS = 50_000
 JOB_DESCRIPTION_TOO_LONG_MESSAGE = f"The job description is too long. Please paste just the job advert (up to {MAX_JOB_DESCRIPTION_CHARS:,} characters)."
 RESUME_TEXT_TOO_LONG_MESSAGE = f"Your CV text is too long. Please paste just your CV (up to {MAX_RESUME_CHARS:,} characters)."
+FILE_TOO_LARGE_MESSAGE = "Your CV is too large. Please choose a file under 5MB or paste your CV text."
 TOO_MUCH_TEXT_MESSAGE = (f"That is too much text. Please paste just your CV (up to {MAX_RESUME_CHARS:,} characters) "
                          f"and the job advert (up to {MAX_JOB_DESCRIPTION_CHARS:,} characters).")
 
@@ -354,13 +393,43 @@ def allowed_file(filename):
     return '.' in filename and filename.rsplit('.', 1)[1].lower() in ALLOWED_EXTENSIONS
 
 
-def _parse_upload(resume_file):
+# Everyone's uploads share one queue, so a visitor may only use so much of its
+# processor time in 5 minutes. The first part of every file is free. That covers
+# an ordinary CV, so people who share an address don't use up each other's.
+# Counted in the rate limiter's own storage. If that is down nobody is paused.
+READING_SECONDS_ALLOWED = 6
+READING_WINDOW_SECONDS = 300
+FREE_SECONDS_PER_FILE = 0.3
+
+
+def _count_reading_time(visitor, seconds, give_back=False):
+    """Count a file's processor time against its sender, or take that back."""
+    used = round((seconds - FREE_SECONDS_PER_FILE) * 1000)
+    if used > 0 and limiter.enabled:
+        try:
+            limiter.storage.incr(f'reading-time:{visitor}', READING_WINDOW_SECONDS,
+                                 amount=-used if give_back else used)
+        except Exception as e:
+            print(f"Reading time not counted: {log_safe.describe(e)}")
+
+
+def _parse_upload(resume_file, visitor, **options):
     """Read an uploaded CV that allowed_file() has accepted. Every upload route
-    uses this. The file is only ever in memory, and is dropped as soon as it is
-    read, not when the request ends."""
+    uses this, so each file is read under upload_reader's memory and time limits.
+    The file is only ever in memory, and is dropped as soon as it is read, not
+    when the request ends."""
     file_type = resume_file.filename.rsplit('.', 1)[1].lower()
+
+    def paused():
+        try:
+            return limiter.enabled and limiter.storage.get(f'reading-time:{visitor}') >= READING_SECONDS_ALLOWED * 1000
+        except Exception:
+            return False
+
     try:
-        return parse_resume(file_path=resume_file.stream, file_type=file_type)
+        result = read_upload(resume_file.stream.getvalue(), file_type, paused=paused, **options)
+        _count_reading_time(visitor, result.get('seconds', 0))
+        return result
     finally:
         resume_file.close()
 
@@ -398,7 +467,7 @@ def _refuse_too_large():
     """Refuse an over-limit request before any route runs. Flask only notices
     when a route first reads the body, where the route's own `except Exception`
     can turn the refusal into "Something went wrong"."""
-    if (request.content_length or 0) > MAX_CONTENT_LENGTH:
+    if (request.content_length or 0) > request.max_content_length:
         abort(413)
 
 
@@ -674,14 +743,14 @@ def scan_resume():
         if resume_file and resume_file.filename:
             if not allowed_file(resume_file.filename):
                 return jsonify({"error": "Please upload a PDF or DOCX file."}), 400
-            parse_result = _parse_upload(resume_file)
+            parse_result = _parse_upload(resume_file, _client_ip())
         elif resume_text:
             parse_result = parse_resume(pasted_text=resume_text)
         else:
             return jsonify({"error": "Please upload your CV or paste your CV text."}), 400
 
         if parse_result["error"]:
-            return jsonify({"error": parse_result["error"]}), 400
+            return jsonify({"error": parse_result["error"]}), parse_result.get("status", 400)
 
         extracted_resume_text = parse_result["text"]
 
@@ -762,6 +831,8 @@ def scan_resume():
         # Lets /api/email-report and /api/download-report prove this result
         # came from us. Covers report fields only; stores nothing.
         response[report_signing.SIGNATURE_FIELD] = report_signing.sign(response)
+        # What the page sends back for a report. The rest can be far larger.
+        response["report_fields"] = [*report_signing.SIGNED_FIELDS, report_signing.SIGNATURE_FIELD]
 
         return jsonify(response)
 
@@ -799,7 +870,7 @@ def generate_cover_letter_endpoint():
         data = request.get_json(silent=True)
         if not isinstance(data, dict) or not all(
                 isinstance(data.get(name) or '', str) for name in ('resume_text', 'job_description', 'bundle_token')):
-            return jsonify({"error": "Invalid request."}), 400
+            return jsonify({"error": "We couldn't read that request. Please reload the page and try again."}), 400
 
         resume_text = (data.get('resume_text') or '').strip()
         job_description = (data.get('job_description') or '').strip()
@@ -1038,11 +1109,11 @@ def _send_confirm_email(email, signed_scan, resend_key):
     link = f"{SITE_URL}/confirm-email?t={report_signing.confirm_token(signed_scan, email)}"
     html_body = f"""
         <div style="font-family: 'Helvetica Neue', Arial, sans-serif; max-width: 560px; margin: 0 auto; color: #10161D;">
-            <h1 style="font-size: 20px; margin: 0 0 16px;">Confirm to receive your ResumeRadar report</h1>
-            <p style="font-size: 15px; line-height: 1.6; margin: 0 0 16px;">Someone asked for a ResumeRadar CV report to be sent to this address. If that was you, confirm below and your report will be sent from the ResumeRadar page you have open.</p>
-            <p style="margin: 24px 0;"><a href="{link}" style="display: inline-block; background: #0E5C4A; color: #FFFFFF; text-decoration: none; padding: 12px 24px; border-radius: 999px; font-weight: 600;">Confirm and get my report</a></p>
-            <p style="font-size: 13px; line-height: 1.6; color: #55606B; margin: 0 0 8px;">The link works for one hour. If you didn't ask for this, ignore this email and nothing else will be sent.</p>
-            <p style="font-size: 12px; color: #55606B; margin: 24px 0 0;">ResumeRadar, a free CV checker at <a href="{SITE_URL}/" style="color: #0E5C4A;">resumeradar.sholastechnotes.com</a></p>
+            <h1 style="font-family: Georgia, serif; font-size: 24px; font-weight: 400; line-height: 1.3; margin: 0 0 16px;">Confirm to receive your ResumeRadar report</h1>
+            <p style="font-size: 16px; line-height: 1.5; margin: 0 0 16px;">Someone asked for a ResumeRadar CV report to be sent to this address. If that was you, confirm below and your report will be sent from the ResumeRadar page you have open.</p>
+            <p style="margin: 24px 0;"><a href="{link}" style="display: inline-block; background: #0E5C4A; color: #FFFFFF; text-decoration: none; padding: 12px 32px; border-radius: 999px; font-size: 16px; font-weight: 600;">Confirm and get my report</a></p>
+            <p style="font-size: 14px; line-height: 1.5; color: #55606B; margin: 0 0 8px;">The link works for one hour. If you didn't ask for this, ignore this email and nothing else will be sent.</p>
+            <p style="font-size: 14px; line-height: 1.5; color: #55606B; margin: 24px 0 0;">ResumeRadar, a free CV checker at <a href="{SITE_URL}/" style="color: #0E5C4A;">resumeradar.sholastechnotes.com</a></p>
         </div>
         """
     text_body = (
@@ -1196,48 +1267,34 @@ def email_report():
                            if ai.get('ai_powered') else 'keyword breakdowns and ATS formatting checks')
 
         # Build the HTML email body
+        # Colours, sizes and spacing follow docs/DESIGN.md. A table, not flexbox:
+        # several mail apps ignore flexbox and would stack the three counts.
+        score_colour = '#46505A' if scan_data.get('match_score') is None else '#0E5C4A' if score >= 75 else '#B45309' if score >= 50 else '#B91C1C'
         html_body = f"""
-        <div style="font-family: 'Helvetica Neue', Arial, sans-serif; max-width: 600px; margin: 0 auto; color: #1f2937;">
-            <div style="background: linear-gradient(135deg, #1e3a5f 0%, #2563eb 100%); padding: 32px 24px; border-radius: 12px 12px 0 0;">
-                <h1 style="color: white; margin: 0; font-size: 24px;">ResumeRadar</h1>
-                <p style="color: rgba(255,255,255,0.8); margin: 4px 0 0; font-size: 14px;">{STRAPLINE}</p>
+        <div style="font-family: 'Helvetica Neue', Arial, sans-serif; max-width: 560px; margin: 0 auto; color: #10161D; font-size: 16px; line-height: 1.5;">
+            <div style="padding: 24px 0 16px; border-bottom: 1px solid #DDE2E0;">
+                <p style="margin: 0; font-size: 18px; font-weight: 600;">ResumeRadar</p>
+                <p style="margin: 0; font-size: 16px; font-family: Georgia, serif; font-style: italic; color: #55606B;">{STRAPLINE}</p>
             </div>
 
-            <div style="background: white; padding: 32px 24px; border: 1px solid #e5e7eb; border-top: none;">
-                <h2 style="margin: 0 0 8px; font-size: 20px; color: #1f2937;">Your job-description match estimate</h2>
+            <h1 style="margin: 24px 0 8px; font-family: Georgia, serif; font-size: 24px; font-weight: 400; line-height: 1.3;">Your job-description match estimate</h1>
+            <p style="margin: 0 0 8px; font-family: Georgia, serif; font-size: 52px; line-height: 1.1; color: {score_colour};">{score_label}</p>
+            <p style="margin: 0 0 24px;">{summary}</p>
 
-                <div style="text-align: center; margin: 24px 0;">
-                    <span style="font-size: 56px; font-weight: 800; color: {'#059669' if score >= 75 else '#d97706' if score >= 50 else '#dc2626'};">{score_label}</span>
-                </div>
+            <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin: 0 0 24px; background: #F4F6F5; border-radius: 8px;">
+                <tr>
+                    <td width="33%" style="padding: 16px;"><span style="font-family: Georgia, serif; font-size: 32px; line-height: 1.1;">{total_matched}</span><br><span style="font-size: 14px; color: #46505A;">Matched</span></td>
+                    <td width="33%" style="padding: 16px;"><span style="font-family: Georgia, serif; font-size: 32px; line-height: 1.1;">{total_missing}</span><br><span style="font-size: 14px; color: #46505A;">Missing</span></td>
+                    <td width="33%" style="padding: 16px;"><span style="font-family: Georgia, serif; font-size: 32px; line-height: 1.1;">{total_job_keywords}</span><br><span style="font-size: 14px; color: #46505A;">Total</span></td>
+                </tr>
+            </table>
 
-                <p style="font-size: 15px; line-height: 1.6; color: #4b5563;">{summary}</p>
+            <p style="margin: 0 0 24px;">Your full detailed report is attached as a PDF, including {report_contents}.</p>
 
-                <div style="display: flex; justify-content: space-around; margin: 24px 0; text-align: center;">
-                    <div>
-                        <div style="font-size: 24px; font-weight: 800; color: #059669;">{total_matched}</div>
-                        <div style="font-size: 11px; color: #9ca3af; text-transform: uppercase; letter-spacing: 0.5px;">Matched</div>
-                    </div>
-                    <div>
-                        <div style="font-size: 24px; font-weight: 800; color: #dc2626;">{total_missing}</div>
-                        <div style="font-size: 11px; color: #9ca3af; text-transform: uppercase; letter-spacing: 0.5px;">Missing</div>
-                    </div>
-                    <div>
-                        <div style="font-size: 24px; font-weight: 800; color: #1f2937;">{total_job_keywords}</div>
-                        <div style="font-size: 11px; color: #9ca3af; text-transform: uppercase; letter-spacing: 0.5px;">Total</div>
-                    </div>
-                </div>
-
-                <div style="background: #f3f4f6; padding: 16px; border-radius: 8px; margin-top: 24px;">
-                    <p style="margin: 0; font-size: 13px; color: #6b7280;">
-                        Your full detailed report is attached as a PDF, including {report_contents}.
-                    </p>
-                </div>
-            </div>
-
-            <div style="background: #1f2937; padding: 24px; border-radius: 0 0 12px 12px; text-align: center;">
-                <p style="color: #9ca3af; margin: 0 0 4px; font-size: 13px;">Built by <a href="https://www.linkedin.com/in/olushola-oladipupo/" style="color: #93c5fd; text-decoration: none;">Olushola Oladipupo</a></p>
-                <p style="color: #9ca3af; margin: 0 0 4px; font-size: 13px;">Check your own CV free at <a href="https://resumeradar.sholastechnotes.com/?utm_source=report_email&amp;utm_medium=email" style="color: #93c5fd; text-decoration: none;">resumeradar.sholastechnotes.com</a></p>
-                                <p style="color: #6b7280; margin: 0; font-size: 11px;">{PRIVACY_LINE}</p>
+            <div style="padding: 16px 0 24px; border-top: 1px solid #DDE2E0; font-size: 14px; color: #55606B;">
+                <p style="margin: 0 0 8px;">Built by <a href="https://www.linkedin.com/in/olushola-oladipupo/" style="color: #0E5C4A;">Olushola Oladipupo</a></p>
+                <p style="margin: 0 0 8px;">Check your own CV free at <a href="https://resumeradar.sholastechnotes.com/?utm_source=report_email&amp;utm_medium=email" style="color: #0E5C4A;">resumeradar.sholastechnotes.com</a></p>
+                <p style="margin: 0;">{PRIVACY_LINE}</p>
             </div>
         </div>
         """
@@ -1693,10 +1750,10 @@ def build_generate_from_upload():
         if not allowed_file(resume_file.filename):
             return jsonify({"error": "Please upload a PDF or DOCX file."}), 400
 
-        parse_result = _parse_upload(resume_file)
+        parse_result = _parse_upload(resume_file, _client_ip())
 
         if parse_result.get("error"):
-            return jsonify({"error": parse_result["error"]}), 400
+            return jsonify({"error": parse_result["error"]}), parse_result.get("status", 400)
 
         resume_text = parse_result.get("text", "")
         if not resume_text or len(resume_text.strip()) < 50:
@@ -2638,7 +2695,7 @@ def free_download_nigeria():
         # Layer 3: Verify Stripe session — unpaid + token matches metadata
         # Done BEFORE consuming nonce so transient Stripe failures allow retry
         try:
-            session = stripe.checkout.Session.retrieve(session_id)
+            session = load_stripe().checkout.Session.retrieve(session_id)
         except Exception:
             return jsonify({"error": "Could not verify checkout session."}), 400
 
@@ -3649,15 +3706,21 @@ def clinic_scan():
         if resume_file and resume_file.filename:
             if not allowed_file(resume_file.filename):
                 return _clinic_json({"error": "Please upload a PDF or DOCX file.", "bad_file": True}, 400)
-            parse_result = _parse_upload(resume_file)
+            if clinic.ai_slots_full():   # don't read a file only to turn it away
+                return _clinic_json({"error": CLINIC_BUSY_MESSAGE, "busy": True}, 503)
+            # A whole room uploads at once, and the page queues by itself, so
+            # don't hold the public site's threads while waiting.
+            parse_result = _parse_upload(resume_file, clinic.reading_visitor(device), wait=1)
         elif resume_text:
             if _too_long(resume_text, MAX_RESUME_CHARS):
                 return _clinic_json({"error": f"Your CV text is too long (up to {MAX_RESUME_CHARS:,} characters)."}, 400)
             parse_result = parse_resume(pasted_text=resume_text)
         else:
             return _clinic_json({"error": "Please paste your CV or choose a file."}, 400)
+        if parse_result.get("status") == 503:   # the page waits and tries again by itself
+            return _clinic_json({"error": CLINIC_BUSY_MESSAGE, "busy": True}, 503)
         if parse_result["error"]:
-            return _clinic_json({"error": parse_result["error"], "bad_file": bool(resume_file)}, 400)
+            return _clinic_json({"error": parse_result["error"], "bad_file": bool(resume_file)}, parse_result.get("status", 400))
         # Contact details are removed before anything else sees the text, but
         # the formatting check (local, rule-based) reads the original, so it
         # doesn't tell people to add details they had.
@@ -3683,6 +3746,8 @@ def clinic_scan():
         with clinic.ai_slot() as slot:
             if not slot.ok:
                 clinic.give_back(use)
+                # The page sends the same file again, so it only counts once.
+                _count_reading_time(clinic.reading_visitor(device), parse_result.get("seconds", 0), give_back=True)
                 return _clinic_json({"error": CLINIC_BUSY_MESSAGE, "busy": True}, 503)
             ai = get_ai_suggestions(cv_text, job_description, match_results, clinic=True, role=role)
         if ai.pop("unbilled", False):
@@ -3763,7 +3828,7 @@ def track_client_event():
     if not _origin_allowed(origin):
         # Reject silently with 204 so we don't reveal the gate or trigger retries.
         # Log for visibility into abuse patterns.
-        print(f"[/api/event] origin rejected: {origin or '<missing>'}")
+        print(f"[/api/event] origin rejected: {log_safe.address(origin) or '<missing>'}")
         return '', 204
     try:
         data = request.get_json(silent=True) or {}
@@ -4027,13 +4092,13 @@ def ratelimit_handler(e):
 
 @app.errorhandler(413)
 def too_large(e):
-    # Werkzeug also answers 413 for a pasted text field over 500 KB in a
-    # request under the 5 MB limit. One of exactly 5 MB is over it: Werkzeug
-    # refuses that too. No upload route takes JSON.
+    # Only a multipart form can hold a file. Werkzeug also answers 413 for a
+    # pasted text field over 500 KB in a form under the 5 MB limit. One of
+    # exactly 5 MB is over it: Werkzeug refuses that too.
     within_limit = request.content_length is not None and request.content_length < MAX_CONTENT_LENGTH
-    if within_limit or request.is_json:
+    if within_limit or request.mimetype != 'multipart/form-data':
         return jsonify({"error": TOO_MUCH_TEXT_MESSAGE}), 413
-    return jsonify({"error": "Your CV is too large. The maximum size is 5MB."}), 413
+    return jsonify({"error": FILE_TOO_LARGE_MESSAGE}), 413
 
 
 @app.errorhandler(404)

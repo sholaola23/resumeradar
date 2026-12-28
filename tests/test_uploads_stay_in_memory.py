@@ -6,6 +6,8 @@ These cover upload routes added later as well as today's:
 - app.py and backend/ hold no code that writes a file;
 - a view that reads request.files must be listed in UPLOADS below, and each one
   is run with a real upload while every file opened for writing is recorded;
+- each upload is read in a process of its own (backend/upload_reader.py), so the
+  write-recording tests run the same parser here, where writes can be seen;
 - pypdf and python-docx may not use temporary files anywhere we haven't checked;
 - a real gunicorn worker is killed while it parses, and nothing is left behind.
 """
@@ -31,11 +33,19 @@ import zipfile
 from unittest.mock import patch
 
 from docx import Document
-from pypdf import PdfWriter, filters
+from pypdf import PdfReader, PdfWriter, filters
 from pypdf.generic import NameObject, StreamObject
 
 with patch.dict(os.environ, {}, clear=True), patch('dotenv.load_dotenv'):
     import app as product
+
+from backend import resume_parser
+
+
+def _read_here(content, file_type, **_options):
+    """read_upload without the separate process, whose writes we couldn't see."""
+    return resume_parser.parse_resume(file_path=io.BytesIO(content), file_type=file_type)
+
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 # Random per run, so only a saved upload can hold it, never this file or its .pyc.
@@ -98,10 +108,14 @@ def _jbig2_pdf():
 def _jbig2_writes():
     """Run in a child process that has a jbig2dec program on its PATH. Returns
     the files written with the app as it is, then with pypdf allowed to use it."""
-    program = filters.shutil.which('jbig2dec')
+    def allowed():
+        filters.JBIG2DEC_BINARY = filters.shutil.which('jbig2dec')
+        return PdfReader
+
     results = []
-    for setting in (filters.JBIG2DEC_BINARY, program):
-        with patch.object(filters, 'JBIG2DEC_BINARY', setting), recorded_writes() as writes:
+    for load in (resume_parser._load_pypdf, allowed):
+        with patch.object(product, 'read_upload', _read_here), \
+                patch.object(resume_parser, '_load_pypdf', load), recorded_writes() as writes:
             resp = product.app.test_client().post('/api/scan', **_form('cv.pdf', _jbig2_pdf()))
         results.append({'error': resp.get_json()['error'],
                         'writes': [str(w) for w in writes if 'jbig2' in str(w)]})
@@ -251,9 +265,9 @@ class UploadRouteTests(unittest.TestCase):
         self.dropped = []
         real_parse_upload = product._parse_upload
 
-        def parse_upload(resume_file):
+        def parse_upload(resume_file, *args, **options):
             try:
-                return real_parse_upload(resume_file)
+                return real_parse_upload(resume_file, *args, **options)
             finally:
                 self.dropped.append(resume_file.stream.closed)
 
@@ -267,18 +281,17 @@ class UploadRouteTests(unittest.TestCase):
         self.assertEqual(views, set(UPLOADS), 'Add each view that reads request.files to UPLOADS in this file.')
 
     def test_real_uploads_are_read_without_touching_the_disk(self):
-        real_parse = product.parse_resume
         for view, path in UPLOADS.items():
             seen = {}
 
-            def parse(**kwargs):
-                seen['text'] = real_parse(**kwargs)['text']
+            def read(*args, **_options):
+                seen['text'] = _read_here(*args)['text']
                 # Stop here: what the route does with the text is tested elsewhere.
                 return {'text': None, 'error': 'stop', 'word_count': 0}
 
             with self.subTest(view=view), \
                     patch.dict(os.environ, {'CV_BUILDER_ENABLED': 'true'}), \
-                    patch.object(product, 'parse_resume', parse), \
+                    patch.object(product, 'read_upload', read), \
                     patch.object(product.clinic, 'is_open', return_value=True), \
                     patch.object(product, '_clinic_device', return_value='device'):
                 form = _form('cv.docx', _big_docx())
@@ -292,24 +305,24 @@ class UploadRouteTests(unittest.TestCase):
                 self.dropped.clear()
 
     def test_the_upload_is_dropped_when_the_parser_fails(self):
-        with patch.object(product, 'parse_resume', side_effect=RuntimeError('parser failed')):
+        with patch.object(product, 'read_upload', side_effect=RuntimeError('parser failed')):
             resp = product.app.test_client().post('/api/scan', **_form('cv.docx', _big_docx()))
         self.assertEqual(resp.status_code, 500)
         self.assertEqual(self.dropped, [True])
 
 
-# Runs the real app under gunicorn, but holds it inside the parser until killed.
+# Runs the real app under gunicorn, but holds it where the upload is read until killed.
 _STUCK_APP = '''
 import os, time
 from unittest.mock import patch
 with patch('dotenv.load_dotenv'):
     import app as product
-def stuck(**kwargs):
+def stuck(*args, **kwargs):
     with open(os.environ['PARSING_FLAG'] + '.new', 'w') as fh:
         fh.write(str(os.getpid()))
     os.rename(os.environ['PARSING_FLAG'] + '.new', os.environ['PARSING_FLAG'])
     time.sleep(120)
-product.parse_resume = stuck
+product.read_upload = stuck
 app = product.app
 '''
 

@@ -119,7 +119,7 @@
         var file = this.files[0];
         var tooLarge = !!file && file.size > 5 * 1024 * 1024;
         if (tooLarge) this.value = '';
-        text($('fileError'), tooLarge ? 'File too large. Maximum size is 5MB.' : '');
+        text($('fileError'), tooLarge ? 'Your CV is too large. Please choose a file under 5MB or paste your CV text.' : '');
         show($('fileError'), tooLarge);
     });
 
