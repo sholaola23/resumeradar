@@ -59,6 +59,7 @@ class EchoClaude:
         if 'Respond with ONLY valid JSON' in prompt:
             reply = dict.fromkeys(ai_analyzer._SCAN_KEYS, [])
             reply['summary'] = answer
+            reply['strengths'] = ['Clear layout']  # a reply with no advice is not cached
             answer = json.dumps(reply)
         return types.SimpleNamespace(
             content=[types.SimpleNamespace(type='text', text=answer)],

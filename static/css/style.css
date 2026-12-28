@@ -260,7 +260,7 @@ textarea { padding: var(--space-12); resize: vertical; }
 
 /* A panel inside a card: pale fill, no border. */
 .stat-box, .missing-keywords-tip, .subscore-details, .flagged-bullets, .ai-item, .ats-issue, .cover-point, .quick-win-item,
-.history-entry, .history-trend, .share-text, .jd-view-text, .cl-loading, .cl-error, .error-message, .ai-rest-note,
+.history-entry, .history-trend, .share-text, .jd-view-text, .cl-loading, .cl-error, .cl-note, .error-message, .ai-rest-note,
 .rescan-hint, .rescan-comparison, .file-selected {
     padding: var(--space-16);
     border-radius: var(--radius-sm);
@@ -603,7 +603,7 @@ ol.top-missing-list > .top-missing-item::before { content: counter(fix); positio
 .cl-generator { margin-top: var(--space-24); padding-top: var(--space-24); border-top: 1px solid var(--gray-200); }
 .cl-generate-btn { flex-direction: column; gap: 0; min-height: var(--control-large); }
 .cl-btn-free { font-size: var(--text-small); font-weight: 400; }
-.cl-output, .cl-loading, .cl-error { margin-top: var(--space-16); }
+.cl-output, .cl-loading, .cl-error, .cl-note { margin-top: var(--space-16); }
 .cl-output-header { margin-bottom: var(--space-12); }
 .cl-output-title { font-size: var(--text-large); font-weight: 600; }
 .cl-output-actions { display: flex; flex-wrap: wrap; gap: var(--space-8); }

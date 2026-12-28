@@ -478,9 +478,11 @@ document.addEventListener('DOMContentLoaded', () => {
         firedEvents.clear();
         trackEvent('scan_started');
 
-        // Show loading state
+        // Show loading state. The last report goes first, so a failed scan leaves none of it on screen.
+        resultsSection.style.display = 'none';
         setLoading(true);
 
+        let answered = false; // the server replied, so a fault after that is not the visitor's connection
         try {
             const formData = new FormData();
             formData.append('job_description', jobDescription);
@@ -513,6 +515,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 throw err;
             }
             clearTimeout(timeoutId);
+            answered = true;
 
             const data = await response.json();
 
@@ -528,6 +531,7 @@ document.addEventListener('DOMContentLoaded', () => {
             delete data.job_description_view;
             lastScanData = data;
             lastJobText = jobDescription;
+            document.dispatchEvent(new CustomEvent('rr:new-scan')); // before drawing, which can fail part-way
             try { activeJobKey = await ResumeRadarScan.jobKey(jobDescription); } catch (e) { activeJobKey = ''; }
 
             // Set scan ID for event deduplication
@@ -537,13 +541,24 @@ document.addEventListener('DOMContentLoaded', () => {
             refreshScanCount();
 
             // Every scan includes the complete free report; signup is optional.
-            renderResults(data);
+            try {
+                renderResults(data);
+            } catch (err) {
+                // Not a connection fault: the scan came back, but the page could not draw it.
+                console.error('Scan error:', err);
+                trackEvent('scan_failed');
+                resultsSection.style.display = 'none';
+                setLoading(false);
+                showError('Your scan finished, but this page could not show the report. Please try again. Your text is still here.');
+            }
 
         } catch (err) {
             console.error('Scan error:', err);
             trackEvent('scan_failed');
             setLoading(false);
-            showError('We could not reach ResumeRadar. Check your connection and try again. Your text is still here.');
+            showError(answered
+                ? 'The scan could not be finished. Please try again in a moment. Your text is still here.'
+                : 'We could not reach ResumeRadar. Check your connection and try again. Your text is still here.');
         } finally {
             setLoading(false);
         }
@@ -745,6 +760,7 @@ Nice to Have
             report.push(sanitizeAIText(ai.summary));
             report.push('');
         }
+        if (ai.partial_note) report.push(ai.partial_note, '');
 
         // Category Breakdown
         report.push('───────────────────────────────────────────');
@@ -1219,6 +1235,7 @@ Nice to Have
             report.push(sanitizeAIText(ai.summary));
             report.push('');
         }
+        if (ai.partial_note) report.push(ai.partial_note, '');
 
         // Missing keywords (compact)
         const missing = Object.entries(data.missing_keywords || {})
@@ -1474,10 +1491,12 @@ Nice to Have
         const restNote = document.getElementById('aiRestNote');
         // Past the visitor's daily scan limit the server sends its own note.
         const limitNote = (aiResting && suggestions.limit_note) || '';
+        // Part of the AI reply could not be used: the server names what is missing.
+        const partialNote = (suggestions && suggestions.partial_note) || '';
         if (restNote) {
             restNote.dataset.defaultText = restNote.dataset.defaultText || restNote.textContent;
-            restNote.textContent = limitNote || restNote.dataset.defaultText;
-            restNote.hidden = !aiResting;
+            restNote.textContent = limitNote || partialNote || restNote.dataset.defaultText;
+            restNote.hidden = !aiResting && !partialNote;
         }
         const letterNote = document.getElementById('coverLetterAiNote');
         // The letter writer has its own limit, so it still works then.
@@ -1490,7 +1509,7 @@ Nice to Have
         // Extract quick wins from AI suggestions
         let wins = [];
         if (suggestions.quick_wins && Array.isArray(suggestions.quick_wins)) {
-            wins = suggestions.quick_wins.slice(0, 5);
+            wins = suggestions.quick_wins;
         } else if (suggestions.critical_improvements && Array.isArray(suggestions.critical_improvements)) {
             wins = suggestions.critical_improvements.slice(0, 3);
         } else if (typeof suggestions === 'string') {
@@ -2070,7 +2089,7 @@ Nice to Have
             btn.querySelector('.cl-btn-text').textContent = on ? 'Writing...' : 'Write a first draft';
         }
 
-        document.addEventListener('rr:results-rendered', () => {
+        document.addEventListener('rr:new-scan', () => {
             const output = document.getElementById('coverLetterOutput');
             const hasLetter = btn.disabled || output.style.display === 'block'; // being written, or shown
             const sameCv = rescanningSameCv;
@@ -2087,14 +2106,19 @@ Nice to Have
             const output = document.getElementById('coverLetterOutput');
             const errorDiv = document.getElementById('coverLetterError');
             const body = document.getElementById('coverLetterBody');
+            // isNote: about a letter that was written, so not in the error style.
+            const showMessage = (message, isNote = false) => {
+                errorDiv.className = isNote ? 'cl-note' : 'cl-error';
+                errorDiv.style.display = 'block';
+                announce(errorDiv, message);
+            };
 
             // The CV and job description of the report on screen
             const resumeText = lastScanData && lastScanData.resume_text;
             const jobDesc = lastJobText;
 
             if (!resumeText || !jobDesc) {
-                errorDiv.textContent = 'Please complete a scan first so we have your CV and job description.';
-                errorDiv.style.display = 'block';
+                showMessage('Please complete a scan first so we have your CV and job description.');
                 return;
             }
 
@@ -2106,6 +2130,7 @@ Nice to Have
             errorDiv.style.display = 'none';
             trackEvent('cover_letter_started');
 
+            let answered = false;
             try {
                 const resp = await fetch('/api/generate/cover-letter', {
                     method: 'POST',
@@ -2113,6 +2138,7 @@ Nice to Have
                     body: JSON.stringify({ resume_text: resumeText, job_description: jobDesc }),
                 });
 
+                answered = true;
                 const data = await resp.json();
                 if (thisRun !== run) return;
 
@@ -2128,8 +2154,7 @@ Nice to Have
                     // The note under the button already says it when it shows.
                     const letterNote = document.getElementById('coverLetterAiNote');
                     if (aiFailed && (!letterNote || letterNote.hidden)) message += ' The cover letter key points above work without AI.';
-                    errorDiv.textContent = message;
-                    errorDiv.style.display = 'block';
+                    showMessage(message);
                     return;
                 }
 
@@ -2141,6 +2166,7 @@ Nice to Have
                 body.innerHTML = escapeHtml(data.cover_letter).replace(/\n\n/g, '</p><p>').replace(/\n/g, '<br>');
                 body.innerHTML = '<p>' + body.innerHTML + '</p>';
                 output.style.display = 'block';
+                if (data.note) showMessage(data.note, true);
 
                 // Copy handler
                 document.getElementById('copyCoverLetterFull').onclick = () => {
@@ -2164,10 +2190,15 @@ Nice to Have
                 };
             } catch (err) {
                 if (thisRun !== run) return;
-                errorDiv.textContent = 'Network error. Please check your connection and try again.';
-                errorDiv.style.display = 'block';
+                showMessage(answered
+                    ? 'The cover letter could not be written. Please try again in a moment.'
+                    : 'Network error. Please check your connection and try again.');
             } finally {
-                if (thisRun === run) showWriting(false);
+                if (thisRun === run) {
+                    showWriting(false);
+                    // Disabling the button dropped keyboard focus to the top of the page.
+                    if (document.activeElement === document.body) btn.focus({ preventScroll: true });
+                }
             }
         });
     })();

@@ -27,10 +27,10 @@
         show(err, false);
         fetch('/api/clinic/enter', { method: 'POST', headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ code: code }), credentials: 'same-origin' })
-            .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, status: r.status, d: d }; }); })
+            .then(function (r) { return r.json().catch(function () { return null; }).then(function (d) { return { ok: r.ok && !!d, d: d }; }); })
             .then(function (res) {
                 if (res.ok) { show($('codeStep'), false); show($('scanStep'), true); $('jobDescription').focus(); }
-                else { text(err, (res.d && res.d.error) || 'That code did not work.'); show(err, true); }
+                else { text(err, (res.d && res.d.error) || 'Your code could not be checked. Please try again.'); show(err, true); }
             })
             .catch(function () { text(err, 'No connection. Check your Wi-Fi or data and try again.'); show(err, true); })
             .then(function () { $('codeBtn').disabled = false; });
@@ -48,6 +48,7 @@
     var QUEUED = "The clinic is busy. You're in the queue; trying again in a moment.";
     var RETRYING = 'Trying again now. This can take up to a minute.';
     var VERY_BUSY = 'The clinic is very busy. Wait a minute, then try again.';
+    var REWRITE_FAILED = 'The Canva-ready version could not be made. Please try again.';
     var stepTimer = null;
     function progress(on, message, held) {
         show($('progress'), on);
@@ -95,7 +96,9 @@
                 if (ctrl) opts.signal = ctrl.signal;
                 fetch(url, opts).then(function (r) {
                     clearTimeout(timer); clearTimeout(retrying);
-                    return r.json().catch(function () { return {}; }).then(function (d) {
+                    return r.json().catch(function () { return null; }).then(function (d) {
+                        // An answer that isn't ours (a gateway's error page) is a fault, not a result.
+                        if (!d) { resolve({ ok: false, status: 500, d: {} }); return; }
                         if (r.status === 503 && d.busy && busyLeft > 0) {
                             busyLeft--; say.queued();
                             setTimeout(attempt, 4000 + Math.random() * 5000);
@@ -122,7 +125,7 @@
         }
         if (d.limit) { openFallback(); fail(d.error, false); return; }
         if (d.busy) { openFallback(); fail(VERY_BUSY, true); return; }
-        fail(d.error || 'Something went wrong. Please try again.', res.status >= 500);
+        fail(d.error || 'Your CV could not be checked. Please try again.', res.status >= 500);
         if (res.status >= 500) openFallback();
     }
 
@@ -171,7 +174,7 @@
                 last = { cv: res.d.resume_text, jd: jd, role: role ? role.value : '' };
                 render(res.d);
             })
-            .catch(function () { openFallback(); fail('No connection, or the connection is too slow. Your text is still here: try again.', true); })
+            .catch(function (e) { openFallback(); fail(e.message === 'network' ? 'No connection, or the connection is too slow. Your text is still here: try again.' : 'Your CV could not be checked. Your text is still here: try again.', true); })
             .then(function () { $('scanBtn').disabled = false; });
     }
     $('scanForm').addEventListener('submit', function (e) { e.preventDefault(); scan(); });
@@ -182,8 +185,8 @@
         text($('scoreNote'), d.score_explanation);
         var ai = d.ai_suggestions || {};
         text($('aiSummary'), ai.summary);
-        show($('aiNote'), !ai.ai_powered);
-        text($('aiNote'), ai.ai_powered ? '' : 'AI suggestions are not available right now, so these are rule-based tips.');
+        show($('aiNote'), !ai.ai_powered || !!ai.partial_note);
+        text($('aiNote'), ai.ai_powered ? ai.partial_note : 'AI suggestions are not available right now, so these are rule-based tips.');
 
         var fixes = $('fixList'); fixes.textContent = '';
         (d.ranked_fixes || []).forEach(function (f) {
@@ -194,7 +197,7 @@
             if (f.suggestion) { item.appendChild(document.createTextNode(': ' + f.suggestion)); }
             fixes.appendChild(item);
         });
-        (ai.critical_improvements || []).slice(0, 2).forEach(function (c) {
+        (ai.critical_improvements || []).forEach(function (c) {
             if (c && c.suggestion) li(fixes, (c.section ? c.section + ': ' : '') + c.suggestion);
         });
 
@@ -271,7 +274,7 @@
                 if (stale()) return;
                 if (!res.ok) {
                     if (res.d && res.d.reenter) { say(''); handleProblem(res); return; }
-                    say(res.d && res.d.busy ? VERY_BUSY : (res.d && res.d.error) || 'The Canva-ready version could not be made. Please try again.');
+                    say(res.d && res.d.busy ? VERY_BUSY : (res.d && res.d.error) || REWRITE_FAILED);
                     return;
                 }
                 var s = res.d.sections || {};
@@ -284,10 +287,10 @@
                     }).join('\n\n'));
                 }
                 if (s.education && s.education.length) addSection(box, 'Education', s.education.join('\n'));
-                say('Check every line is true before you use it. Add your name and contact details in Canva.');
+                say((res.d.note ? res.d.note + ' ' : '') + 'Check every line is true before you use it. Add your name and contact details in Canva.');
                 show(box, true);
             })
-            .catch(function () { say('No connection. Please try again.'); })
+            .catch(function (e) { say(e.message === 'network' ? 'No connection. Please try again.' : REWRITE_FAILED); })
             .then(function () { if (!stale()) btn.disabled = false; });
     });
 
