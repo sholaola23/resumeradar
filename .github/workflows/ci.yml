@@ -3,7 +3,7 @@ name: CI
 # Checks that run on every pull request and on every push to master (Shola,
 # 20 Nov 2026). Before this, pull requests showed no checks at all.
 #
-# Three jobs:
+# Four jobs:
 # - Secret scan: gitleaks over the full history of the commit under test.
 #   A finding fails the job.
 #   Known findings that are confirmed dead live in .gitleaksignore.
@@ -16,6 +16,9 @@ name: CI
 #   job spends no AI credit and sends no email. The builder stays off.
 #   It runs as three jobs side by side, each with a third of the tests and
 #   its own server, so it stays well inside its time limit (#164).
+# - User check result: one check, named "User check", that passes only when
+#   every part passed. It is the one to require before a merge, because its
+#   name stays the same when the number of parts changes (#189).
 #
 # No secrets or keys are used. The tests run with no ANTHROPIC_API_KEY, Redis,
 # Resend or Stripe keys, so they never call a paid API or send anything.
@@ -145,6 +148,8 @@ jobs:
 
       - name: Install redis-server
         # serve.py starts its own private Redis on 127.0.0.1, with no disk files.
+        # A slow package mirror fails here in 5 minutes instead of using up the job's 15.
+        timeout-minutes: 5
         run: sudo apt-get update -qq && sudo apt-get install -y -qq redis-server
 
       - name: Install the check's packages
@@ -154,6 +159,8 @@ jobs:
         run: bun run typecheck
 
       - name: Install Chromium
+        # It also installs system packages, so the same slow mirror can hold it up.
+        timeout-minutes: 5
         run: bun x playwright install --with-deps chromium
 
       - name: Check there are tests to run
@@ -166,3 +173,23 @@ jobs:
         # --fully-parallel lets it split inside a spec file. Tests in a part
         # still run one at a time (workers: 1 in playwright.config.ts).
         run: bun x playwright test --fully-parallel --shard=${{ matrix.part }}/${{ strategy.job-total }}
+
+  user-check-result:
+    # Branch protection on master looks for this exact name. Renaming it leaves
+    # every PR waiting for a check that never reports.
+    name: User check
+    needs: user-check
+    # Keep always(). Without it, GitHub skips this job when a part fails, and a
+    # skipped job counts as a pass for a required check.
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Every part passed
+        # "success" only when all parts passed. One failed, cancelled, timed out
+        # or skipped part gives another value, and this fails.
+        env:
+          PARTS_RESULT: ${{ needs.user-check.result }}
+        run: |
+          echo "User check parts: ${PARTS_RESULT}"
+          test "$PARTS_RESULT" = "success"
