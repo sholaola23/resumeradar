@@ -49,7 +49,7 @@ TOO_MUCH_TEXT = ("That file holds more text than a CV usually does. "
                  "Please upload just your CV or paste your CV text.")
 BUSY = ("We're still reading other CVs. "
         "Please try again in a minute or paste your CV text.")
-PAUSED = ("Your last few files were too complex for us to read. "
+PAUSED = ("Your last few files took a long time to read. "
           "Please paste your CV text, or try another file in 5 minutes.")
 
 _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -86,8 +86,8 @@ def _turn(wait):
 def read_upload(content, file_type, wait=WAIT_FOR_TURN_SECONDS, paused=lambda: False):
     """Text of an uploaded PDF or DOCX, given as bytes. Same result as
     resume_parser.parse_resume, plus a "status" for the reply if it wasn't
-    read, and "heavy" if it went past the limits. `paused` says whether this
-    visitor has to wait before sending another file."""
+    read, and "seconds" of processor time if a process read it. `paused` says whether
+    this visitor has to wait before sending another file."""
     if not _waiting.acquire(timeout=min(wait, 1)):
         return _refused(BUSY, status=503)
     try:
@@ -104,18 +104,31 @@ def _read_in_turn(content, file_type, wait, paused):
             return _refused(BUSY, status=503)
         if paused():   # their earlier files may have been read meanwhile
             return _refused(PAUSED, status=429)
-        try:
-            done = subprocess.run(
-                [*_COMMAND, file_type],
-                input=content, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                cwd=_ROOT, env={k: os.environ[k] for k in _ENV_NAMES if k in os.environ},
-                timeout=READ_SECONDS)
-        except subprocess.TimeoutExpired:
-            print("Upload not read: out of time")
-            return _refused(TOO_HEAVY, heavy=True)
+        before = _seconds_used_by_readers()
+        result = _read_in_own_process(content, file_type)
+        return {**result, "seconds": _seconds_used_by_readers() - before}
+
+
+def _seconds_used_by_readers():
+    """Processor time of this worker's finished reading processes. They run one
+    at a time, so the difference across one of them is its own."""
+    used = resource.getrusage(resource.RUSAGE_CHILDREN)
+    return used.ru_utime + used.ru_stime
+
+
+def _read_in_own_process(content, file_type):
+    try:
+        done = subprocess.run(
+            [*_COMMAND, file_type],
+            input=content, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+            cwd=_ROOT, env={k: os.environ[k] for k in _ENV_NAMES if k in os.environ},
+            timeout=READ_SECONDS)
+    except subprocess.TimeoutExpired:
+        print("Upload not read: out of time")
+        return _refused(TOO_HEAVY)
     if done.returncode < 0 or done.returncode == _OVER_THE_LIMIT:   # below 0: stopped by the system
         print(f"Upload not read: reader ended with {done.returncode}")
-        return _refused(TOO_HEAVY, heavy=True)
+        return _refused(TOO_HEAVY)
     if done.returncode:   # our fault, not the file's
         print(f"Upload reader failed: {done.stdout.decode()}")
         raise RuntimeError("upload reader failed")
@@ -158,7 +171,7 @@ def _main(file_type):
         result = parse_resume(file_path=content, file_type=file_type)
         if too_heavy():
             print("Upload not read: too much memory")
-            result = _refused(TOO_HEAVY, heavy=True)
+            result = _refused(TOO_HEAVY)
         elif result["text"] and len(result["text"]) > MAX_TEXT_CHARS:
             result = _refused(TOO_MUCH_TEXT)
     sys.stdout.write(json.dumps({**result, "log": log.getvalue().strip()}))

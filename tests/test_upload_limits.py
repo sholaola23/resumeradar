@@ -12,6 +12,7 @@ import ast
 import io
 import json
 import os
+import socket
 import subprocess
 import sys
 import time
@@ -179,6 +180,7 @@ class SameResultTests(unittest.TestCase):
                 with redirect_stdout(log):
                     expected = resume_parser.parse_resume(file_path=io.BytesIO(content), file_type=file_type)
                 result, logged = _read(content, file_type)
+                del result['seconds']   # taken off by _parse_upload
                 self.assertEqual(result, expected)
                 self.assertIn(log.getvalue().strip(), logged)
 
@@ -223,41 +225,77 @@ class EveryRouteTests(unittest.TestCase):
                 resp = product.app.test_client().post(path, **_form('cv.pdf', _pdf()))
                 self.assertEqual((resp.status_code, resp.get_json()['error']), (400, upload_reader.TOO_HEAVY))
 
-    def test_a_sender_of_files_that_pass_the_limits_is_paused_and_nobody_else(self):
+    def test_a_sender_of_slow_files_is_paused_and_nobody_else(self):
         product.limiter.enabled = True
-        for view, path in UPLOADS.items():
-            product.limiter.storage.reset()
-            self.addCleanup(product.limiter.storage.reset)
-            sender = ['first']
+        self.addCleanup(product.limiter.storage.reset)
+        ordinary = 'return {"text": None, "error": "read", "word_count": 0}'
+        # Slow, but inside every limit, so only its reading time gives it away.
+        slow = 'while time.process_time() < 1: pass\nreturn {"text": None, "error": "slow", "word_count": 0}'
+        stopped = 'while time.process_time() < 1: pass\nos.kill(os.getpid(), 9)'
+        real_get = product.limiter.storage.get
 
-            def send(content=b'%PDF-'):
-                # The clinic goes by device, as one room shares an address.
-                with patch.dict(os.environ, {'CV_BUILDER_ENABLED': 'true'}), \
+        def no_reading_time(key):
+            if key.startswith('reading-time:'):
+                raise ConnectionError
+            return real_get(key)
+
+        for view, path in UPLOADS.items():
+            sender = {}
+
+            def send(reader):
+                with _reader(reader), \
+                        patch.dict(os.environ, {'CV_BUILDER_ENABLED': 'true'}), \
+                        patch.object(product, 'READING_SECONDS_ALLOWED', 1.2), \
                         patch.object(product.clinic, 'is_open', return_value=True), \
-                        patch.object(product, '_clinic_device', side_effect=lambda: sender[0]), \
-                        patch.object(product, '_client_ip', side_effect=lambda: sender[0]):
-                    resp = product.app.test_client().post(path, **_form('cv.pdf', content))
+                        patch.object(product, '_clinic_device', side_effect=lambda: sender['device']), \
+                        patch.object(product, '_client_ip', side_effect=lambda: sender['address']):
+                    resp = product.app.test_client().post(path, **_form('cv.pdf', b'%PDF-'))
                 return resp.status_code, resp.get_json().get('error')
 
-            with self.subTest(view=view):
-                with _reader('return {"text": None, "error": "not a CV", "word_count": 0}'):
-                    for _ in range(product.HEAVY_FILES_ALLOWED + 1):   # an ordinary refusal doesn't count
-                        self.assertEqual(send(), (400, 'not a CV'))
-                with _reader('os.kill(os.getpid(), 9)'):
-                    for _ in range(product.HEAVY_FILES_ALLOWED):
-                        self.assertEqual(send(), (400, upload_reader.TOO_HEAVY))
-                with _reader('return {"text": None, "error": "read", "word_count": 0}'):
-                    self.assertEqual(send(), (429, upload_reader.PAUSED))
-                    # Files sent together are checked again when their turn comes.
-                    turns = iter([False, True])
-                    self.assertEqual(
-                        upload_reader.read_upload(b'x', 'pdf', paused=lambda: next(turns))['status'], 429)
-                    sender[0] = 'second'
-                    self.assertEqual(send(), (400, 'read'))
+            for reader, error in ((slow, 'slow'), (stopped, upload_reader.TOO_HEAVY)):
+                with self.subTest(view=view, error=error):
+                    product.limiter.storage.reset()
+                    sender.update(device='first', address='shared' if view == 'clinic_scan' else 'first')
+                    for _ in range(5):   # ordinary files are free
+                        self.assertEqual(send(ordinary), (400, 'read'))
+                    sent = 0
+                    while send(reader) == (400, error):
+                        sent += 1
+                        self.assertLess(sent, 4, 'A sender of slow files was never paused.')
+                    self.assertGreater(sent, 0)
+                    self.assertEqual(send(ordinary), (429, upload_reader.PAUSED))
                     # If the counts can't be read, nobody is locked out.
-                    sender[0] = 'first'
-                    with patch.object(product.limiter.storage, 'get', side_effect=ConnectionError):
-                        self.assertEqual(send(), (400, 'read'))
+                    with patch.object(product.limiter.storage, 'get', side_effect=no_reading_time):
+                        self.assertEqual(send(ordinary), (400, 'read'))
+                    # A clinic goes by device, as the whole room shares an address.
+                    sender['device'] = 'second'
+                    if view != 'clinic_scan':
+                        self.assertEqual(send(ordinary), (429, upload_reader.PAUSED))
+                        sender['address'] = 'second'
+                    self.assertEqual(send(ordinary), (400, 'read'))
+
+    @LINUX
+    def test_a_file_that_is_refused_at_once_is_not_counted_as_slow(self):
+        with _reader('os.kill(os.getpid(), 9)'):
+            result = _read()[0]
+        self.assertEqual(result['error'], upload_reader.TOO_HEAVY)
+        self.assertLess(result['seconds'], 1)
+
+    def test_a_redis_that_stops_answering_does_not_hold_the_upload_queue(self):
+        with socket.create_server(('127.0.0.1', 0)) as silent:   # accepts, never replies
+            code = ('from unittest.mock import patch\nwith patch("dotenv.load_dotenv"): import app, time\n'
+                    'started = time.monotonic()\ntry: app.limiter.storage.get("x")\n'
+                    'except Exception: print("GAVE UP", time.monotonic() - started < 8)')
+            out = subprocess.run([sys.executable, '-c', code], cwd=REPO, capture_output=True, text=True, timeout=60,
+                                 env={'PATH': os.environ['PATH'],
+                                      'REDIS_URL': f'redis://127.0.0.1:{silent.getsockname()[1]}/0'})
+        self.assertIn('GAVE UP True', out.stdout, out.stderr)
+
+    def test_files_sent_together_are_checked_again_when_their_turn_comes(self):
+        turns = iter([False, True])
+        with _reader('return {"text": "read", "error": None, "word_count": 1}'):
+            result = upload_reader.read_upload(b'x', 'pdf', paused=lambda: next(turns))
+        self.assertEqual((result['status'], result['error']), (429, upload_reader.PAUSED))
 
     def test_bodies_that_are_not_uploads_are_kept_small_on_every_route(self):
         limit = product.MAX_TEXT_BODY_LENGTH

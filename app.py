@@ -231,6 +231,8 @@ limiter = Limiter(
     # Redis blip must degrade rate limiting, not 500 every limited route
     swallow_errors=True,
     in_memory_fallback_enabled=True,
+    # A Redis that stops answering must not hold requests, or the upload queue.
+    storage_options={'socket_timeout': 2.0, 'socket_connect_timeout': 2.0},
 )
 
 # Exempt static assets from rate limiting — they'd burn through global limits during spikes
@@ -382,11 +384,13 @@ def allowed_file(filename):
     return '.' in filename and filename.rsplit('.', 1)[1].lower() in ALLOWED_EXTENSIONS
 
 
-# A visitor whose files keep going past the reading limits waits before sending
-# another, because everyone's uploads share one queue. Counted in the rate
-# limiter's own storage. If that is down nobody is paused.
-HEAVY_FILES_ALLOWED = 3
-HEAVY_FILES_PAUSE_SECONDS = 300
+# Everyone's uploads share one queue, so a visitor may only use so much of its
+# processor time in 5 minutes. The first part of every file is free. That covers
+# an ordinary CV, so people who share an address don't use up each other's.
+# Counted in the rate limiter's own storage. If that is down nobody is paused.
+READING_SECONDS_ALLOWED = 6
+READING_WINDOW_SECONDS = 300
+FREE_SECONDS_PER_FILE = 0.3
 
 
 def _parse_upload(resume_file, visitor, **options):
@@ -395,21 +399,22 @@ def _parse_upload(resume_file, visitor, **options):
     The file is only ever in memory, and is dropped as soon as it is read, not
     when the request ends."""
     file_type = resume_file.filename.rsplit('.', 1)[1].lower()
-    key = f'heavy-files:{visitor}'
+    key = f'reading-time:{visitor}'   # in milliseconds
 
     def paused():
         try:
-            return limiter.enabled and limiter.storage.get(key) >= HEAVY_FILES_ALLOWED
+            return limiter.enabled and limiter.storage.get(key) >= READING_SECONDS_ALLOWED * 1000
         except Exception:
             return False
 
     try:
         result = read_upload(resume_file.stream.getvalue(), file_type, paused=paused, **options)
-        if result.pop('heavy', False) and limiter.enabled:
+        seconds = result.pop('seconds', 0) - FREE_SECONDS_PER_FILE
+        if seconds > 0 and limiter.enabled:
             try:
-                limiter.storage.incr(key, HEAVY_FILES_PAUSE_SECONDS)
+                limiter.storage.incr(key, READING_WINDOW_SECONDS, amount=round(seconds * 1000))
             except Exception as e:
-                print(f"Heavy file not counted: {log_safe.describe(e)}")
+                print(f"Reading time not counted: {log_safe.describe(e)}")
         return result
     finally:
         resume_file.close()
