@@ -146,6 +146,7 @@ class TypedAnswerTests(unittest.TestCase):
                 'a hidden field': field('Secret', F=4 | HIDDEN),
                 'a field that is only printed': field('Secret', F=4 | NOT_ON_SCREEN),
                 'a field with no size': field('Secret', Rect=(100, 600, 100, 640)),
+                'a field with no height': field('Secret', Rect=(100, 600, 300, 600)),
                 'a field with no place': field('Secret', Rect=None),
                 'a password': field('Secret', Ff=PASSWORD),
                 'a button': field('Secret', FT='/Btn', MK={'CA': 'Secret'}),
@@ -201,6 +202,8 @@ class TypedAnswerTests(unittest.TestCase):
         self.assertReads(form(field('R'), drawn=show(PAGE) + show('Results', 102, 612)), 'Results', 'R')
         self.assertReads(form(field('Go'), drawn=show(PAGE) + show('Go above', 50, 700) + show('Skill 1', 102, 612)),
                          'Go above', 'Skill 1', 'Go')
+        # Nor because the page has it outside the box.
+        self.assertReads(form(field('SQL'), drawn=show(PAGE) + show('SQL', 102, 660)), 'SQL', 'SQL')
 
     def test_a_faulty_field_with_no_answer_does_not_refuse_the_cv(self):
         faulty = [[1, 'Junior'], ['s'], 7, [ByteStringObject(b'\x9f'), 'Lead'], ['s', 'Senior']]
