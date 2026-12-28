@@ -7,7 +7,6 @@ from fpdf import FPDF
 from datetime import datetime
 
 from backend.score_format import whole_percent
-import io
 
 from backend.site_copy import STRAPLINE, PRIVACY_LINE
 from backend.keyword_engine import display_keyword
@@ -225,6 +224,8 @@ def generate_pdf_report(scan_data):
     if ai.get('summary'):
         pdf.section_title('Summary')
         pdf.body_text(ai['summary'])
+    if ai.get('partial_note'):
+        pdf.body_text(ai['partial_note'])
 
     # ══════════════════════════════════════════
     # CATEGORY BREAKDOWN

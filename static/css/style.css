@@ -260,7 +260,7 @@ textarea { padding: var(--space-12); resize: vertical; }
 
 /* A panel inside a card: pale fill, no border. */
 .stat-box, .missing-keywords-tip, .subscore-details, .flagged-bullets, .ai-item, .ats-issue, .cover-point,
-.history-entry, .history-trend, .share-text, .jd-view-text, .cl-loading, .cl-error, .error-message, .ai-rest-note,
+.history-entry, .history-trend, .share-text, .jd-view-text, .cl-loading, .cl-error, .cl-note, .error-message, .ai-rest-note,
 .rescan-hint, .rescan-comparison, .file-selected {
     padding: var(--space-16);
     border-radius: var(--radius-sm);
@@ -503,7 +503,7 @@ button.keyword-tag:hover { text-decoration-style: solid; }
 
 .career-help, .career-status { color: var(--gray-600); font-size: var(--text-small); }
 .career-status { margin-top: var(--space-8); color: var(--primary-dark); }
-.career-status:empty, .share-status:empty, .feedback-status:empty, .field-error:empty { display: none; }
+.career-status:empty, .feedback-status:empty, .field-error:empty { display: none; }
 
 .top-missing-list { margin-top: var(--space-16); list-style: none; counter-reset: fix; }
 #moreFixesList { margin-top: 0; counter-reset: fix 3; }
@@ -537,6 +537,8 @@ ol.top-missing-list > .top-missing-item::before { content: counter(fix); positio
 .share-icon { width: 20px; height: 20px; flex-shrink: 0; }
 .share-job { margin-top: var(--space-24); padding-top: var(--space-24); border-top: 1px solid var(--gray-200); }
 .share-job h3 { margin-bottom: var(--space-8); }
+/* Not display: none when empty, so a screen reader knows the status is there before it speaks. */
+.share-status:empty { margin: 0; }
 .share-status { margin-top: var(--space-12); color: var(--primary-dark); font-weight: 600; overflow-wrap: anywhere; }
 .share-group-link { margin-top: var(--space-8); }
 .share-group-link a, .share-page-note a { display: inline-flex; align-items: center; min-height: var(--control); color: var(--primary); font-weight: 600; text-underline-offset: 3px; }
@@ -604,7 +606,7 @@ ol.top-missing-list > .top-missing-item::before { content: counter(fix); positio
 .cl-generator { margin-top: var(--space-24); padding-top: var(--space-24); border-top: 1px solid var(--gray-200); }
 .cl-generate-btn { flex-direction: column; gap: 0; min-height: var(--control-large); }
 .cl-btn-free { font-size: var(--text-small); font-weight: 400; }
-.cl-output, .cl-loading, .cl-error { margin-top: var(--space-16); }
+.cl-output, .cl-loading, .cl-error, .cl-note { margin-top: var(--space-16); }
 .cl-output-header { margin-bottom: var(--space-12); }
 .cl-output-title { font-size: var(--text-large); font-weight: 600; }
 .cl-output-actions { display: flex; flex-wrap: wrap; gap: var(--space-8); }
@@ -624,14 +626,16 @@ ol.top-missing-list > .top-missing-item::before { content: counter(fix); positio
 .ats-tips h3 { margin-bottom: var(--space-8); }
 
 .history-bars { display: flex; align-items: flex-end; gap: var(--space-8); height: 120px; margin-bottom: var(--space-12); }
-.history-bar-wrap { display: flex; flex: 1; flex-direction: column; align-items: center; justify-content: flex-end; gap: var(--space-4); min-width: 0; height: 100%; }
-.history-bar { width: 100%; min-height: 4px; border-radius: var(--radius-mark) var(--radius-mark) 0 0; }
+.history-bar-wrap { position: relative; display: flex; flex: 1; flex-direction: column; align-items: center; justify-content: flex-end; gap: var(--space-4); min-width: 0; height: 100%; }
+/* Every bar is a share of the height left under a label (its line and gap), so heights compare. */
+.history-bar { --score: 0; flex: none; width: 100%; height: calc((100% - 1.5 * var(--text-small) - var(--space-4)) * var(--score)); min-height: 4px; border-radius: var(--radius-mark) var(--radius-mark) 0 0; }
 .history-bar-score, .history-entry-time { color: var(--gray-500); font-size: var(--text-small); }
 .history-bar-wrap.latest .history-bar-score { color: var(--ink); font-weight: 600; }
-/* Ten labels don't fit on a phone, so past six bars only the first and latest keep theirs. */
+/* Ten labels don't fit on a phone, so past six bars only the first and latest keep theirs.
+   The rest are hidden from sight only, so screen readers still get every score. */
 @media (max-width: 599px) {
     .history-bars { gap: var(--space-4); }
-    .history-bars:has(> :nth-child(7)) .history-bar-wrap:not(:first-child, :last-child) .history-bar-score { display: none; }
+    .history-bars:has(> :nth-child(7)) .history-bar-wrap:not(:first-child, :last-child) .history-bar-score { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 }
 .history-chart-title, .history-list-title { margin-bottom: var(--space-8); font-weight: 600; }
 .history-list-title { margin: var(--space-24) 0 0; }

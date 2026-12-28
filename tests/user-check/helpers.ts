@@ -125,11 +125,11 @@ export async function checkPage(page: Page, label: string) {
 }
 
 /** Fill the job description and paste the sample CV, then scan. */
-export async function scanPasted(page: Page) {
+export async function scanPasted(page: Page, job = fixtures.job_description) {
   await page.goto('/');
   await page.locator('.tab-btn[data-tab="paste"]').click();
   await page.locator('#resumeText').fill(fixtures.cv_text);
-  await page.locator('#jobDescription').fill(fixtures.job_description);
+  await page.locator('#jobDescription').fill(job);
   await page.locator('#scanBtn').click();
   await expectScanResults(page);
 }
@@ -151,6 +151,9 @@ export async function expectScanResults(page: Page) {
   if (await error.isVisible()) {
     throw new Error(`scan showed an error instead of results: ${(await error.innerText()).trim()}`);
   }
+  // The app moves focus to the score just after the results show. Going on sooner
+  // lets that take focus out of whatever the test opens next.
+  await expect(page.locator('#scoreHeading'), 'focus moves to the score').toBeFocused();
   await expect(results).toBeVisible();
   await expect(page.locator('#scoreNumber')).toHaveText(/\d/);
 }

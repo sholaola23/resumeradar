@@ -11,6 +11,11 @@
             if (key !== 'action_verbs') return `${matched} of ${total} found`;
             return matched < total ? `${matched} found, aim for ${total}` : `${matched} found`;
         },
+        // The server only needs the signed report fields, which it names, never
+        // the CV text. A whole scan can be too large to send back.
+        reportPayload(scan) {
+            return Object.fromEntries(scan.report_fields.map(name => [name, scan[name]]));
+        },
         scoreDelta(current, previous) {
             if (!current || !previous || !current.jobKey || !current.scoreVersion ||
                 current.jobKey !== previous.jobKey || current.scoreVersion !== previous.scoreVersion ||
@@ -52,6 +57,27 @@
                 });
             });
             return {positions, matched: terms.matched.size, missing: terms.missing.size};
+        },
+        // Every copy button on the site uses this. True only when the text was copied, so a
+        // caller says "copied" on true and says it could not copy on false (#123).
+        async copyText(text) {
+            try {
+                await navigator.clipboard.writeText(text);
+                return true;
+            } catch (e) { /* refused, or not in this browser: try the old way */ }
+            const focused = document.activeElement;
+            const area = document.createElement('textarea');
+            area.value = text;
+            area.setAttribute('readonly', '');
+            area.style.position = 'fixed';
+            area.style.opacity = '0';
+            document.body.appendChild(area);
+            area.select();
+            let copied = false;
+            try { copied = document.execCommand('copy'); } catch (e) { copied = false; }
+            area.remove();
+            if (focused) focused.focus({preventScroll: true});
+            return copied;
         },
         async jobKey(description) {
             const normalized = description.trim().toLowerCase().replace(/\s+/g, ' ');

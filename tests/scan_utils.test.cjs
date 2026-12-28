@@ -107,3 +107,9 @@ test('a category shows one count, not a weighted percentage beside it', () => {
   assert.equal(utils.categoryCount('action_verbs', {score: 60, matched: 4, total: 8}), '4 found, aim for 8');
   assert.equal(utils.categoryCount('action_verbs', {score: 100, matched: 12, total: 12}), '12 found');
 });
+
+test('a report request sends the fields the server names and nothing else', () => {
+  const scan = {match_score: 0, missing_keywords: {}, resume_text: 'my CV', report_signature: 's',
+    report_fields: ['match_score', 'missing_keywords', 'report_signature']};
+  assert.deepEqual(utils.reportPayload(scan), {match_score: 0, missing_keywords: {}, report_signature: 's'});
+});
