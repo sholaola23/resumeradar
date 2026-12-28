@@ -109,7 +109,7 @@ jobs:
   user-check:
     name: User check (${{ matrix.part }} of ${{ strategy.job-total }})
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: ${{ github.workflow != 'CI' && matrix.part == 2 && 2 || 15 }}
     strategy:
       # One red part doesn't stop the others, so one run shows every failure.
       fail-fast: false
@@ -155,6 +155,16 @@ jobs:
 
       - name: Install Chromium
         run: bun x playwright install --with-deps chromium
+
+      - name: Fault, part 2 hangs (nightly probe)
+        if: ${{ github.workflow != 'CI' && matrix.part == 2 }}
+        run: sleep 900
+
+      - name: Fault, one page broken (PR run)
+        if: ${{ github.workflow == 'CI' }}
+        run: |
+          sed -i 's/<h1/<img src="data:,"><h1/' ../../templates/404.html
+          git diff --stat
 
       - name: Walk every flow at 375px and 1280px
         # Playwright splits the tests, so a new test always lands in one part.
