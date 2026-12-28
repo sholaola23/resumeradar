@@ -444,6 +444,20 @@ document.addEventListener('DOMContentLoaded', () => {
         hideError();
     }
 
+    // A browser won't send a file that was edited, moved or deleted after it was
+    // chosen, and the request fails as if there were no connection. Reading the
+    // first byte tells the two apart. Offline, a file kept in the cloud can't be
+    // read either, so that is always a connection problem.
+    function fileChanged(file) {
+        if (navigator.onLine === false) return Promise.resolve(false);
+        return new Promise((resolve) => {
+            const reader = new FileReader();
+            reader.onload = () => resolve(false);
+            reader.onerror = () => resolve(true);
+            reader.readAsArrayBuffer(file.slice(0, 1));
+        });
+    }
+
     // ============================================================
     // FORM SUBMISSION
     // ============================================================
@@ -484,8 +498,9 @@ document.addEventListener('DOMContentLoaded', () => {
             formData.append('job_description', jobDescription);
             formData.append('journey_id', journeyId);
 
-            if (activeTab === 'upload' && hasFile) {
-                formData.append('resume_file', resumeFile.files[0]);
+            const sentFile = activeTab === 'upload' ? resumeFile.files[0] : null;
+            if (sentFile) {
+                formData.append('resume_file', sentFile);
             } else if (activeTab === 'paste' && resumeText) {
                 formData.append('resume_text', resumeText);
             }
@@ -506,6 +521,14 @@ document.addEventListener('DOMContentLoaded', () => {
                     trackEvent('scan_failed');
                     setLoading(false); // bring the form back first, so the error is not pushed off screen
                     showError('The scan is taking longer than usual. Please try again in a moment. Your text is still here.');
+                    return;
+                }
+                if (sentFile && await fileChanged(sentFile)) {
+                    trackEvent('scan_failed');
+                    // The same file can't work a second time.
+                    if (resumeFile.files[0] === sentFile) removeFileBtn.click();
+                    setLoading(false);
+                    showUploadError('Your CV file was changed, moved or deleted after you chose it. Please choose it again or paste your CV text.', dropZone);
                     return;
                 }
                 throw err;

@@ -93,7 +93,9 @@
                     });
                 }).catch(function () {
                     clearTimeout(timer);
-                    reject(new Error('network'));
+                    var lost = new Error('network');
+                    lost.timedOut = !!ctrl && ctrl.signal.aborted;
+                    reject(lost);
                 });
             }
             attempt();
@@ -128,6 +130,20 @@
         if (this.value.trim()) $('resumeFile').value = '';
     });
 
+    // A browser won't send a file that was edited, moved or deleted after it was
+    // chosen, and the request fails as if there were no connection. Reading the
+    // first byte tells the two apart. Offline, a file kept in the cloud can't be
+    // read either, so that is always a connection problem.
+    function fileChanged(file) {
+        if (navigator.onLine === false) return Promise.resolve(false);
+        return new Promise(function (resolve) {
+            var reader = new FileReader();
+            reader.onload = function () { resolve(false); };
+            reader.onerror = function () { resolve(true); };
+            reader.readAsArrayBuffer(file.slice(0, 1));
+        });
+    }
+
     var last = null;
     function scan() {
         var jd = $('jobDescription').value.trim();
@@ -159,7 +175,18 @@
                 last = { cv: res.d.resume_text, jd: jd, role: role ? role.value : '' };
                 render(res.d);
             })
-            .catch(function () { openFallback(); fail('No connection, or the connection is too slow. Your text is still here: try again.', true); })
+            .catch(function (err) {
+                return Promise.resolve(!!file && !err.timedOut && fileChanged(file)).then(function (changed) {
+                    if (changed) {
+                        // The same file can't work a second time.
+                        if ($('resumeFile').files[0] === file) $('resumeFile').value = '';
+                        fail('Your CV file was changed, moved or deleted after you chose it. Please choose it again or paste your CV text.', false);
+                        return;
+                    }
+                    openFallback();
+                    fail('No connection, or the connection is too slow. Your text is still here: try again.', true);
+                });
+            })
             .then(function () { $('scanBtn').disabled = false; });
     }
     $('scanForm').addEventListener('submit', function (e) { e.preventDefault(); scan(); });

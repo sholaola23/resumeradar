@@ -1,5 +1,6 @@
 // Each test.describe block matches a row in docs/feature-map.md.
 import { test, expect, fixtures, checkPage, scanPasted, expectScanResults, isApi } from './helpers';
+import { renameSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import type { Page } from '@playwright/test';
 
 test.describe('Scan with a CV and a job description', () => {
@@ -276,6 +277,125 @@ test.describe('CV file too large', () => {
     await page.locator('#scanBtn').click();
     await expect(page.locator('#scanErrorText')).toContainText('job advert is too long');
     await expect(page.locator('#resumeFile')).toHaveValue(/big_cv\.pdf/);
+  });
+});
+
+// A browser won't send a file that changed on disk after it was chosen, and
+// fails the request the way it does with no connection (issue #183).
+test.describe('CV file changed after it was chosen', () => {
+  const FILE_CHANGED = 'Your CV file was changed, moved or deleted after you chose it. Please choose it again or paste your CV text.';
+  const NOT_SENT = /^Failed to load resource: net::ERR_/; // the code depends on what happened to the file
+  const PAGES = [
+    { path: '/', api: '/api/scan', error: '#uploadError', other: '#errorMessage', offline: 'Check your connection' },
+    { path: '/clinic', api: '/api/clinic/scan', error: '#scanErrorText', other: '#fileError', offline: 'No connection' },
+  ];
+  // Word saves over the same name. The time is set forward because the browser compares whole seconds.
+  const save = (file: string, cv: Buffer) => {
+    writeFileSync(file, cv);
+    const later = new Date(Date.now() + 60_000);
+    utimesSync(file, later, later);
+  };
+
+  const openWithFile = async (page: Page, path: string, file: string) => {
+    const cv = await (await page.request.get('/__user-check/sample-cv.docx')).body();
+    writeFileSync(file, cv);
+    await page.goto(path);
+    if (path === '/clinic') {
+      await page.locator('#clinicCode').fill(fixtures.clinic_code);
+      await page.locator('#codeBtn').click();
+    }
+    await page.locator('#jobDescription').fill(fixtures.job_description);
+    await page.locator('#resumeFile').setInputFiles(file);
+    return cv;
+  };
+  const scan = async (page: Page) => {
+    await page.locator('#scanBtn').click();
+    await expect(page.locator('#results')).toBeVisible({ timeout: 30_000 });
+  };
+
+  for (const { path, api, error, other, offline } of PAGES) {
+    test(`${path}: a CV edited after a scan has to be chosen again, then it is scanned`, async ({ page, guard }, info) => {
+      guard.allowConsole.push(NOT_SENT);
+      const file = info.outputPath('my_cv.docx');
+      const cv = await openWithFile(page, path, file);
+      await scan(page);
+      save(file, cv);
+      await page.locator('#scanBtn').click();
+      await expect(page.locator(error)).toHaveText(FILE_CHANGED);
+      await expect(page.locator(other)).toBeHidden();
+      await expect(page.locator('#resumeFile')).toHaveValue('');
+      await expect(page.locator('#scanBtn')).toBeEnabled();
+      if (path === '/clinic') await expect(page.locator('#retryBtn')).toBeHidden(); // the same file can't work
+      else await expect(page.locator('#dropZone')).toBeFocused();
+      await page.locator(error).scrollIntoViewIfNeeded();
+      await checkPage(page, `file changed ${path}`);
+      await page.locator('#resumeFile').setInputFiles(file);
+      await scan(page);
+      await expect(page.locator(error)).toBeHidden();
+    });
+
+    for (const [label, change] of [
+      ['renamed or moved', (file: string) => renameSync(file, `${file}.old.docx`)],
+      ['deleted', (file: string) => rmSync(file)],
+    ] as const) {
+      test(`${path}: a CV ${label} before the scan gets the same message, and pasted text still works`, async ({ page, guard }, info) => {
+        guard.allowConsole.push(NOT_SENT);
+        const file = info.outputPath('my_cv.docx');
+        await openWithFile(page, path, file);
+        change(file);
+        await page.locator('#scanBtn').click();
+        await expect(page.locator(error)).toHaveText(FILE_CHANGED);
+        if (path === '/') await page.locator('.tab-btn[data-tab="paste"]').click();
+        await page.locator('#resumeText').fill(fixtures.cv_text);
+        await scan(page);
+      });
+    }
+
+    test(`${path}: a lost connection keeps its own message and the chosen file`, async ({ page, context, guard }, info) => {
+      guard.allowConsole.push(NOT_SENT, /Scan error/);
+      const file = info.outputPath('my_cv.docx');
+      const cv = await openWithFile(page, path, file);
+      await page.route(`**${api}`, (route) => route.abort('connectionreset')); // online, but the request is lost
+      await page.locator('#scanBtn').click();
+      await expect(page.locator(path === '/' ? '#errorMessage' : '#scanErrorText')).toContainText(offline);
+      await expect(page.locator('#resumeFile')).toHaveValue(/my_cv\.docx/);
+      await page.unroute(`**${api}`);
+      await scan(page);
+      // Offline, the connection comes first even if the file can't be read.
+      save(file, cv);
+      await context.setOffline(true);
+      await page.locator('#scanBtn').click();
+      await expect(page.locator(path === '/' ? '#errorMessage' : '#scanErrorText')).toContainText(offline);
+      await expect(page.locator('#resumeFile')).toHaveValue(/my_cv\.docx/);
+      await context.setOffline(false);
+    });
+  }
+
+  // The file was sent, so the slow scan is the problem, whatever happened to the file since.
+  for (const { path, api } of PAGES) {
+    test(`${path}: a scan that times out says so, even if the CV was edited meanwhile`, async ({ page, guard }, info) => {
+      guard.allowConsole.push(NOT_SENT);
+      await page.clock.install();
+      const file = info.outputPath('my_cv.docx');
+      const cv = await openWithFile(page, path, file);
+      await page.route(`**${api}`, () => {}); // never answers
+      await Promise.all([page.waitForRequest(`**${api}`), page.locator('#scanBtn').click()]);
+      save(file, cv);
+      await page.clock.fastForward(91_000);
+      await expect(page.locator(path === '/' ? '#errorMessage' : '#scanErrorText')).toContainText(path === '/' ? 'taking longer than usual' : 'connection is too slow');
+      await expect(page.locator('#resumeFile')).toHaveValue(/my_cv\.docx/);
+    });
+  }
+
+  test('/clinic: a CV edited while waiting in the queue gets the same message', async ({ page, guard }, info) => {
+    guard.allowConsole.push(/status of 503/, NOT_SENT);
+    const file = info.outputPath('my_cv.docx');
+    expect((await page.request.post('/__user-check/next-upload/BUSY')).status()).toBe(200);
+    await openWithFile(page, '/clinic', file);
+    await page.locator('#scanBtn').click();
+    await expect(page.locator('#progressText')).toContainText("You're in the queue");
+    save(file, Buffer.from('edited'));
+    await expect(page.locator('#scanErrorText')).toHaveText(FILE_CHANGED, { timeout: 30_000 }); // it waits 4 to 9 seconds
   });
 });
 
