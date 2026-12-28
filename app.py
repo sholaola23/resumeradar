@@ -27,7 +27,7 @@ from werkzeug.formparser import FormDataParser
 from werkzeug.middleware.proxy_fix import ProxyFix
 
 from backend import log_safe
-from backend.resume_parser import MIN_CV_WORDS, parse_resume
+from backend.resume_parser import parse_resume, too_short_for_a_cv
 from backend.upload_reader import read_upload
 from backend.fix_ranker import rank_fixes
 from backend.transferable_skills import find_bridges
@@ -423,7 +423,7 @@ def _parse_upload(resume_file, visitor, **options):
         result = read_upload(resume_file.stream.getvalue(), file_type, paused=paused, **options)
         _count_reading_time(visitor, result.get('seconds', 0))
         # The same minimum as pasted text: a CV made of pictures would score 0%.
-        if result.get('text') and len(result['text'].split()) < MIN_CV_WORDS:
+        if result.get('text') and too_short_for_a_cv(result['text']):
             result = {**result, 'text': None, 'error': FILE_TOO_SHORT_MESSAGE}
         return result
     finally:
@@ -1032,6 +1032,19 @@ def _email_error(error):
     return _EmailNotConfirmed()
 
 
+def _send_email(params):
+    """Send through Resend, or raise what _email_error() makes of the failure."""
+    import resend
+    try:
+        reply = resend.Emails.send(params)
+    except Exception as e:
+        raise _email_error(e) from None
+    # The SDK also returns a failed reply here if it isn't in Resend's own format.
+    if isinstance(reply, dict) and not reply.get('id'):
+        print("Email not confirmed: no id in the reply")
+        raise _EmailNotConfirmed()
+
+
 def _report_sends_key(scan_id):
     return f"resumeradar:report_sends:{scan_id}"
 
@@ -1135,17 +1148,17 @@ def _send_confirm_email(email, signed_scan, resend_key):
         "The link works for one hour. If you didn't ask for this, ignore this email and nothing else will be sent.\n"
     )
     try:
-        resend.Emails.send({
+        _send_email({
             "from": "ResumeRadar <reports@sholastechnotes.com>",
             "to": [email],
             "subject": "Confirm to receive your ResumeRadar report",
             "html": html_body,
             "text": text_body,
         })
-    except Exception as e:
+    except Exception:
         _give_back_email_slot(scan_key)
         _give_back_email_slot(address_key)
-        raise _email_error(e) from None
+        raise
 
     return jsonify({
         "status": "confirm_sent",
@@ -1328,10 +1341,10 @@ def email_report():
         }
 
         try:
-            resend.Emails.send(params)
-        except Exception as e:
+            _send_email(params)
+        except Exception:
             _give_back_email_slot(report_sends_key)
-            raise _email_error(e) from None
+            raise
 
         return jsonify({
             "success": True,

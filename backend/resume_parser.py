@@ -27,8 +27,11 @@ def _load_docx():
     return Document
 
 
-# Fewer words than this can't be a CV, pasted or uploaded.
-MIN_CV_WORDS = 20
+def too_short_for_a_cv(text):
+    """The minimum for every CV, pasted or uploaded. Characters count as well as
+    words: Chinese and Japanese have no spaces, and some files lose theirs."""
+    words = text.split()
+    return len(words) < 20 and len(''.join(words)) < 200
 
 
 def load_library(file_type):
@@ -382,7 +385,7 @@ def extract_text_from_paste(text):
 
     cleaned = clean_text(text)
 
-    if len(cleaned.split()) < MIN_CV_WORDS:
+    if too_short_for_a_cv(cleaned):
         return None, "The pasted text seems too short to be a CV. Please paste your full CV content."
 
     return cleaned, None

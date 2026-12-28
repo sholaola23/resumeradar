@@ -273,6 +273,18 @@ class ReportConfirmTest(unittest.TestCase):
                 self.ask()
                 click_confirm(self.client, self.send.call_args[0][0])
 
+    def test_a_reply_without_an_id_is_not_confirmed(self):
+        # The SDK returns, not raises, a failed reply that isn't in Resend's own format.
+        for confirmed in (False, True):
+            with self.subTest(confirmed=confirmed):
+                self.redis.counts.clear()
+                self.send.return_value = {'message': 'Internal error'}
+                self.assertEqual(self.ask().get_json()['error'], app_module.EMAIL_NOT_CONFIRMED_MESSAGE)
+                self.assertTrue(all(v == 0 for v in self.redis.counts.values()), self.redis.counts)
+                self.send.return_value = {'id': 'abc'}
+                self.assertNotIn('error', self.ask().get_json())
+                click_confirm(self.client, self.send.call_args_list[0][0][0])
+
     def test_a_report_that_cannot_be_built_was_not_sent(self):
         self.ask()
         click_confirm(self.client, self.send.call_args[0][0])

@@ -407,6 +407,22 @@ class EveryRouteTests(unittest.TestCase):
                     self.assertEqual((resp.status_code, resp.get_json()['error']), (400, product.FILE_TOO_SHORT_MESSAGE))
                     scored.assert_not_called()
 
+    def test_a_cv_without_spaces_is_long_enough_uploaded_or_pasted(self):
+        cvs = {
+            'Chinese': '张伟，数据分析师。五年使用Python和SQL分析销售数据的经验，负责搭建报表并向管理层汇报。' * 6,
+            'Japanese': '佐藤花子。データアナリストとして五年間、PythonとSQLで売上データを分析し、報告書を作成しました。' * 5,
+            'spaces lost': 'BuiltPythonservicesonAWSandledateamoffiveengineers.' * 6,
+        }
+        for name, cv in cvs.items():
+            self.assertLess(len(cv.split()), 20)
+            for how in ('uploaded', 'pasted'):
+                form = _form('cv.docx', _docx(cv)) if how == 'uploaded' else {
+                    'data': {'job_description': 'We need a data analyst with Python and SQL for our sales team. ' * 3, 'resume_text': cv}}
+                with self.subTest(cv=name, how=how), patch.object(product, 'get_ai_suggestions', return_value={}):
+                    resp = product.app.test_client().post('/api/scan', **form)
+                    self.assertEqual(resp.status_code, 200, resp.get_json().get('error'))
+        self.assertIn('too short', resume_parser.parse_resume(pasted_text='张伟 数据分析师')['error'])
+
     def test_a_sender_of_slow_files_is_paused_and_nobody_else(self):
         product.limiter.enabled = True
         self.addCleanup(product.limiter.storage.reset)

@@ -49,6 +49,9 @@ test.describe('Scan with a CV and a job description', () => {
     await expect(page.locator('#errorMessage')).toBeHidden();
     await expect(page.locator('#results')).toBeHidden();
     await checkPage(page, 'file with almost no text');
+    await page.keyboard.press('Enter'); // Remove takes its error with it
+    await expect(error).toBeHidden();
+    await expect(page.locator('#dropZone')).toBeFocused();
   });
 
   test('scan with pasted text shows the results page with suggestions', async ({ page }) => {

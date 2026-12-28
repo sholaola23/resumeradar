@@ -410,6 +410,8 @@ document.addEventListener('DOMContentLoaded', () => {
         resumeFile.value = '';
         fileSelected.style.display = 'none';
         dropZone.style.display = 'block';
+        uploadError.hidden = true; // it was about the file just removed
+        dropZone.focus();
     });
 
     function handleFileSelect(file) {
