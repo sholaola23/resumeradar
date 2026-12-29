@@ -979,14 +979,24 @@ Nice to Have
             return;
         }
         showEmailStep('form');
-        emailInput.value = '';
         clearEmailError();
-        emailSendError.hidden = true;
+        const missed = missedSendError && missedSendError.scan === lastScanData ? missedSendError : null;
+        missedSendError = null;
+        emailInput.value = missed ? missed.email : '';
+        emailSendError.hidden = !missed;
+        if (missed) {
+            // The box says it now, so the message over the page has done its job.
+            if (document.getElementById('toastMessage').textContent === missed.said) {
+                hideToast();
+                emailModal.style.removeProperty('--toast-room');
+            }
+            announce(emailSendError, missed.msg);
+        }
         emailInput.focus();
     }
 
-    // A message that stays may already be up, over this box's buttons. Move it to the top, and
-    // start the box below it if the two would still overlap.
+    // A message that stays would cover this box's buttons. Move it to the top, and start the
+    // box below it if the two would still overlap.
     function clearToast() {
         const toast = document.getElementById('toast');
         if (toast.style.display !== 'flex' || toastClose.hidden) return;
@@ -1139,12 +1149,19 @@ Nice to Have
 
     // Why the email didn't go, above the buttons until the next try or a changed address.
     const emailSendError = document.getElementById('emailSendError');
+    let missedSendError = null; // { email, msg, scan, said }: it came while the box was closed
     function showSendError(email, msg) {
-        // The box can be closed while the page waits for the confirm link. Open it
-        // again: a message that fades would be missed by someone still in their inbox.
-        const closed = emailModal.style.display !== 'flex';
-        if (closed) openEmailModal();
-        if (closed || emailFormStep.hidden) emailInput.value = email;
+        if (emailModal.style.display !== 'flex') {
+            // Never open the box by itself: the visitor may be typing on the page, and their
+            // next key would press a button. A message that stays says why instead.
+            const said = msg === EMAIL_INVALID ? `The email to ${email} wasn't sent. ${msg}` : msg;
+            missedSendError = { email, msg, scan: lastScanData, said };
+            showToast(said, 'keep');
+            return;
+        }
+        // Their own press of Send, which had focus. Anything else came by itself.
+        const pressedSend = sendEmailBtn.disabled;
+        if (emailFormStep.hidden) emailInput.value = email;
         clearEmailError();
         showEmailStep('form');
         if (msg === EMAIL_INVALID) {
@@ -1152,9 +1169,15 @@ Nice to Have
             return;
         }
         emailSendError.hidden = false;
-        announce(emailSendError, msg);
-        sendEmailBtn.disabled = false; // it can't take focus while disabled
-        sendEmailBtn.focus({ preventScroll: true });
+        if (pressedSend) {
+            announce(emailSendError, msg);
+            sendEmailBtn.disabled = false; // it can't take focus while disabled
+            if (document.activeElement !== emailInput) sendEmailBtn.focus({ preventScroll: true });
+        } else {
+            // On the message, not on Send, or a key pressed at this moment would send again.
+            emailSendError.textContent = msg;
+            emailSendError.focus({ preventScroll: true });
+        }
         // Centred: on a phone the buttons are pinned over the bottom of the box.
         setTimeout(() => emailSendError.scrollIntoView({ block: 'center' }), 60);
     }
@@ -1292,7 +1315,7 @@ Nice to Have
                 if (wait.scan !== lastScanData) {
                     if (shown) closeModal();
                     showToast(EARLIER_UNCONFIRMED, 'keep');
-                } else if (shown) {
+                } else if (shown || emailModal.style.display !== 'flex') {
                     showSendError(wait.email, EMAIL_UNCONFIRMED);
                 }
                 return;
@@ -1348,6 +1371,7 @@ Nice to Have
         const earlier = scan !== lastScanData;
         const boxIsOurs = !earlier || (!emailWaitStep.hidden && !emailConfirmWait);
         if (response && response.ok && result.success) {
+            if (!earlier) missedSendError = null;
             if (boxIsOurs) {
                 if (emailModal.style.display === 'flex') closeModal();
                 showEmailStep('form');
@@ -1398,6 +1422,7 @@ Nice to Have
         }
 
         if (!lastScanData) return;
+        missedSendError = null;
         // Paused while this try runs, so the report can't be sent twice.
         const paused = stopUnconfirmedWait();
 
@@ -1487,8 +1512,7 @@ Nice to Have
         announce(document.getElementById('toastLive'), message);
 
         toastClose.hidden = kind !== 'keep';
-        // At the top while the email box is open, or it would cover the box's buttons.
-        toast.classList.toggle('toast-top', kind === 'keep' && emailModal.style.display === 'flex');
+        if (emailModal.style.display === 'flex') clearToast();
 
         clearTimeout(toastTimer); // or the last message's timer would hide this one early
         if (kind === 'progress' || kind === 'keep') return;
