@@ -7,7 +7,7 @@ import re
 import time
 import zipfile
 
-from backend import docx_text, log_safe
+from backend import docx_text, log_safe, pdf_text
 
 
 # pypdf and python-docx are imported where they are used. Only the process that
@@ -19,6 +19,7 @@ def _load_pypdf():
     # temporary file for it to decode. A CV must never reach the disk, so pypdf
     # is told the program isn't there; no CV text is stored in that image format.
     pypdf.filters.JBIG2DEC_BINARY = None
+    pdf_text.keep_both_directions()
     return pypdf.PdfReader
 
 
@@ -191,6 +192,9 @@ def extract_text_from_pdf(file_path):
         if page_count > MAX_PDF_PAGES:
             return None, f"That PDF has {page_count} pages (limit {MAX_PDF_PAGES}). Please upload just your CV."
 
+        if pdf_text.is_whole_form_missing(reader):
+            return None, PDF_UNREADABLE
+
         if not _pdf_content_size_ok(reader):
             return None, _PDF_TOO_COMPLEX
 
@@ -223,16 +227,32 @@ def extract_text_from_pdf(file_path):
             chars = before
             return form_text
 
-        text_parts = []
+        text_parts, fields_read = [], {}
+        pages_have_text = False
         PageObject.extract_xform_text = _read_form
         try:
             for page in reader.pages:
+                typed = list(pdf_text.typed_on(page, fields_read, _check_time))
+                drawn = []
+
+                def _count_and_place_text(text, cm, tm, *_args):
+                    _count_text(text)
+                    if text.strip():
+                        drawn.append((text, pdf_text.places_of(cm, tm)))
+
                 page_text = page.extract_text(
                     visitor_operand_before=_check_time,
-                    visitor_text=_count_text,
+                    visitor_text=_count_and_place_text if typed else _count_text,
                 )
                 if page_text:
-                    text_parts.append(page_text)
+                    text_parts.append(pdf_text.keep_directions_apart(page_text))
+                    pages_have_text = pages_have_text or bool(page_text.strip())
+                without_spaces = "".join(page_text.split())
+                for answer, area in typed:
+                    _check_time()
+                    if not pdf_text.is_drawn(answer, area, without_spaces, drawn):
+                        _count_text(answer)
+                        text_parts.append(answer)
         except _PdfBudgetExceeded as exc:
             return None, str(exc)
         finally:
@@ -240,7 +260,7 @@ def extract_text_from_pdf(file_path):
 
         full_text = "\n".join(text_parts)
 
-        if not full_text.strip():
+        if not pages_have_text:   # a scan stays one if a few answers are typed on it
             return None, "The PDF appears to be empty or contains only images/scanned content. Try pasting your CV text directly."
 
         return clean_text(full_text), None
