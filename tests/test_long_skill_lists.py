@@ -182,6 +182,14 @@ class LongRunTests(unittest.TestCase):
                        "studying", "studying for", "\nlearning", "doctor of"):
             with self.subTest(before=before):
                 self._quick(engine._positive_evidence, before + "\n \n" * 10_000 + "x")
+                self._quick(engine._positive_evidence, before + "\t" * 40_000 + "x")
+
+    def test_letters_that_may_be_a_degree(self):
+        for part in ("M", "M ", "M.", "MA ", "MSc", "M.A.\n", "D.", "Dr ", "Master ", "master of ", "master's ", "No MA ", "DBA University\n", "MXY\n",
+                     "University\n", "Mab", "graduate ", "doctor\t", "MA a b ", "\t", "MA\t"):
+            with self.subTest(part=part):
+                self._quick(engine._possible_degree_levels, (part * 50_000)[:50_000])
+        self._quick(engine._possible_degree_levels, "MA" + "\t" * 40_000 + "x")
 
     def test_a_gap_inside_any_term_that_allows_one(self):
         # Every place a term's own pattern allows any amount of space, taken from the
