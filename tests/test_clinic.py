@@ -413,7 +413,9 @@ class IdentifierTests(unittest.TestCase):
                      'Passport - British - 1234567', 'ID No: 1985 2003', 'ID No: 12-2034-05', 'ID No: 20 19 2019',
                      'Passport No | 123 | 456 | 789', 'NIN | QQ | 12 | 34 | 56 | C', 'Name | Passport No\nJane | 12 34 56 78',
                      'Name | Passport No\nJane | 1234567 (UK)', 'Passport No:\nJane\nA1234 5678', 'Passport No:\nJane\nAB 12 34 56 C',
-                     'ID:\nJane\na 12345678, expires soon', 'IC A1234567 123456-78-9012',
+                     'ID:\nJane\na 12345678, expires soon', 'IC A1234567 123456-78-9012', 'ID | 7654000',
+                     'NRIC:\nJane\n1234567.', 'NRIC:\nJane\n1234567 British', 'ID No: 1234\u00a05678', 'ID No: 1234\u20115678',
+                     'ID No: 1234–5678',
                      'Passport No | 1 | 2 | 3 | 4 | 5 | 6 | 7', 'ID No | 85 05 78 12', 'Passport No:\n\n1234567',
                      'Name | Passport No | Nationality\nJane Sample | 1234567 | British',
                      'Passport No:\nNationality:\n 1234567 \nBritish', '1234567\nNRIC', 'ID NRIC123456-78-9012', 'IDNo.1234567', 'IDA1234567', 'National ID | Name\n1234567 | Jane'):
@@ -431,6 +433,8 @@ class IdentifierTests(unittest.TestCase):
                      'Passport No:\n2015 - 2019', 'Passport | Yes | 2019 | 2023', 'identity 20 000',
                      'Digital Identity | ISO27001 | AWS', 'Digital identity: 15000 users', 'ID: managed 12000 users',
                      'Passport: British\nISO27001\nBudget | 1500000\n12 05 2019\n01/2019',
+                     'Passport: British\nBSc | 2019/2020\n2015-16, BSc\n2015–16\n2018 2019 2020\n2015-16 2016-17\n12500 Customers',
+                     'ID | 2019/2020', 'ID | 2015-16',
                      'Passport: valid\nTeam | 12\n01/2019 - 03/2023\n85.5 90.2 77.1\n2019-05'):
             self.assertEqual(clinic.remove_identifiers(text), text, text)
 
