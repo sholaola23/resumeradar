@@ -57,7 +57,7 @@ MAY_SHORTEN = {
     'clinic_scan': 'our own ranked list',
     '_device_hash': 'a hash of the device cookie',
     'tips': 'workshop tips written by us',
-    **dict.fromkeys(('remove_identifiers', '_masked', '_is_phone', '_is_labelled_id', '_is_ni'),
+    **dict.fromkeys(('remove_identifiers', '_masked', '_before', '_after', '_is_spelt_email', '_is_ni'),
                     'takes contact details and ID numbers out, as the privacy page says'),
 }
 

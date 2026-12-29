@@ -593,7 +593,7 @@ class IdentifierTests(unittest.TestCase):
                 for layout in ('{}', 'Jane | {} | Leeds', '({})', '{} 2019 - 2023', '{} {}'):
                     text = layout.format(number, number)
                     self.assertAllGone(text, '20192023' if '2019' in layout else '')
-        for text in ('123456\u201378\u20139012', '123456 - 78 - 9012', '123456\u200978\u20099012', 'A\u20131234567', 'A1234567British',
+        for text in ('123456\u201378\u20139012', '123456 - 78 - 9012', '123456\u200978\u20099012', 'A1234567British',
                      'NationalityA1234567'):
             self.assertAllGone(text)
         for text in ('AI 10 20 30 C', 'ML 10 20 30 C 8', 'JS 10 20 30 C++', 'JS 10 20 30 C#'):
@@ -612,8 +612,12 @@ class IdentifierTests(unittest.TestCase):
                      'Handled phone number 1250450 records', 'Mobile phone 1 234 567 units', 'Phone - 2019 - 2023',
                      'Passport: British\nRevenue | 1234567\nCost | 2345678', 'ID card no:\nwindows11server2019',
                      'Raised USD150000000', 'Budget 150000000GBP', 'USD150250450', 'Sales 850 920 1050 1200 1350 1500',
-                     'Units: 120 450 3000 3500 4200 5100', '7500 800 900 1000 1200', 'Exam results\nEC 65 70 72 A\nMA 81 76 90 A',
-                     'Passport: processed 1250450 applications', 'ID: checked 1250450 records', 'Engineer (at) example.com'):
+                     'Units: 120 450 3000 3500 4200 5100', 'Visits 92140 68135 64742 68752', '7500 800 900 1000 1200', 'Exam results\nEC 65 70 72 A\nMA 81 76 90 A',
+                     'Passport: processed 1250450 applications', 'ID: checked 1250450 records', 'Engineer (at) example.com',
+                     'British passport\nTurnover\n1250450', 'ID card no:\nServer | 10.20.30.40', 'Node.js (at) Example.com', 'Developer[at]Example.com',
+                     'Course marks\nCS 72 68 75 A', 'CS 72 68 75 A, MA 60 61 62 B', 'Mobile: 1250450 downloads', 'WhatsApp: 1200 1300 messages',
+                     'Telephone | 5 | 4 | 5 | 5 | 4 | 5 | 4 | 5', 'Grade A\u2013100000', '+12 000\u201315 000 users', '+120 000/150 000 users',
+                     'Case 01/2019/12345', 'Ref 001/2019/0045'):
             self.assertEqual(clinic.remove_identifiers(text), text, text)
 
     def test_removed_in_full(self):
@@ -623,10 +627,15 @@ class IdentifierTests(unittest.TestCase):
                 ('Passport: British, 1234567 expires 2030', 'Passport: British, [removed] expires 2030'),
                 ('Passport No: Nationality:\nBritish\n1234567', 'Passport No: Nationality:\nBritish\n[removed]'),
                 ('QQ 12 34 56 C\nQQ 12 34 56 C', '[removed]\n[removed]'), ('07700900456A1234567', '[removed]'),
-                ('jane [at] gmail.com', '[removed]'), ('jane (at) hotmail.co.uk', '[removed]')):
+                ('jane [at] gmail.com', '[removed]'),
+                ('Tel: 9123 4567 / 8123 4567', 'Tel: [removed] / [removed]'), ('+65 9123 4567 / 8123 4567', '[removed] / [removed]'),
+                ('Tel: 9123 4567 or 8123 4567', 'Tel: [removed] or [removed]'), ('98765 43210, 98765 43211', '[removed], [removed]'),
+                ('98765 43210 2019 - 2023', '[removed] 2019 - 2023'), ('912345678 913456789', '[removed] [removed]'),
+                ('DOB 01 02 1990 07700 900123', 'DOB 01 02 1990 [removed]'), ('03 2019 07700 900123', '03 2019 [removed]'),
+                ('jane.doe@ example.com', '[removed]'), ('jane.doe @ example.com', '[removed]'), ('jane (at) hotmail.co.uk', '[removed]')):
             self.assertEqual(clinic.remove_identifiers(text), want, text)
         for text in ('Passport No: S3 1234567', 'Passport No: EC2-1234567', 'NRIC: S3 12 34 56 7', 'Passport No: AZ-900 1234',
-                     'Passport No:\nS3 1234567', 'Tel: 9123 4000', 'Mobile: 91235000', 'Tel: 22 33 44 55', 'Tel - 9123 4567',
+                     'Passport No:\nS3 1234567', 'Tel: 9123 4000', 'Mobile: 91235000', 'Tel: 22 33 44 55', 'Tel: 04/78 12 34 56', 'Tel - 9123 4567',
                      'Tel. no.: 9123 4567', 'Phone (mobile): 9123 4567', 'Handphone: 9123 4567', 'Tel:\n\n9123 4567', 'Contact no: 9123 4567'):
             self.assertAllGone(text)
 
