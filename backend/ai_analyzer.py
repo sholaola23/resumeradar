@@ -44,7 +44,8 @@ NO_THINKING = {"thinking": {"type": "disabled"}}
 # v2: trustworthy score (PR 90); v3: "not required" terms left out; v4: prompt items kept short
 # v5: only checked replies are stored (#143), so a badly shaped v4 answer is never reused
 # v6: Claude is told when the CV or job description was cut short (#192)
-SCAN_CACHE_TOOL = "scan_suggestions:v6"
+# v7: other scripts and skills split over two lines read correctly (#208)
+SCAN_CACHE_TOOL = "scan_suggestions:v7"
 # The same for cover letters. v2: the letter is checked and says what was left out.
 # v3: Claude is told when the CV or job description was cut short (#192)
 LETTER_CACHE_TOOL = "cover_letter:v3"

@@ -1,0 +1,186 @@
+"""Skills the score used to miss (#208), and CV length without spaces (#205).
+
+English skills written against Chinese or Japanese text were missed, and so
+was a skill split over two lines.
+Every CV and job ad here is made up.
+"""
+import random
+import unittest
+
+from backend import keyword_engine as engine
+
+SKILLS = ('technical_skills', 'soft_skills', 'certifications', 'education')
+
+
+def score(cv, jd):
+    return engine.calculate_match(engine.extract_keywords_from_text(cv),
+                                  engine.extract_keywords_from_text(jd, strict=True))
+
+
+def terms(result, key):
+    return {term for category in SKILLS for term in result[key].get(category, [])}
+
+
+class SkillsNextToOtherScripts(unittest.TestCase):
+    JD = 'Data analyst. Requirements: Python, SQL and Tableau reports.'
+
+    def test_skills_with_no_spaces_around_them_are_found(self):
+        for cv in ('熟练使用Python和SQL，能用Tableau制作报表', 'PythonとSQLを使用。Tableauでレポート作成',
+                   'Ｐｙｔｈｏｎ、ＳＱＬ、Ｔａｂｌｅａｕ', 'Python을 사용하고 SQL과 Tableau를'):
+            with self.subTest(cv=cv):
+                self.assertEqual(score(cv, self.JD)['overall_score'], 100)
+
+    def test_short_and_punctuated_names(self):
+        result = score('熟悉Go语言、R语言和C++开发，用.NET和Node.js', 'Requirements: Go, R, C++, .NET, Node.js')
+        self.assertEqual(terms(result, 'missing_keywords'), set())
+
+    def test_a_longer_word_still_does_not_count(self):
+        self.assertNotIn('java', engine.extract_keywords_from_text('熟练使用JavaScript开发')['technical_skills'])
+
+    def test_a_skill_the_cv_denies_does_not_count(self):
+        for cv in ('没有Python经验，不会Java', '沒有AWS经验', '无Python、Java经验', 'Pythonの経験はありません', 'Java未経験', 'Python 경험 없음'):
+            with self.subTest(cv=cv):
+                self.assertEqual(engine.extract_keywords_from_text(cv)['technical_skills'], set())
+        self.assertIn('kubernetes', engine.extract_keywords_from_text('没有停机地部署Kubernetes')['technical_skills'])
+
+    def test_a_denial_ends_with_its_clause(self):
+        for cv, held in (('不会Java，Python熟练', {'python'}), ('没有AWS，Python和SQL精通', {'python', 'sql'}), ('不会Java、Python', set()),
+                         ('不会 Java，Python 熟练', {'python'}), ('没有Java，Python，SQL经验', set()), ('不熟悉Java, Python, SQL', set()),
+                         ('Java，Python経験なし', set()), ('精通SQL，Python経験なし', {'sql'}),
+                         ('精通Python 不要眼高手低，熟悉SQL', {'python', 'sql'}), ('需要精通Python不要转行的', {'python'})):
+            with self.subTest(cv=cv):
+                self.assertEqual(engine.extract_keywords_from_text(cv)['technical_skills'], held)
+
+    def test_a_skill_the_ad_does_not_need(self):
+        for jd in ('要求：熟悉Python和SQL，无需Java经验', '熟悉Python和SQL，不要求Java', '熟悉Python和SQL，不需要会Java', 'PythonとSQL。Java不要',
+                   'Python、SQL。Java经验不是必须'):
+            with self.subTest(jd=jd):
+                self.assertEqual(engine.extract_keywords_from_text(jd, strict=True)['technical_skills'], {'python', 'sql'})
+
+    def test_a_pasted_cv_is_accepted(self):
+        from backend.resume_parser import extract_text_from_paste
+        for cv in ('负责数据分析和报表制作，熟练使用Python和SQL。' * 4, 'データ分析とレポート作成を担当。PythonとSQLを使用。' * 3):
+            with self.subTest(cv=cv):
+                self.assertEqual(extract_text_from_paste(cv), (cv, None))
+        for short in ('熟练使用Python和SQL', 'Python SQL Tableau'):
+            self.assertIn('too short', extract_text_from_paste(short)[1])
+
+    def test_and_is_not_read_as_or(self):
+        for jd, choices in (('CIMA와 ACCA 필수', []), ('需要CIMA和ACCA', []), ('CIMA或ACCA', [frozenset({'cima', 'acca'})])):
+            with self.subTest(jd=jd):
+                self.assertEqual(engine.extract_keywords_from_text(jd, strict=True)['certification_alternatives'], choices)
+
+    def test_the_job_ad_is_read_the_same_way(self):
+        jd = '要求：熟悉Python和SQL，会用Tableau或Power BI。'
+        result = score('Python, SQL', jd)
+        self.assertEqual(terms(result, 'matched_keywords'), {'python', 'sql'})
+        self.assertEqual(terms(result, 'missing_keywords'), {'tableau', 'power bi'})
+        view = engine.locate_job_terms(jd, result)
+        self.assertEqual(''.join(part['text'] for part in view), jd)
+        self.assertEqual([part['text'] for part in view if 'keyword' in part], ['Python', 'SQL', 'Tableau', 'Power BI'])
+        # The advice quotes the ad as it was written.
+        self.assertIn('熟悉Python和SQL', engine.analyze_requirements('Python, SQL', jd, result)[0]['reason'])
+
+    def test_a_full_stop_with_no_space_ends_the_sentence(self):
+        jd = '要求Python。Jenkins is not required。必须会SQL。'
+        self.assertEqual(engine.extract_keywords_from_text(jd, strict=True)['technical_skills'], {'python', 'sql'})
+        advice = engine.analyze_requirements('Java', jd, score('Java', jd))
+        self.assertEqual({item['reason'] for item in advice}, {'Job description: “要求Python”', 'Job description: “必须会SQL”'})
+
+    def test_length_is_estimated_without_spaces(self):
+        cv = '负责数据分析和报表制作。' * 100  # 1,100 characters, about 550 words
+        self.assertEqual(engine.count_words(cv), 550)
+        issues = {item['message'] for item in engine.analyze_ats_formatting(cv)['issues']}
+        self.assertNotIn('Your CV seems very short', issues)
+        length = next(item for item in engine.calculate_recruiter_tips_score(cv)['checklist'] if item['label'] == 'CV length')
+        self.assertTrue(length['passed'])
+
+    def test_a_short_chinese_cv_is_still_short(self):
+        self.assertLess(engine.count_words('熟练使用Python和SQL'), 10)
+
+    def test_other_text_counts_as_before(self):
+        for text in ('', 'Built Python - APIs • SQL', 'José Ọlúṣọlá\nПривет мир', 'Python을 사용'):
+            with self.subTest(text=text):
+                self.assertEqual(engine.count_words(text), len(text.split()))
+
+
+class SkillsSplitOverTwoLines(unittest.TestCase):
+    def found(self, text):
+        keywords = engine.extract_keywords_from_text(text)
+        return set().union(*(keywords[category] for category in SKILLS))
+
+    def test_a_wrapped_skill_counts(self):
+        for text, term in (('Built machine\nlearning models', 'machine learning'),
+                           ('Built machine \r\nlearning models', 'machine learning'),
+                           ('Machine\nLearning', 'machine learning'),
+                           ('Python, SQL, Machine\nLearning, Docker', 'machine learning'),
+                           ('prepared monthly management\naccounts', 'management accounts'),
+                           ('Wrote infrastructure\nas code', 'infrastructure as code'),
+                           ('Ran services on Google\nCloud', 'gcp'),
+                           ('Education\nBSc Computer\nScience, Example University', 'computer science'),
+                           ('Machine\nLearning Models', 'machine learning'), ('SQL, Power\nBI Dashboards', 'power bi'),
+                           ('Google\nCloud Platform', 'gcp'), ('Skills: SQL, Google\nCloud', 'gcp'), ('Skills: Microsoft\nOffice', 'microsoft office'),
+                           ('BSc Computer\nScience University of Leeds', 'computer science'),
+                           ('使用machine\nlearning技术', 'machine learning')):
+            with self.subTest(text=text):
+                self.assertIn(term, self.found(text))
+
+    def test_neighbouring_list_items_do_not_make_a_skill(self):
+        for text, term in (('Time Management\nAccounts Payable', 'management accounts'),
+                           ('Team Management\nAccounts', 'management accounts'),
+                           ('Operated the milling machine\nlearning new skills', 'machine learning'),
+                           ('Machine\nLearning and Development Manager', 'machine learning'),
+                           ('Azure, AWS\nCertified Scrum Master', 'aws certified'),
+                           ('Cleaned sales data\nEntry to the role came later', 'data entry'),
+                           ('Taught Key Stage\n1. Planned lessons', 'key stage 1'),
+                           ('Built a machine\n\nlearning from others', 'machine learning'),
+                           ('- machine\n- learning', 'machine learning'),
+                           ('Google\nCloud Engineer\nJan 2020', 'gcp'), ('Microsoft\nOffice Manager', 'microsoft office'),
+                           ('Software Engineer, Google\nCloud engineer, Example Ltd', 'gcp'), ('Data Analyst at Google\nCloud migrations', 'gcp'),
+                           ('Project\nManagement Consultant', 'project management')):
+            with self.subTest(text=text):
+                self.assertNotIn(term, self.found(text))
+
+    def test_no_more_breaks_are_closed_than_a_real_cv_has(self):
+        self.assertEqual(len(engine._wrapped_breaks('Built machine\nlearning models\n' * 300)), engine._MOST_BREAKS)
+
+    def test_a_denied_skill_stays_denied(self):
+        self.assertNotIn('machine learning', self.found('No experience with machine\nlearning.'))
+
+    def test_the_job_ad_is_read_the_same_way(self):
+        jd = 'We need machine\r\nlearning, SQL, Python and deep \r\nlearning.'
+        result = score('SQL. Machine learning.', jd)
+        self.assertEqual(terms(result, 'missing_keywords'), {'python', 'deep learning'})
+        view = engine.locate_job_terms(jd, result)
+        self.assertEqual(''.join(part['text'] for part in view), jd)
+        self.assertEqual([part['text'] for part in view if 'keyword' in part],
+                         ['machine\r\nlearning', 'SQL', 'Python', 'deep \r\nlearning'])
+        advice = {item['keyword'] for item in engine.analyze_requirements('SQL. Machine learning.', jd, result)}
+        self.assertEqual(advice, {'python', 'deep learning'})
+
+
+class AlwaysTrue(unittest.TestCase):
+    PIECES = ('machine', 'learning', 'Management', 'Accounts', 'AWS', 'Certified', 'SQL', 'Go', 'R', 'PhD', "Master's",
+              'degree', 'BSc', 'or', 'not required', '和', 'を使用', 'ＳＱＬ', '。', '，', '\n', '\r\n', ' \n ', '\n\n', ' ', ', ', '. ', 'İ', '🚀')
+
+    def test_the_job_view_and_lists_hold_for_messy_text(self):
+        rng = random.Random(207)
+        for _ in range(250):
+            cv, jd = (''.join(rng.choice(self.PIECES) + rng.choice((' ', '')) for _ in range(25)) for _ in range(2))
+            with self.subTest(cv=cv, jd=jd):
+                shown, reading, _ = engine._as_read(jd)
+                self.assertEqual(len(shown), len(reading))
+                result = score(cv, jd)
+                view = engine.locate_job_terms(jd, result)
+                self.assertEqual(''.join(part['text'] for part in view), jd)
+                marked = {mark['keyword'] for part in view for mark in [part, *part.get('parts', [])] if 'keyword' in mark}
+                self.assertEqual(marked, terms(result, 'matched_keywords') | terms(result, 'missing_keywords'))
+                engine.explain_match(cv, jd, result)
+                engine.analyze_requirements(cv, jd, result)
+                for category in SKILLS:
+                    self.assertLessEqual(result['category_scores'][category]['matched'],
+                                         result['category_scores'][category]['total'])
+
+
+if __name__ == '__main__':
+    unittest.main()

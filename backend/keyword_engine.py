@@ -7,6 +7,8 @@ Extracts keywords from job descriptions and matches them against resumes.
 import functools
 import re
 
+from backend.word_count import count_words
+
 # ============================================================
 # KEYWORD CATEGORIES
 # These help us classify what type of keyword is missing,
@@ -865,6 +867,186 @@ ACTION_VERBS = {
 }
 
 
+# Chinese, Japanese and other scripts are often written right up against
+# English terms ("熟练使用Python和SQL"). Their characters count as letters, so
+# "Python" there looked like part of a longer word. To the matcher each such
+# letter reads as ",", which ends a word and separates items in a list.
+# One character stays one character, so positions still line up.
+_OTHER_SCRIPT = re.compile("[\u0590-\u1cff\u2e80-\ua63f\uac00-\ud7ff\uf900-\ufdff\ufe70-\ufefc"
+                           "\uff01-\uffdc\U00020000-\U0003ffff]")
+_OTHER_SCRIPT_MARKS = {
+    "\u3000": " ", "。": ";", "！": ";", "？": ";",  # sentences there end with no space after
+    "、": ",", "・": ",", "،": ",", "或": "/",  # "Python或Java" offers a choice
+    **dict.fromkeys("「『【《〈", "("), **dict.fromkeys("」』】》〉", ")"),
+}
+
+
+def _fold_character(match):
+    char = match.group(0)
+    if char in _OTHER_SCRIPT_MARKS:
+        return _OTHER_SCRIPT_MARKS[char]
+    if "\uff01" <= char <= "\uff5e":  # full-width "Ｐｙｔｈｏｎ", "，", "："
+        return chr(ord(char) - 0xFEE0)
+    return "," if char.isalnum() else char
+
+
+# Plain ways to say "no Python experience" and "Python not required" there.
+# "，" starts a new clause ("不会Java，Python熟练"); "、" goes on with the list. The English patterns in
+# _positive_evidence cannot read them once the letters are folded.
+# The limits, and "+" (never give a match back), keep long lists quick.
+_LATIN_TERM = r"[A-Za-z][A-Za-z0-9+#./-]{0,30}+(?:[ ][A-Za-z0-9+#./-]{1,30}+){0,3}+"
+_LATIN_TERMS = (r"(?<![A-Za-z0-9+#./-])" + _LATIN_TERM + r"(?:[ ]?[、和或与與及とや][ ]?" + _LATIN_TERM + r"){0,12}+[ ]?")
+# "没有Java，Python，SQL经验" denies the whole list; the items are bare to the end.
+_LATIN_COMMA_LIST = (r"(?<![A-Za-z0-9+#./-])" + _LATIN_TERM + r"(?:[ ]?[、和或与與及とや,，][ ]?" + _LATIN_TERM + r"){1,12}[ ]?")
+_DENIED_IN_OTHER_SCRIPT = re.compile(
+    r"(?:没有|沒有|没|沒|不会|不會|不懂|不熟悉|不了解|未曾|未|无需|無需|无须|無須|不需要|不需|不必|不要求|无|無|缺乏)(?:掌握|熟悉|具备|具備|会|會|有)?(?:使用|接触|接觸|学习|學習|用|学|學|做)?[过過]?(?:任何)?\s*(?:" + _LATIN_COMMA_LIST +
+    r"(?=经验|經驗|経験|\s*(?:$|[。；;\n]))|" + _LATIN_TERMS + r")"
+    r"|(?:(?<![^\s。；;])" + _LATIN_COMMA_LIST + r"|" + _LATIN_TERMS + r")[のはをが]?\s*(?:(?:使用|実務|業務|開発)?経験[はがも]?\s*(?:ない|なし|無し|無い|ありません|有りません)|未経験)"
+    r"|" + _LATIN_TERMS + r"(?:经验|經驗|経験)?[はがも]?\s*(?:不要(?=\s*(?:$|[。，、,;；)）\n\u3040-\u30ff]))|不問|(?:不是|并非|並非|非)必[需须須])"
+    r"|" + _LATIN_TERMS + r"[은는을를]?\s*(?:사용\s*)?경험[이은]?\s*(?:없|전무)")
+
+
+def _fold_scripts(text):
+    """`text` as the English-language patterns can read it, the same length."""
+    if not _OTHER_SCRIPT.search(text):
+        return text
+    text = _DENIED_IN_OTHER_SCRIPT.sub(lambda match: " " * len(match.group(0)), text)
+    return _OTHER_SCRIPT.sub(_fold_character, text)
+
+
+def _wrapped_phrases():
+    """{(word, next word): [(phrase words, how many come before the break)]}."""
+    phrases = {term for vocabulary in (TECHNICAL_SKILLS, SOFT_SKILLS, CERTIFICATIONS, EDUCATION_KEYWORDS)
+               for term in vocabulary} | {"google cloud", "google cloud platform"}
+    for aliases in TERM_ALIASES.values():
+        for alias in aliases:
+            # Only aliases that are plain words, such as "amazon web services".
+            alias = alias.replace("[sz]", "s")
+            phrases |= {re.sub(r"\w\?", "", alias), alias.replace("?", "")}
+    pairs = {}
+    for phrase in sorted(phrases):
+        words = tuple(phrase.split(" "))
+        if len(words) > 1 and not re.search(r"[\\()\[\]{}|?*]", phrase):
+            for before in range(1, len(words)):
+                pairs.setdefault((words[before - 1].rpartition("/")[2], words[before]), []).append((words, before))
+    return pairs
+
+
+_WRAPPED_PHRASES = _wrapped_phrases()
+_LINE_BREAK = re.compile(r"(?<=\S)[^\S\n]*\n[^\S\n]*(?=\S)")
+_LINE_WORD = re.compile(r"[\w&+#'’.-]*[\w+#]")
+_ITEM_END = ",;:|/•·(-–"
+_SHORT_LINE = 40
+_MOST_BREAKS = 100  # more than any real CV has
+_JOB_TITLE_NEXT = re.compile(r"(?:[ \t]+[\w&/-]+){0,2}[ \t]+(?:engineer|manager|consultant|architect|administrator|advis[eo]r|analyst|"
+                             r"developer|assistant|officer|director|lead|leader|specialist|coordinator|accountant|executive|technician|"
+                             r"trainer|supervisor|associate|partner|representative|scientist|teacher|intern|operator|agent|designer|"
+                             r"curator|practitioner|worker|clerk|head|tutor|lecturer|nurse)s?\b", re.IGNORECASE)
+# "Google" above "Cloud Engineer" is an employer above a job title.
+_EMPLOYER_NAMES = {"google", "microsoft", "amazon", "oracle", "ibm", "sap", "adobe", "salesforce", "cisco", "apple"}
+_LEARNING_AS_A_VERB = re.compile(r"learning\s+(?:new|from|how|to|about|more|on|the|and\s+development)\b", re.IGNORECASE)
+
+
+_PHRASE_WORDS = {words for found in _WRAPPED_PHRASES.values() for words, _ in found} | {
+    (term,) for vocabulary in (TECHNICAL_SKILLS, SOFT_SKILLS, CERTIFICATIONS) for term in vocabulary}
+
+
+def _wrapped_breaks(text):
+    """(start, end) of each line break that falls inside a recognised phrase.
+
+    "machine" at the end of one line and "learning" at the start of the next
+    is one skill. Two list items that happen to meet ("Time Management" then
+    "Accounts Payable") are not, so a break stays when it looks like one.
+    """
+    breaks = []
+    # 80 characters on each side hold any phrase and keep long lines quick.
+    for match in _LINE_BREAK.finditer(text):
+        if len(breaks) == _MOST_BREAKS:
+            break
+        line_start = text.rfind("\n", 0, match.start()) + 1
+        line_end = text.find("\n", match.end())
+        left = text[max(line_start, match.start() - 80):match.start()]
+        right = text[match.end():min(line_end if line_end != -1 else len(text), match.end() + 80)]
+        left_words = [(m.start(), m.group(0)) for m in _LINE_WORD.finditer(left)]
+        right_words = [m.group(0) for m in _LINE_WORD.finditer(right)]
+        if not left_words or not right_words or not left.endswith(left_words[-1][1]) or not right.startswith(right_words[0]):
+            continue
+        for words, before in _WRAPPED_PHRASES.get((left_words[-1][1].lower(), right_words[0].lower()), ()):
+            if _is_wrapped(words, before, left, left_words, right, right_words):
+                breaks.append(match.span())
+                break
+    return breaks
+
+
+def _is_wrapped(words, before, left, left_words, right, right_words):
+    after = len(words) - before
+    # The words must follow each other with only a space between them.
+    if not re.search(r"(?<!\w)" + r"\s+".join(map(re.escape, words[:before])) + r"$", left, re.IGNORECASE):
+        return False
+    if not re.match(r"\s+".join(map(re.escape, words[before:])) + r"(?!\w)", right, re.IGNORECASE):
+        return False
+    last, first = left_words[-1][1], right_words[0]
+    if last[0].islower() and first[0].isupper() and first[1:].islower():
+        return False  # "analysed sales data", then "Entry to the sector was ..."
+    if first.isdigit() and re.match(r"\d+[.)]", right):
+        return False  # "Key Stage", then "1. Planned lessons"
+    if _LEARNING_AS_A_VERB.match(right):
+        return False  # "ran the milling machine", then "learning new skills"
+    # Another phrase owns one side: "Time Management" / "Accounts Payable".
+    lower_left, lower_right = [w.lower() for _, w in left_words], [w.lower() for w in right_words]
+    if any(tuple(lower_left[-size:]) in _PHRASE_WORDS for size in range(before + 1, min(len(lower_left), 6) + 1)):
+        return False
+    if any(tuple(lower_right[:size]) in _PHRASE_WORDS for size in range(after + 1, min(len(lower_right), 6) + 1)):
+        return False
+    lead = left[:left_words[-before][0]].rstrip()
+    rest = re.sub(r"^" + r"\s+".join(map(re.escape, words[before:])), "", right, flags=re.IGNORECASE)
+    if _JOB_TITLE_NEXT.match(rest) and " ".join(words) not in EDUCATION_FIELDS:
+        return False  # "Google" / "Cloud Engineer", "Project" / "Management Consultant"
+    if words[0] in _EMPLOYER_NAMES and len(words) == 2:
+        # "Ran services on Google", "Skills: SQL, Google" lead into the skill. "Google" alone and "at Google" may not.
+        ends_item = not rest.strip() or re.match(r"[ \t]*[,;/)]", rest)
+        if re.search(r"\b(?:at|for|joined)$", lead) or not re.search(r"(?:^|[ \t])[a-z]+$" + (r"|[,:;/(]$" if ends_item else ""), lead):
+            return False
+    starts_item = not lead or lead[-1] in _ITEM_END
+    if starts_item and words[:before] in _PHRASE_WORDS:
+        return False  # "AWS" is a whole item, then "Certified ..."
+    # "Team Management" is a whole short line, not the start of "management
+    # accounts". "Worked on Google" and "BSc Computer" do run on.
+    whole_line = len(left) < _SHORT_LINE and last[0].isupper() and re.search(r"\b[A-Z][\w'’-]*$", lead)
+    return starts_item or not whole_line or " ".join(words) in EDUCATION_FIELDS
+
+
+def _close_breaks(text, breaks):
+    parts, cursor = [], 0
+    for start, end in breaks:
+        parts += [text[cursor:start], " "]
+        cursor = end
+    return "".join(parts) + text[cursor:]
+
+
+def _as_read(text):
+    """(shown, reading, breaks): `text` with wrapped phrases closed up.
+
+    `reading` is what the patterns match and `shown` the same text in the
+    person's own characters; positions in the two line up. `breaks` are the
+    line breaks that became one space, for _original_position.
+    """
+    reading = _fold_scripts(text)
+    breaks = _wrapped_breaks(reading)
+    if not breaks:
+        return text, reading, breaks
+    return _close_breaks(text, breaks), _close_breaks(reading, breaks), breaks
+
+
+def _original_position(position, breaks):
+    """Where `position` in the closed-up text falls in the text as given."""
+    for start, end in breaks:
+        if position <= start:
+            break
+        position += end - start - 1
+    return position
+
+
 def extract_keywords_from_text(text, *, strict=False):
     """
     Extract all identifiable keywords from a piece of text.
@@ -1003,6 +1185,7 @@ def _extract(text, *, strict=False):
     returns. evidence maps (category, term) to {"how", "text"}: the first
     wording that counted, preferring the term's own words.
     """
+    text = _as_read(text)[1]
     if strict:
         # Headings such as "Helpful but not essential" are read as written.
         as_written = _strip_jd_boilerplate(text)
@@ -1674,11 +1857,11 @@ def analyze_requirements(resume_text, job_description, match_results):
     # "e.g.", "i.e." and "B.S." do not end a sentence (see _JD_SENTENCE_SPLIT).
     # Terms come from the copy with "not required" blanked; the quote shown
     # with the advice comes from the ad as written (positions line up).
-    shown = _strip_jd_boilerplate(job_description)
-    reading = _job_requirement_text(job_description)
+    shown, folded, _ = _as_read(job_description)
+    reading = _job_requirement_text(folded)
     evidence = []
     section_priority = "unspecified"
-    for start, end in _sentence_bounds(shown):
+    for start, end in _sentence_bounds(folded[:len(reading)]):
         sentence = reading[start:end].strip()
         if not sentence:
             continue
@@ -1793,7 +1976,8 @@ def explain_match(resume_text, job_description, match_results):
     _, cv_evidence = _extract(resume_text)
     _, job_evidence = _extract(job_description, strict=True)
     resume_education = _expand_education(extract_keywords_from_text(resume_text)["education"])
-    reading = _job_requirement_text(job_description)
+    resume_reading = _as_read(resume_text)[1]
+    reading = _job_requirement_text(_as_read(job_description)[1])
     explained = {}
     for status, key in (("matched", "matched_keywords"), ("missing", "missing_keywords")):
         for category, terms in match_results.get(key, {}).items():
@@ -1808,7 +1992,7 @@ def explain_match(resume_text, job_description, match_results):
                         entry["job_wording"] = reading[spans[0][0]:spans[0][1]]
                 if status == "matched":
                     found = cv_evidence.get((category, term))
-                    direct = _education_pattern(term).search(resume_text) if category == "education" else None
+                    direct = _education_pattern(term).search(resume_reading) if category == "education" else None
                     if found:
                         entry["cv_wording"] = found["text"]
                         entry["how"] = _HOW_LABELS[found["how"]]
@@ -1842,7 +2026,8 @@ def locate_job_terms(job_description, match_results):
                 for keyword in keywords:
                     status[(category, keyword)] = label
 
-    scanned = _job_requirement_text(job_description)
+    _, reading, breaks = _as_read(job_description)
+    scanned = _job_requirement_text(reading)
     spans = []
     for (category, keyword), label in status.items():
         if category == "education":
@@ -1860,6 +2045,9 @@ def locate_job_terms(job_description, match_results):
     # Longest term wins where two overlap ("google cloud" over "cloud"). A
     # term inside it ("aws" in "aws certified") gets its own mark within that
     # one, so it keeps its own status.
+    # From here on, positions are in the job description as given.
+    spans = [(_original_position(start, breaks), _original_position(end, breaks), *rest)
+             for start, end, *rest in spans]
     spans.sort(key=lambda span: (span[0], span[0] - span[1]))
     marks, cursor = [], 0
     for start, end, keyword, category, label in spans:
@@ -1878,7 +2066,7 @@ def locate_job_terms(job_description, match_results):
             # Overlaps only partly ("cloud computing" after "Google Cloud"):
             # mark the part not already marked, so it keeps its own status.
             rest = cursor
-            while rest < end and scanned[rest].isspace():
+            while rest < end and job_description[rest].isspace():
                 rest += 1
             marks.append({"span": (rest, end), "keyword": keyword, "category": category,
                           "status": label, "inner": []})
@@ -1949,7 +2137,7 @@ def analyze_ats_formatting(resume_text):
     checklist.append({"label": "Standard section headings", "passed": len(missing_sections) == 0, "points": section_points, "detail": f"{len(required_sections) - len(missing_sections)}/{len(required_sections)} required sections"})
 
     # --- Check 3: Word count in range (20 pts) ---
-    word_count = len(resume_text.split())
+    word_count = count_words(resume_text)
     if word_count < 150:
         issues.append({
             "type": "warning",
@@ -1995,7 +2183,8 @@ def analyze_ats_formatting(resume_text):
     checklist.append({"label": "Contact information", "passed": contact_count == 3, "points": contact_points, "detail": ", ".join(contact_parts) if contact_parts else "None found"})
 
     # --- Check 5: Action verbs (20 pts) ---
-    action_verb_count = sum(1 for verb in ACTION_VERBS if _keyword_in_text(verb, resume_text.lower()))
+    readable = _fold_scripts(resume_text).lower()
+    action_verb_count = sum(1 for verb in ACTION_VERBS if _keyword_in_text(verb, readable))
     if action_verb_count < 3:
         issues.append({
             "type": "warning",
@@ -2125,9 +2314,9 @@ def calculate_recruiter_tips_score(resume_text, job_description=""):
     })
 
     # --- Action verb density (25 pts) ---
-    resume_lower = resume_text.lower()
+    resume_lower = _fold_scripts(resume_text).lower()
     verb_count = sum(1 for verb in ACTION_VERBS if _keyword_in_text(verb, resume_lower))
-    word_count = len(resume_text.split())
+    word_count = count_words(resume_text)
 
     if verb_count >= 10:
         av_points = 25
@@ -2167,7 +2356,7 @@ def calculate_recruiter_tips_score(resume_text, job_description=""):
     # --- Job title alignment (25 pts) ---
     jt_points = 15  # default when can't assess
     if job_description:
-        jd_first_lines = ' '.join(job_description.split('\n')[:3]).lower()
+        jd_first_lines = ' '.join(_fold_scripts(job_description).split('\n')[:3]).lower()
         stopwords = {'the', 'and', 'for', 'are', 'our', 'you', 'will', 'with', 'this', 'that', 'have', 'from', 'your', 'about', 'who', 'can', 'all', 'has', 'not', 'but', 'what', 'been', 'looking', 'seeking', 'role', 'position', 'join', 'team'}
         title_words = [w for w in re.findall(r'\b[a-z]{3,}\b', jd_first_lines) if w not in stopwords][:10]
 

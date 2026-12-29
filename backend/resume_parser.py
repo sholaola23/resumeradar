@@ -8,6 +8,7 @@ import time
 import zipfile
 
 from backend import log_safe
+from backend.word_count import count_words
 
 
 # pypdf and python-docx are imported where they are used. Only the process that
@@ -378,7 +379,7 @@ def extract_text_from_paste(text):
 
     cleaned = clean_text(text)
 
-    if len(cleaned.split()) < 20:
+    if count_words(cleaned) < 20:
         return None, "The pasted text seems too short to be a CV. Please paste your full CV content."
 
     return cleaned, None
@@ -429,7 +430,7 @@ def parse_resume(file_path=None, pasted_text=None, file_type=None):
     if error:
         return {"text": None, "error": error, "word_count": 0}
 
-    word_count = len(text.split())
+    word_count = count_words(text)
 
     return {
         "text": text,
