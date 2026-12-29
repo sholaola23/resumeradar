@@ -148,6 +148,14 @@ class SkillsNextToOtherScripts(unittest.TestCase):
         self.assert_python(('Python未経験のため研修中', 'Python未経験なので研修中', 'Python 경험 전혀 없음', 'Python 경험이 아직 없습니다',
                             'Python 할 줄 모름', 'Python 다룰 줄 모릅니다'), False)
 
+    def test_words_that_only_look_like_a_waiver_or_a_change(self):
+        self.assert_python(('熟悉Python 不限学历', '没有Python经验者可绕道', '学历：无 Python要求：3年以上', 'Python 미경험자 환영하지 않습니다', 'Python 경험이 없는 분 지원 가능하지 않습니다',
+                            'Python、SQL問わず実務経験必須', 'Python 또는 SQL 상관없이 능숙', 'Python 필수 아니면 SQL 필수', 'Python経験が必要ないわけではありません'),
+                           True, strict=True)
+        self.assert_python(('编写Python零基础教程', 'Python零基础起步，现已精通', 'Python 할 줄 몰랐지만 지금은 능숙'), True)
+        self.assert_python(('Python未経験者として入社', 'Python未経験の新人として入社', '我是没有Python经验的新人', '即使没有Python经验的情况下也能快速学习',
+                            'SQLをはじめPython未経験', '入社時からPython経験なし', '元々営業でPython未経験'), False)
+
     def test_a_skill_the_ad_does_not_need(self):
         for jd in ('要求：熟悉Python和SQL，无需Java经验', '熟悉Python和SQL，不要求Java', '熟悉Python和SQL，不需要会Java', 'PythonとSQL。Java不要',
                    'Python、SQL。Java经验不是必须'):
