@@ -287,7 +287,7 @@ _PASSPORT_RE = re.compile(
 # spread over table cells ("1 | 2 | 3"). It stops before a range of years.
 _ID_NUMBER = (
     r"(?:(?:\d{1,4}|[A-Za-z]{1,2})(?:[ \t]*+\|[ \t]*+(?:\d{1,4}|[A-Za-z]{1,2})(?![A-Za-z0-9])){2,24}+"
-    r"|[A-Za-z]{0,2}[- ]?\d(?:(?:[ \-]{0,3}(?!(?:19|20)\d\d ?[\-–] ?(?:19|20)\d\d)|[./])\d){4,19}(?:[A-Za-z]|[ \-][A-Z])?"
+    r"|[A-Za-z]{0,2}[- ]?\d(?:(?:[ \-–]{0,3}(?!(?:19|20)\d\d ?[\-–] ?(?:19|20)\d\d)|[./])\d){4,19}(?:[A-Za-z]|[ \-][A-Z])?"
     r"|(?![A-Za-z]{3})(?=(?:[A-Za-z]{0,9}\d){5})[A-Za-z0-9]{6,24}(?:[\-./]\d{1,9}){0,4})(?![A-Za-z0-9%])")
 # The label, such as "Passport No:", "NRIC" or "I.C. number (if any)".
 # "Digital identity" isn't one.
@@ -305,8 +305,10 @@ _LABELLED_ID_RE = re.compile(
 _COUNTRY_THEN_ID_RE = re.compile(
     "(" + _ID_LABEL + r"[ \t]*+[:|\-–][ \t]*+(?:[A-Za-z]{2,20}+[ ,:|\-–]{1,3}+){1,3})(" + _ID_NUMBER + ")")
 # A number that starts a line or table cell, for when its label is in another
-# one: a table with the labels along the top, or a filled-in form.
-_LONE_ID_RE = re.compile(r"(?m)((?:^|(?<=\|))[ \t:]*+)(" + _ID_NUMBER + r")(?=[ \t]*+(?:$|[|,;(]))")
+# one: a table with the labels along the top, or a filled-in form. One word,
+# such as a nationality, may follow it.
+_LONE_ID_RE = re.compile(r"(?m)((?:^|(?<=\|))[ \t:]*+)(" + _ID_NUMBER +
+                         r")(?=\.?[ \t]*+(?:$|[|,;(])|(?P<word>[ \t]++[A-Z][a-z]++[ \t]*+(?:$|\|)))")
 # What says such a number may be an ID number: a label with "No" or "card", or
 # one that ends its line or cell. "ID" and "IC" have other meanings, so without
 # "No" or "card" they count only in a cell of their own.
@@ -321,8 +323,9 @@ _YEAR_RE = re.compile(r"(?:19|20)\d\d")
 _MONTH = r"(?:0?[1-9]|1[0-2])"
 _DAY = r"(?:0?[1-9]|[12]\d|3[01])"
 _DATE = (r"(?:(?:(?:" + _DAY + r"[/. \-])?" + _MONTH + r"[/. \-])?(?:19|20)\d\d"
-         r"|(?:19|20)\d\d[/.\-]" + _MONTH + r"(?:[/.\-]" + _DAY + ")?)")
-_DATES_RE = re.compile(_DATE + r"(?: ?[\-–|] ?" + _DATE + ")*")
+         r"|(?:19|20)\d\d[/.\-]" + _MONTH + r"(?:[/.\-]" + _DAY + r")?|(?:19|20)\d\d[/\-–]\d\d)")
+_DATES_RE = re.compile(_DATE + r"(?: ?[\-–|/] ?" + _DATE + ")*")
+_LIST_OF_DATES_RE = re.compile(_DATE + r"(?:[ \-–|/]{1,3}" + _DATE + ")*")
 _SCORES_RE = re.compile(r"\d{1,3}\.\d{1,2}(?: \d{1,3}\.\d{1,2})*")
 
 
@@ -333,7 +336,7 @@ def _is_dates_or_scores(text):
 
 
 def _id_number_or_keep(match):
-    before, number = match.groups()
+    before, number = match.group(1, 2)
     digits = re.sub(r"\D", "", number)
     # 5 or more digits, so "IC design 2" is kept. Dates are kept too.
     if len(digits) < 5 or _DATES_RE.fullmatch(re.sub(r"^[A-Za-z| ]+", "", number)):
@@ -342,9 +345,13 @@ def _id_number_or_keep(match):
 
 
 def _probable_id_or_keep(match):
-    """The same, further from the label: round numbers and scores are kept."""
+    """The same, further from the label: round numbers, scores, lists of years
+    and figures such as "12500 Customers" are kept."""
     number = match.group(2)
-    if number.endswith("000") and number.isdigit() or _SCORES_RE.fullmatch(number):
+    if (number.endswith("000") and number.isdigit() or _SCORES_RE.fullmatch(number)
+            or _LIST_OF_DATES_RE.fullmatch(number)):
+        return match.group(0)
+    if match.groupdict().get("word") and len(re.sub(r"\D", "", number)) < 7:
         return match.group(0)
     return _id_number_or_keep(match)
 
@@ -367,6 +374,8 @@ def remove_identifiers(text):
     passport-style numbers from CV text before it goes anywhere else."""
     if not text:
         return text
+    # Other kinds of space and hyphen inside a number.
+    text = re.sub("[\u2010-\u2012]", "-", text.replace("\u00a0", " "))
     text = _EMAIL_RE.sub(REMOVED, text)
     text = _ID_CARD_RE.sub(REMOVED, text)
     text = _LABELLED_ID_RE.sub(_id_number_or_keep, text)
