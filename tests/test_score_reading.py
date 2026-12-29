@@ -166,6 +166,17 @@ class DegreeLevels(unittest.TestCase):
             self.assertEqual(terms(score(cv, ad_for("a master's degree")), 'missing_keywords'), set())
         self.assertNotIn('python', engine.extract_keywords_from_text('SQL\nLearning\nPython')['technical_skills'])
 
+    def test_studying_for_a_certificate_reads_as_before(self):
+        """Only a degree still being studied for is left out."""
+        for text, term in (('Currently studying for OSCP.', 'oscp'), ('- Studying for CCNA, exam booked for next spring.', 'ccna')):
+            self.assertIn(term, engine.extract_keywords_from_text(text)['certifications'])
+        for text in ('Studying for an MSc', 'Studying for a degree in Biology', 'Currently studying for my BSc'):
+            self.assertEqual(engine.extract_keywords_from_text(text)['education'], set())
+
+    def test_examples_of_a_first_degree_are_not_a_second_requirement(self):
+        for jd in ('Degree or diploma in social work (BA, MA or DipSW)', 'Degree in social work (BA, MA or equivalent qualification)'):
+            self.assertEqual(engine.extract_keywords_from_text(jd, strict=True)['education'], {'degree'})
+
     def test_letters_alone_never_prove_a_degree(self):
         for text in ('Rolled out MFA and SSO', 'Built LLM tools at a University', 'MFA, SSO, SQL', 'No DBA', 'Studying for an MFA',
                      'Education and Training\nMCA, Leeds College, 2021', 'Education\nMHA, Leeds College, 2021', 'DBA, Oracle University, 2020',
