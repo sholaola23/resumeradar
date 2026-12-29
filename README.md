@@ -120,7 +120,7 @@ add an optional comment, which goes to `POST /api/feedback` and is read back at
 the authenticated `GET /api/admin/feedback?days=30`.
 
 A stored comment holds four fields only: the cleaned text (500 characters at
-most, with email addresses, links (including bare domains on any top-level domain
+most, with most email addresses, links (including bare domains on any top-level domain
 in any script, such as `janedoe.dev`, `JANEDOE.NET`, `janedoe.рф` and
 `linkedin.com/in/...`; tech names such as Node.js and ASP.NET, and degrees
 such as M.Sc, are kept) and phone numbers replaced by `[removed]`),
