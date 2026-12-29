@@ -245,7 +245,7 @@ def extract_text_from_pdf(file_path):
                     visitor_text=_count_and_place_text if typed else _count_text,
                 )
                 if page_text:
-                    text_parts.append(page_text)
+                    text_parts.append(pdf_text.keep_directions_apart(page_text))
                     pages_have_text = pages_have_text or bool(page_text.strip())
                 without_spaces = "".join(page_text.split())
                 for answer, area in typed:

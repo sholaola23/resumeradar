@@ -8,6 +8,7 @@ pypdf is imported where it is used, as in resume_parser.py.
 """
 
 import functools
+import re
 
 
 class CannotReadAll(Exception):
@@ -139,26 +140,45 @@ def is_drawn(answer, area, page_text, drawn):
     return bare(''.join(inside)) == bare(answer)
 
 
+_RIGHT_TO_LEFT = '\u0590-\u08ff\ufb1d-\ufdff\ufe70-\ufefc'
+_DIRECTIONS_MEET = re.compile(
+    f'(?<=[{_RIGHT_TO_LEFT}])(?=[A-Za-z0-9.#+])|(?<=[A-Za-z0-9.#+])(?=[{_RIGHT_TO_LEFT}])')
+
+
 @functools.cache
 def keep_both_directions():
     """When a line changes between left-to-right and right-to-left text, pypdf 6
-    drops the words before the change. This keeps them, as pypdf 7 does, and
-    keeps the two apart: next to a Hebrew letter, "Python" isn't a word. A full stop stays with
-    the words after it, or ".NET" becomes "NET"."""
+    drops the words before the change. This keeps them, as pypdf 7 does.
+
+    Signs that start a piece, such as the full stop in ".NET", stay with the word
+    they touch. A right-to-left piece is drawn from its left end, so signs at its
+    start are read after it. pypdf turns those before English back to front."""
     from pypdf._text_extraction._text_extractor import TextExtraction
     add_text = TextExtraction._handle_tj
 
     def adding_text(self, *args):
         *before, tell_visitor, sizes = args
+        after_right_to_left, starts_piece, signs = self.rtl_dir, not self.text.strip(), ''
 
         def keep(text, *where):   # called with the words being dropped
-            self.output += text
-            if self.output.endswith('.'):
-                self.output = self.output[:-1] + ' .'
-            elif self.output and not self.output[-1].isspace():
-                self.output += ' '
+            nonlocal signs
             if tell_visitor is not None:
                 tell_visitor(text, *where)
-        return add_text(self, *before, keep, sizes)
+            if starts_piece and not any(map(str.isalnum, text)):
+                text = text[::-1]
+                if not after_right_to_left:
+                    text, signs = '', text
+            else:
+                text, signs = text + signs, ''
+            self.output += text
+
+        text, *rest = add_text(self, *before, keep, sizes)
+        return text + signs, *rest
 
     TextExtraction._handle_tj = adding_text
+
+
+def keep_directions_apart(text):
+    """Put a space where Hebrew or Arabic touches English: next to a Hebrew
+    letter, "Python" isn't a word, and neither is ".NET" or "C#"."""
+    return _DIRECTIONS_MEET.sub(' ', text)

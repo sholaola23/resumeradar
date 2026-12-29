@@ -20,7 +20,7 @@ from pypdf.generic import (
     NullObject, NumberObject, PdfObject, TextStringObject,
 )
 
-from backend import resume_parser
+from backend import pdf_text, resume_parser
 from backend.keyword_engine import extract_keywords_from_text
 from backend.resume_parser import PDF_UNREADABLE, clean_text
 from backend.upload_reader import TOO_HEAVY, read_upload
@@ -287,15 +287,39 @@ class MixedDirectionTests(unittest.TestCase):
         def drawn(*pieces):
             return form(drawn=' '.join(f'BT /F2 12 Tf {x} 750 Td ({piece}) Tj ET' for x, piece in pieces).encode())
 
-        for skill, pieces in {
-                '.net': [(200, ' A'), (197, '.'), (174, 'net'), (160, 'B ')],
-                'c++': [(200, ' A'), (170, 'c++'), (150, 'B ')],
-                'c#': [(200, ' A'), (170, 'c#'), (150, 'B ')],
+        a, b = '\u05d0', '\u05d1'
+        for expected, pieces in {
+                f'{a} .net {b}': [(200, ' A'), (197, '.'), (174, 'net'), (160, 'B ')],
+                f'{b}{a} .net': [(100, 'AB'), (120, ' .net ')],   # as Chrome does
+                f'{a} c++ {b}': [(200, ' A'), (170, 'c++'), (150, 'B ')],
+                f'{a} c# {b}': [(200, ' A'), (170, 'c#'), (150, 'B ')],
+                # The signs at the two ends of the Hebrew piece belong to the words beside it.
+                f'c++ {a} .net': [(200, 'c'), (160, '. A ++'), (130, 'net')],
+                f'c# {a} .net': [(200, 'c'), (160, '. A #'), (130, 'net')],
+                f'b.a. {a}, 2015': [(200, 'b.a'), (160, ' ,A .'), (130, '2015')],
         }.items():
-            with self.subTest(skill):
+            with self.subTest(expected):
                 text = read(drawn(*pieces))[0][0]
-                self.assertEqual(text.split(), ['\u05d0', skill, '\u05d1'])
-                self.assertIn(skill, extract_keywords_from_text(text)['technical_skills'])
+                self.assertEqual(text.split(), expected.split())
+                skills = set().union(*extract_keywords_from_text(text).values())
+                self.assertLessEqual({w for w in text.split() if w[-1] in '+#.' or w == '.net'}, skills)
+
+    def test_signs_drawn_on_their_own_stay_where_they_were(self):
+        drawn = b'BT /F2 12 Tf 50 750 Td (b.a) Tj ET BT /F2 12 Tf 65 750 Td (.) Tj (A) Tj ET'
+        self.assertEqual(read(form(drawn=drawn))[0], ['b.a. \u05d0'])
+
+    def test_no_sign_is_lost(self):
+        text = read(mixed('.A net ,B+'))[0][0]
+        self.assertEqual(sorted(text.replace(' ', '')), sorted('.\u05d0net,\u05d1+'))
+
+    def test_a_space_goes_where_the_directions_meet(self):
+        a = '\u05d0'
+        for text, expected in {
+                f'{a}.net': f'{a} .net', f'{a}c++{a}': f'{a} c++ {a}', f'c#{a}': f'c# {a}', f'b.a.{a}2015': f'b.a. {a} 2015',
+                f'c#, {a}, .net': f'c#, {a}, .net', 'C++ and C#': 'C++ and C#',
+        }.items():
+            with self.subTest(text):
+                self.assertEqual(pdf_text.keep_directions_apart(text), expected)
 
     def test_every_character_still_counts_once(self):
         with patch.object(resume_parser, 'MAX_PDF_TEXT_CHARS', 8):
