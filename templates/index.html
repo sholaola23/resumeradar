@@ -50,7 +50,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600&family=Newsreader:ital,opsz,wght@0,6..72,400;1,6..72,400&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="/static/css/style.css?v=27">
+    <link rel="stylesheet" href="/static/css/style.css?v=29">
 
     <!-- JSON-LD Structured Data (SEO + GEO for AI model discoverability) -->
     <script type="application/ld+json">
@@ -609,8 +609,9 @@ Include the job title, requirements, responsibilities, qualifications and everyt
                         <p class="feedback-status" id="feedbackStatus" role="status"></p>
                         <form class="feedback-form" id="feedbackForm" hidden novalidate>
                             <label for="feedbackComment" id="feedbackCommentLabel">What helped most? (optional)</label>
-                            <textarea id="feedbackComment" rows="3" maxlength="500" aria-describedby="feedbackPrivacy"></textarea>
-                            <p class="feedback-privacy" id="feedbackPrivacy">Please leave out names, contact details and anything from your CV. We save only your comment, your Yes or No answer, whether you allow quoting and today's date, with nothing that links it to you or your scan, and delete it after 90 days.</p>
+                            <p class="feedback-note" id="feedbackNote">Please leave out names, contact details and anything from your CV.</p>
+                            <textarea id="feedbackComment" rows="3" maxlength="500" aria-describedby="feedbackNote feedbackPrivacy"></textarea>
+                            <p class="feedback-privacy" id="feedbackPrivacy">We save only your comment, your Yes or No answer, whether you allow quoting and today's date, with nothing that links it to you or your scan, and delete it after 90 days.</p>
                             <label class="feedback-consent" id="feedbackConsentRow">
                                 <input type="checkbox" id="feedbackConsent">
                                 <span>ResumeRadar may quote this comment on the site, without my name.</span>

@@ -1334,7 +1334,15 @@ test.describe('Was this useful?', () => {
     await page.locator('#feedbackYes').scrollIntoViewIfNeeded();
     await page.locator('#feedbackYes').click();
     await expect(page.locator('#feedbackForm')).toBeVisible();
-    await page.locator('#feedbackComment').fill('Clear and quick, thanks.');
+    // The note must be seen before typing starts, and read out with the box.
+    const comment = page.locator('#feedbackComment');
+    const note = page.getByText('Please leave out names, contact details and anything from your CV.', { exact: true });
+    await expect(note).toBeVisible();
+    await expect(comment).toHaveAccessibleDescription(/^Please leave out names, contact details/);
+    const noteBox = (await note.boundingBox())!;
+    expect(noteBox.y + noteBox.height).toBeLessThanOrEqual((await comment.boundingBox())!.y);
+    await checkPage(page, 'feedback comment form');
+    await comment.fill('Clear and quick, thanks.');
     const call = page.waitForResponse(isApi('/api/feedback'));
     await page.locator('#feedbackSend').click();
     expect((await call).status()).toBe(200);
