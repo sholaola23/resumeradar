@@ -8,7 +8,7 @@
     <meta name="description" content="{{ role.desc }}">
     {% else %}
     <title>Free ATS Resume Checker: Check Your CV Against a Job | ResumeRadar</title>
-    <meta name="description" content="Free ATS resume scanner. Upload your resume, paste a job description, and see your job-description match estimate, missing skills, and AI-powered fixes. No signup required.">
+    <meta name="description" content="Free ATS resume scanner. Upload your resume, paste a job description, and see your job-description match estimate, missing skills, and suggestions written by AI. No signup required.">
     {% endif %}
 
     <!-- Open Graph (for LinkedIn/social sharing) -->
@@ -50,7 +50,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600&family=Newsreader:ital,opsz,wght@0,6..72,400;1,6..72,400&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="/static/css/style.css?v=26">
+    <link rel="stylesheet" href="/static/css/style.css?v=27">
 
     <!-- JSON-LD Structured Data (SEO + GEO for AI model discoverability) -->
     <script type="application/ld+json">
@@ -59,7 +59,7 @@
         "@type": "WebApplication",
         "name": "ResumeRadar",
         "url": "https://resumeradar.sholastechnotes.com",
-        "description": "Free ATS resume scanner. Upload your resume, paste a job description, and get instant feedback on keyword matches, missing skills, and how to optimize for Applicant Tracking Systems.",
+        "description": "Free ATS resume scanner. Upload your resume, paste a job description, and see matched keywords, missing skills, and formatting checks.",
         "applicationCategory": "BusinessApplication",
         "operatingSystem": "Web",
         "offers": {
@@ -70,7 +70,7 @@
         "featureList": [
             "ATS resume scanning with keyword match scoring",
             "Missing keyword detection and gap analysis",
-            "AI-powered resume improvement suggestions",
+            "Resume improvement suggestions, written by AI",
             "Cover letter generator tailored to job descriptions"
         ],
         "creator": {
@@ -117,7 +117,7 @@
                 "name": "How does ResumeRadar work?",
                 "acceptedAnswer": {
                     "@type": "Answer",
-                    "text": "Upload your CV (PDF or DOCX) and paste the job description you're applying to. ResumeRadar extracts keywords from both, estimates your keyword match, identifies missing keywords, checks ATS formatting, and gives AI-powered suggestions to make your experience clearer. Results are usually ready within a minute."
+                    "text": "Upload your CV (PDF or DOCX) and paste the job description you're applying to. ResumeRadar extracts keywords from both, estimates your keyword match, identifies missing keywords, checks ATS formatting, and gives suggestions, written by AI, to make your experience clearer. Results usually take about 20 seconds."
                 }
             },
             {
@@ -155,7 +155,7 @@
         "@context": "https://schema.org",
         "@type": "HowTo",
         "name": "How to Check if Your Resume is ATS-Friendly",
-        "description": "Use ResumeRadar to scan your resume against a job description and get a keyword match estimate in under a minute.",
+        "description": "Use ResumeRadar to scan your resume against a job description and get a keyword match estimate.",
         "step": [
             {
                 "@type": "HowToStep",
@@ -170,7 +170,7 @@
             {
                 "@type": "HowToStep",
                 "name": "Get your keyword match estimate",
-                "text": "Click Scan and get your keyword match estimate, missing keywords, formatting issues, and AI-powered improvement suggestions."
+                "text": "Click Scan and get your keyword match estimate, missing keywords, formatting issues, and suggestions written by AI."
             }
         ],
         "tool": {
@@ -208,7 +208,7 @@
             <h1>{{ role.h1 }}</h1>
             <p class="hero-sub">Compare your {{ role.title }} CV with a job description to find relevant keywords and ways to make your experience clearer.</p>
             <div class="role-keywords">
-                <span class="role-keywords-label">Common keywords in {{ role.title }} job descriptions:</span>
+                <span class="role-keywords-label">Keywords to look for:</span>
                 {% for kw in role.keywords[:10] %}
                 <span class="role-keyword-tag">{{ kw }}</span>
                 {% endfor %}
@@ -258,7 +258,7 @@
                                 <span class="upload-icon" aria-hidden="true"><svg width="28" height="28" viewBox="0 0 28 28" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" focusable="false"><path d="M14 19V6M9 11l5-5 5 5M5 20v2.5h18V20"/></svg></span>
                                 <span class="upload-text"><span class="pointer-fine">Drag and drop your CV here</span><span class="pointer-coarse">Tap to choose your CV</span></span>
                                 <span class="upload-subtext pointer-fine">or click to browse</span>
-                                <span class="upload-formats" id="uploadFormats">PDF or DOCX • Max 5MB</span>
+                                <span class="upload-formats" id="uploadFormats">PDF or DOCX, up to 5 MB</span>
                             </button>
                             <p class="error-message upload-error" id="uploadError" role="alert" hidden></p>
                             <input type="file" id="resumeFile" accept=".pdf,.docx" hidden>
@@ -301,7 +301,7 @@ Include the job title, requirements, responsibilities, qualifications and everyt
                         <span class="scan-btn-text">Scan my CV</span>
                     </button>
                     <p class="demo-link-wrapper">
-                        No CV to hand? <button type="button" class="demo-link" id="demoScanBtn">See an example report →</button>
+                        No CV to hand? <button type="button" class="demo-link" id="demoScanBtn">See an example report</button>
                     </p>
 
                 </div>
@@ -456,12 +456,11 @@ Include the job title, requirements, responsibilities, qualifications and everyt
                     <div class="result-card ai-card" id="aiCard">
                         <h2 class="card-toggle-heading">
                             <button type="button" class="card-header-toggle" data-target="aiContent" data-section="ai" aria-expanded="true" aria-controls="aiContent">
-                                <span>Smart suggestions</span>
+                                <span>Suggestions, written by AI</span>
                                 <span class="toggle-icon" aria-hidden="true">−</span>
                             </button>
                         </h2>
                         <div id="aiContent">
-                            <div class="ai-badge" id="aiBadge"></div>
                             <div id="aiSuggestions"></div>
                         </div>
                     </div>
@@ -637,7 +636,6 @@ Include the job title, requirements, responsibilities, qualifications and everyt
                         <p>PDF, DOCX, or paste text</p>
                     </div>
                 </div>
-                <div class="step-arrow" aria-hidden="true">→</div>
                 <div class="step">
                     <div class="step-number">2</div>
                     <div class="step-content">
@@ -645,36 +643,11 @@ Include the job title, requirements, responsibilities, qualifications and everyt
                         <p>Copy from the job posting</p>
                     </div>
                 </div>
-                <div class="step-arrow" aria-hidden="true">→</div>
                 <div class="step">
                     <div class="step-number">3</div>
                     <div class="step-content">
                         <h2>Improve your CV</h2>
                         <p>Review advice, edit and rescan free</p>
-                    </div>
-                </div>
-            </div>
-        </div>
-    </section>
-
-    <!-- ============ TESTIMONIALS ============ -->
-    <section class="testimonials">
-        <div class="container">
-            <div class="testimonials-grid testimonials-grid-two">
-                <div class="testimonial-card">
-                    <div class="testimonial-quote">"</div>
-                    <p class="testimonial-text">The keyword matching showed me exactly what I was missing.</p>
-                    <div class="testimonial-author">
-                        <div class="testimonial-avatar">S</div>
-                        <span class="testimonial-name">ResumeRadar user</span>
-                    </div>
-                </div>
-                <div class="testimonial-card">
-                    <div class="testimonial-quote">"</div>
-                    <p class="testimonial-text">Changed my mindset from 'I'm not good enough' to 'I just need to add three keywords'. Game changer.</p>
-                    <div class="testimonial-author">
-                        <div class="testimonial-avatar">R</div>
-                        <span class="testimonial-name">ResumeRadar user</span>
                     </div>
                 </div>
             </div>
@@ -731,12 +704,12 @@ Include the job title, requirements, responsibilities, qualifications and everyt
     <!-- ============ ROLE GUIDE (programmatic SEO content) ============ -->
     <section class="role-guide" id="role-guide">
         <div class="container">
-            <h2 class="role-guide-title">How {{ role.title }} resumes are screened in 2026</h2>
+            <h2 class="role-guide-title">How to match your {{ role.title }} resume to the job</h2>
             {% for para in role_content.intro %}
             <p class="role-guide-intro">{{ para }}</p>
             {% endfor %}
 
-            <h3 class="role-guide-subtitle">Keywords screeners look for in {{ role.title }} resumes</h3>
+            <h3 class="role-guide-subtitle">Keywords to look for in {{ role.title }} job descriptions</h3>
             <div class="role-keyword-categories">
                 {% for category, words in role_content.categories.items() %}
                 <div class="role-keyword-category">
@@ -792,7 +765,7 @@ Include the job title, requirements, responsibilities, qualifications and everyt
                 </details>
                 <details class="faq-item">
                     <summary>How does ResumeRadar work?</summary>
-                    <p>Upload your CV (PDF or DOCX) and paste the job description you're applying to. ResumeRadar extracts keywords from both, estimates your keyword match, identifies missing keywords, checks ATS formatting, and gives AI-powered suggestions to make your experience clearer. Results are usually ready within a minute.</p>
+                    <p>Upload your CV (PDF or DOCX) and paste the job description you're applying to. ResumeRadar extracts keywords from both, estimates your keyword match, identifies missing keywords, checks ATS formatting, and gives suggestions, written by AI, to make your experience clearer. Results usually take about 20 seconds.</p>
                 </details>
                 <details class="faq-item">
                     <summary>Is ResumeRadar free?</summary>
@@ -822,14 +795,14 @@ Include the job title, requirements, responsibilities, qualifications and everyt
             <div class="footer-roles">
                 <p class="footer-roles-title">Free ATS resume checkers by role</p>
                 <p class="footer-roles-links">
-                    <a href="/ats-resume-checker/software-engineer">Software Engineer</a> ·
-                    <a href="/ats-resume-checker/data-analyst">Data Analyst</a> ·
-                    <a href="/ats-resume-checker/cloud-engineer">Cloud Engineer</a> ·
-                    <a href="/ats-resume-checker/devops-engineer">DevOps Engineer</a> ·
-                    <a href="/ats-resume-checker/product-manager">Product Manager</a> ·
-                    <a href="/ats-resume-checker/data-scientist">Data Scientist</a> ·
-                    <a href="/ats-resume-checker/cybersecurity-analyst">Cybersecurity Analyst</a> ·
-                    <a href="/ats-resume-checker/">all 15 roles →</a>
+                    <a href="/ats-resume-checker/software-engineer">Software Engineer</a>
+                    <a href="/ats-resume-checker/data-analyst">Data Analyst</a>
+                    <a href="/ats-resume-checker/cloud-engineer">Cloud Engineer</a>
+                    <a href="/ats-resume-checker/devops-engineer">DevOps Engineer</a>
+                    <a href="/ats-resume-checker/product-manager">Product Manager</a>
+                    <a href="/ats-resume-checker/data-scientist">Data Scientist</a>
+                    <a href="/ats-resume-checker/cybersecurity-analyst">Cybersecurity Analyst</a>
+                    <a href="/ats-resume-checker/">All 15 roles</a>
                 </p>
             </div>
             <p class="footer-mission">Helping people break into tech and cloud, one CV at a time.</p>
@@ -848,7 +821,7 @@ Include the job title, requirements, responsibilities, qualifications and everyt
         <button type="button" id="stickyRescanBtn">Rescan my updated CV for free</button>
     </div>
 
-    <script src="/static/js/scan-utils.js?v=8"></script>
+    <script src="/static/js/scan-utils.js?v=9"></script>
     <script src="/static/js/app.js?v=44"></script>
     <script src="/static/js/share.js?v=3"></script>
     <script src="/static/js/feedback.js?v=2"></script>
