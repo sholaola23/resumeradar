@@ -30,6 +30,13 @@ test.describe('Scan with a CV and a job description', () => {
     await expect(page.locator('#scoreHeading')).toContainText(/keyword coverage|match/i);
     await expect(page.locator('#aiSuggestions')).toContainText('Clear SQL and Python work'); // from the fake Claude reply
     await expect(page.locator('#matchedKeywords')).not.toBeEmpty();
+    // One list of what to do first; the quick wins are with the AI suggestions.
+    await expect(page.getByRole('heading', { name: 'Start with these improvements' })).toHaveCount(0);
+    await expect(page.locator('#aiSuggestions h3', { hasText: 'Quick wins' })).toHaveCount(1);
+    // Category lines give a count, not a percentage that doesn't match it.
+    const counts = await page.locator('#categoryBars .category-bar:not(.subscore-bar) .category-score').allTextContents();
+    expect(counts.length).toBeGreaterThan(0);
+    for (const text of counts) expect(text).toMatch(/^(\d+ of \d+ found|\d+ found(, aim for \d+)?)$/);
     // With AI working, no "AI is missing" wording shows.
     await expect(page.locator('#aiRestNote')).toBeHidden();
     await expect(page.locator('#coverLetterAiNote')).toBeHidden();
@@ -88,6 +95,68 @@ test.describe('Scan with a CV and a job description', () => {
     await page.goto('/');
     await page.locator('#demoScanBtn').click();
     await expectScanResults(page);
+    await expect(page.locator('#exampleNote')).toContainText('example report for a made-up CV');
+    await expect(page.locator('#scoreHeading')).toContainText('Example keyword coverage');
+    // Nothing that is only about the visitor's own CV.
+    for (const id of ['#rescanUpdatedBtn', '[data-share-job]', '#scanHistoryCard']) {
+      await expect(page.locator(id)).toBeHidden();
+    }
+    // The cover letter is for the example's job, though the form is empty.
+    const call = page.waitForRequest('**/api/generate/cover-letter');
+    await page.locator('#generateCoverLetterBtn').click();
+    expect((await call).postData()).toContain('Senior Software Engineer');
+    await checkPage(page, 'example report');
+  });
+
+  test('example report keeps the text already in the form and stays out of scan history', async ({ page }) => {
+    await page.goto('/');
+    await page.locator('.tab-btn[data-tab="paste"]').click();
+    await page.locator('#resumeText').fill(fixtures.cv_text);
+    await page.locator('#jobDescription').fill(fixtures.job_description);
+    await page.locator('#demoScanBtn').click();
+    await expectScanResults(page);
+    expect(await page.evaluate(() => localStorage.getItem('resumeradar_scan_history'))).toBeNull();
+    await page.locator('#exampleScanBtn').click();
+    await expect(page.locator('#results')).toBeHidden();
+    await expect(page.locator('#resumeText')).toHaveValue(fixtures.cv_text);
+    await expect(page.locator('#jobDescription')).toHaveValue(fixtures.job_description);
+    // The visitor's own scan then shows a normal report, and is saved.
+    await page.locator('#scanBtn').click();
+    await expectScanResults(page);
+    await expect(page.locator('#exampleNote')).toBeHidden();
+    await expect(page.locator('#scoreHeading')).toContainText('Your keyword coverage');
+    await expect(page.locator('#rescanUpdatedBtn')).toBeVisible();
+    const saved = await page.evaluate(() => JSON.parse(localStorage.getItem('resumeradar_scan_history') || '[]'));
+    expect(saved).toHaveLength(1);
+  });
+
+  test('a cover letter does not cross between the example report and your own', async ({ page }) => {
+    const letter = page.locator('#coverLetterOutput');
+    await scanPasted(page);
+    await page.locator('#generateCoverLetterBtn').click();
+    await expect(letter).toBeVisible();
+    await page.locator('#rescanUpdatedBtn').click();
+    await page.locator('#demoScanBtn').click();
+    await expectScanResults(page);
+    await expect(page.locator('#exampleNote')).toBeVisible();
+    await expect(letter).toBeHidden();
+    await page.locator('#generateCoverLetterBtn').click();
+    await expect(letter).toBeVisible();
+    await page.locator('#exampleScanBtn').click();
+    await page.locator('#scanBtn').click();
+    await expectScanResults(page);
+    await expect(page.locator('#exampleNote')).toBeHidden();
+    await expect(letter).toBeHidden();
+    // The rescan that was started before the example is still compared.
+    await expect(page.locator('#rescanComparison')).toContainText('What changed for this job');
+    // That comparison is used up: a scan after the example is not compared with an older one.
+    await page.locator('#demoScanBtn').click();
+    await expect(page.locator('#exampleNote')).toBeVisible();
+    await page.locator('#exampleScanBtn').click();
+    await page.locator('#scanBtn').click();
+    await expectScanResults(page);
+    await expect(page.locator('#exampleNote')).toBeHidden();
+    await expect(page.locator('#rescanComparison')).toBeHidden();
   });
 
   test('scan with nothing filled in shows an error', async ({ page, guard }) => {
@@ -411,7 +480,7 @@ test.describe('Broken AI replies', () => {
       ['keyword_suggestions', [null], 'how to add keywords'],
       ['cover_letter_points', 'Knows SQL', 'cover letter points'],
       ['rewrite_suggestions', [...scan.rewrite_suggestions, { section: 'Skills' }], 'some of the section rewrites'],
-      ['quick_wins', [null], 'improvements to start with'],
+      ['quick_wins', [null], 'quick wins'],
     ] as const) {
       await page.request.post('/__user-check/reset');
       await reply(page, JSON.stringify({ ...scan, [field]: value }));
@@ -442,7 +511,7 @@ test.describe('Broken AI replies', () => {
     await wholeReport(page);
     await expect(page.locator('#aiSuggestions')).toContainText('Clear SQL and Python work');
     await expect(page.locator('#aiRestNote')).toContainText(
-      'did not come through: how to add keywords, section rewrites, improvements to start with and cover letter points.',
+      'did not come through: how to add keywords, section rewrites, quick wins and cover letter points.',
     );
     await page.locator('#aiRestNote').scrollIntoViewIfNeeded();
     await checkPage(page, 'results part of the AI reply missing');
@@ -704,8 +773,11 @@ test.describe('Report: download and email', () => {
     await expect(page.locator('#emailModal')).toBeVisible();
     await checkPage(page, 'email dialog');
     await page.locator('#emailInput').fill(address);
+    await expect(page.locator('#sendEmailBtn')).toContainText('Send link');
     await page.locator('#sendEmailBtn').click();
     await expect(page.locator('#emailWaitText')).toContainText(address);
+    // The page must stay open, so the only close control is the ✕ on the box.
+    await expect(page.locator('#emailModal').getByRole('button', { name: 'Close' })).toHaveCount(1);
 
     const outbox = async () => (await (await page.request.get('/__user-check/outbox')).json()) as any[];
     const confirm = (await outbox()).find((m) => m.to.includes(address) && /Confirm/.test(m.subject));
@@ -728,6 +800,200 @@ test.describe('Report: download and email', () => {
     expect(report, 'report email in the fake outbox').toBeTruthy();
     expect(report.attachments).toEqual(['ResumeRadar_Report.pdf']);
     expect(report.html).toContain('AI suggestions');
+  });
+
+  // Presses the confirm button in the newest confirm email, as the inbox would.
+  const outbox = async (page: Page) => (await (await page.request.get('/__user-check/outbox')).json()) as any[];
+  async function confirmNewest(page: Page, address: string) {
+    const confirms = (await outbox(page)).filter((m) => m.to.includes(address) && /Confirm/.test(m.subject));
+    const token = /confirm-email\?t=([^\s"&]+)/.exec(confirms.at(-1).text)?.[1];
+    const inbox = await page.context().newPage();
+    await inbox.goto(`/confirm-email?t=${token}`);
+    await inbox.getByRole('button').first().click();
+    await expect(inbox.locator('body')).toContainText(/confirmed/i);
+    await inbox.close();
+    await page.bringToFront();
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  }
+  async function askForReport(page: Page, address: string) {
+    await page.locator('#emailReportBtn').click();
+    await page.locator('#emailInput').fill(address);
+    await page.locator('#sendEmailBtn').click();
+    await expect(page.locator('#emailWaitText')).toContainText(address);
+  }
+
+  test('a report waiting for confirmation still arrives after another scan', async ({ page }) => {
+    const address = `earlier.${test.info().project.name}@example.com`;
+    await scanPasted(page);
+    const shownScore = async () => /\d+%/.exec((await page.locator('#scoreHeadingValue').textContent())!)![0];
+    const score = await shownScore();
+    await askForReport(page, address);
+    await page.locator('#closeModal').click();
+    await page.locator('#rescanUpdatedBtn').click();
+    await page.locator('#demoScanBtn').click();
+    await expect(page.locator('#exampleNote')).toBeVisible();
+    expect(await shownScore(), 'the two reports can be told apart').not.toBe(score);
+    // The box names the earlier request, so it is never hidden.
+    await page.locator('#emailReportBtn').click();
+    await expect(page.locator('#emailWaitText')).toHaveText(`The report from your earlier scan is waiting for you to confirm ${address}.`);
+    await checkPage(page, 'email dialog earlier scan');
+    await confirmNewest(page, address);
+    await expect(page.locator('#toastMessage')).toHaveText(`The report from your earlier scan was sent to ${address}.`, { timeout: 20_000 });
+    await expect(page.locator('#emailModal')).toBeHidden();
+    const reports = (await outbox(page)).filter((m) => m.to.includes(address) && /Your ResumeRadar Report/.test(m.subject));
+    expect(reports).toHaveLength(1);
+    expect(reports[0].subject).toContain(score); // the report that was asked for
+  });
+
+  test('starting on the newest report then cancelling keeps the earlier request', async ({ page }) => {
+    const address = `kept.${test.info().project.name}@example.com`;
+    await scanPasted(page);
+    await askForReport(page, address);
+    await page.locator('#closeModal').click();
+    await page.locator('#rescanUpdatedBtn').click();
+    await page.locator('#demoScanBtn').click();
+    await expect(page.locator('#exampleNote')).toBeVisible();
+    await page.locator('#emailReportBtn').click();
+    await page.getByRole('button', { name: 'Email the newest instead' }).click();
+    await page.locator('#cancelModal').click();
+    await page.locator('#emailReportBtn').click();
+    await expect(page.locator('#emailWaitText')).toContainText(`waiting for you to confirm ${address}`);
+    await page.locator('#closeModal').click();
+    await confirmNewest(page, address);
+    await expect(page.locator('#toast')).toContainText(`The report from your earlier scan was sent to ${address}.`, { timeout: 20_000 });
+  });
+
+  test('"Use a different address" ends the wait, so a mistyped address never gets the report', async ({ page }) => {
+    const address = `typo.${test.info().project.name}@example.com`;
+    await scanPasted(page);
+    await askForReport(page, address);
+    await page.locator('#emailChangeBtn').click();
+    await page.locator('#cancelModal').click();
+    let asked = 0;
+    page.on('request', (r) => { if (r.url().includes('/api/email-report')) asked += 1; });
+    await confirmNewest(page, address);
+    await page.waitForTimeout(6000); // longer than one 5-second check
+    expect(asked, 'the page stopped asking').toBe(0);
+    expect((await outbox(page)).filter((m) => /Your ResumeRadar Report/.test(m.subject))).toHaveLength(0);
+  });
+
+  test('"Use a different address" still ends the wait if another scan finishes before the link is sent', async ({ page }) => {
+    const address = `typo2.${test.info().project.name}@example.com`;
+    await scanPasted(page);
+    let release = () => {};
+    const held = new Promise<void>((done) => { release = done; });
+    await page.route('**/api/email-report', async (route) => { await held; await route.continue(); });
+    await page.locator('#emailReportBtn').click();
+    await page.locator('#emailInput').fill(address);
+    await page.locator('#sendEmailBtn').click();
+    await page.locator('#closeModal').click(); // while the first request is still on its way
+    await page.locator('#rescanUpdatedBtn').click();
+    await page.locator('#demoScanBtn').click();
+    await expect(page.locator('#exampleNote')).toBeVisible();
+    await page.locator('#emailReportBtn').click();
+    release();
+    await page.getByRole('button', { name: 'Use a different address' }).click();
+    await page.locator('#cancelModal').click();
+    let asked = 0;
+    page.on('request', (r) => { if (r.url().includes('/api/email-report')) asked += 1; });
+    await confirmNewest(page, address);
+    await page.waitForTimeout(6000); // longer than one 5-second check
+    expect(asked, 'the page stopped asking').toBe(0);
+    expect((await outbox(page)).filter((m) => /Your ResumeRadar Report/.test(m.subject))).toHaveLength(0);
+  });
+
+  test('a request from an earlier scan can be cancelled', async ({ page }) => {
+    const address = `dropped.${test.info().project.name}@example.com`;
+    await scanPasted(page);
+    await askForReport(page, address);
+    await expect(page.locator('#emailDropBtn')).toBeHidden();
+    await page.locator('#closeModal').click();
+    await page.locator('#rescanUpdatedBtn').click();
+    await page.locator('#demoScanBtn').click();
+    await expect(page.locator('#exampleNote')).toBeVisible();
+    await page.locator('#emailReportBtn').click();
+    await page.getByRole('button', { name: 'Cancel request' }).click();
+    await expect(page.locator('#toast')).toContainText('The report from your earlier scan will not be sent.');
+    let asked = 0;
+    page.on('request', (r) => { if (r.url().includes('/api/email-report')) asked += 1; });
+    await confirmNewest(page, address);
+    await page.waitForTimeout(6000); // longer than one 5-second check
+    expect(asked, 'the page stopped asking').toBe(0);
+    await page.locator('#emailReportBtn').click();
+    await expect(page.locator('#emailInput')).toBeVisible();
+  });
+
+  test('nothing offers to cancel once the report is being sent', async ({ page }) => {
+    const address = `slow.${test.info().project.name}@example.com`;
+    await scanPasted(page);
+    await askForReport(page, address);
+    await page.locator('#closeModal').click();
+    await page.locator('#rescanUpdatedBtn').click();
+    await page.locator('#demoScanBtn').click();
+    await expect(page.locator('#exampleNote')).toBeVisible();
+    await page.locator('#emailReportBtn').click();
+    await expect(page.locator('#emailDropBtn')).toBeVisible();
+    let release = () => {};
+    const held = new Promise<void>((done) => { release = done; });
+    await page.route('**/api/email-report', async (route) => { await held; await route.continue(); });
+    await confirmNewest(page, address);
+    await expect(page.locator('#emailWaitText')).toContainText('Address confirmed. Sending', { timeout: 20_000 });
+    await expect(page.locator('#emailDropBtn')).toBeHidden();
+    await expect(page.locator('#emailChangeBtn')).toBeHidden();
+    await checkPage(page, 'email dialog sending');
+    release();
+    await expect(page.locator('#toast')).toContainText(`The report from your earlier scan was sent to ${address}.`, { timeout: 20_000 });
+    // The buttons are back for the next request.
+    await askForReport(page, address);
+    await expect(page.locator('#emailChangeBtn')).toBeVisible();
+  });
+
+  test('the sent message shows while the form is on screen', async ({ page }) => {
+    const address = `form.${test.info().project.name}@example.com`;
+    await scanPasted(page);
+    await askForReport(page, address);
+    await page.locator('#closeModal').click();
+    await page.locator('#rescanUpdatedBtn').click();
+    await expect(page.locator('#results')).toBeHidden();
+    await confirmNewest(page, address);
+    await expect(page.locator('#toast')).toBeVisible({ timeout: 20_000 });
+    await expect(page.locator('#toast')).toContainText(`Report sent to ${address}!`);
+  });
+
+  for (const [how, answer, said] of [
+    ['is refused', { status: 429, json: { error: 'Too many requests. Please wait a few minutes and try again.' } }, 'The report from your earlier scan was not sent. Too many requests. Please wait a few minutes and try again.'],
+    ['may have gone', null, 'We could not confirm that the report from your earlier scan was sent. Check your inbox before running that scan again.'],
+  ] as const) test(`an earlier report that ${how} says so`, async ({ page, guard }) => {
+    guard.allowConsole.push(/status of 429|ERR_FAILED/);
+    const address = `failed.${how.length}.${test.info().project.name}@example.com`;
+    await scanPasted(page);
+    await askForReport(page, address);
+    await page.locator('#closeModal').click();
+    await page.locator('#rescanUpdatedBtn').click();
+    await page.locator('#demoScanBtn').click();
+    await expect(page.locator('#exampleNote')).toBeVisible();
+    await page.route('**/api/email-report', (route) => (answer ? route.fulfill(answer) : route.abort()));
+    await confirmNewest(page, address);
+    await expect(page.locator('#toastMessage')).toHaveText(said, { timeout: 20_000 });
+  });
+
+  test('the newest report can be emailed instead of an earlier one', async ({ page }) => {
+    const address = `newer.${test.info().project.name}@example.com`;
+    await scanPasted(page);
+    await askForReport(page, address);
+    await page.locator('#closeModal').click();
+    await page.locator('#rescanUpdatedBtn').click();
+    await page.locator('#demoScanBtn').click();
+    await expect(page.locator('#exampleNote')).toBeVisible();
+    await page.locator('#emailReportBtn').click();
+    await page.getByRole('button', { name: 'Email the newest instead' }).click();
+    await page.locator('#emailInput').fill(address);
+    await page.locator('#sendEmailBtn').click();
+    await expect(page.locator('#emailWaitText')).toContainText("We've sent a confirmation link to");
+    await expect(page.locator('#emailChangeBtn')).toHaveText('Use a different address');
+    await confirmNewest(page, address);
+    await expect(page.locator('#toastMessage')).toHaveText(`Report sent to ${address}!`, { timeout: 20_000 });
+    expect((await outbox(page)).filter((m) => /Your ResumeRadar Report/.test(m.subject))).toHaveLength(1);
   });
 });
 
@@ -755,6 +1021,8 @@ test.describe('Copy report and rescan', () => {
     await page.locator('#scanBtn').click();
     await expect(page.locator('#rescanComparison')).toBeVisible();
     await expect(page.locator('#rescanComparison')).toContainText('Keyword coverage decreased by');
+    // The note promising a comparison goes with it: the next scan has none until Rescan is pressed.
+    await expect(page.locator('#rescanHint')).toBeHidden();
     await expect(page.locator('#historyList .history-entry')).toHaveCount(2);
     await checkPage(page, 'rescan comparison');
     await page.locator('#clearHistoryBtn').click();
@@ -853,7 +1121,7 @@ test.describe('Clear scan history', () => {
     };
     // The server no longer sends these shapes (see "Broken AI replies"), so they are
     // put into its answer here: each one stops the page drawing the report part-way.
-    for (odd of [{ strengths: 'Good with data' }, { keyword_suggestions: [null] }, { cover_letter_points: 'Knows SQL' }, { quick_wins: [null] }]) {
+    for (odd of [{ strengths: 'Good with data' }, { keyword_suggestions: [null] }, { cover_letter_points: 'Knows SQL' }, { quick_wins: [7] }]) {
       await scanFails();
       expect(await saved(), `scans saved after ${JSON.stringify(odd)}`).toBe(0);
       await expect(page.locator('#scanHistoryCard')).toBeHidden();

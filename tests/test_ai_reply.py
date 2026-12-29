@@ -439,7 +439,7 @@ class ScanTests(Base):
         def pdf_text(reply):
             pdf = generate_pdf_report({'match_score': 60, 'ai_suggestions': self.scan(reply)})
             return ' '.join(' '.join(p.extract_text() for p in PdfReader(io.BytesIO(bytes(pdf))).pages).split())
-        self.assertIn('did not come through: improvements to start with.',
+        self.assertIn('did not come through: quick wins.',
                       pdf_text({**SCAN, 'quick_wins': 7}))
         self.assertNotIn('did not come through', pdf_text(SCAN))
 
