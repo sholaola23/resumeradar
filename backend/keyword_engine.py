@@ -2064,7 +2064,7 @@ def _positive_evidence(text):
               # Plans and courses are not experience yet: "keen to grow into X", "Learning: X".
               r"|\b(?:keen|eager|hoping|hope|want(?:ing)?|looking|plan(?:ning)?|beginning|starting)\s+to\s+(?:learn|grow\s+into|"
               r"get\s+into|move\s+into|pick\s+up|gain|develop|study|train\s+in)\s+" + article +
-              r"|(?<!machine\s)(?<!deep\s)\b(?:currently\s+)?(?:learning|studying)"
+              r"|(?<!machine\s)(?<!deep\s)(?<!assessment\sfor\s)\b(?:currently\s+)?(?:learning|studying)"
               # "Learning: MEng" always counted, unlike "Learning: MSc".
               r"(?!(?<=learning)(?:\s*+:)?+\s++(?:[bm]\.?eng|[bm]\.?tech|b\.?com|ll\.?b)(?!\w))(?:\s*:)?\s+"
               # Degrees only: "studying for CCNA" still counts, as it always has.

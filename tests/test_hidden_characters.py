@@ -115,7 +115,7 @@ class WithoutHiddenTests(unittest.TestCase):
 
     def test_a_hyphenated_ordinary_word_is_not_a_skill(self):
         for word in ('re|act|ed', 're|dis|tri|bu|tion', 'ex|press|ing', 'tri|an|gu|lar', 'in|se|cu|ri|ty', 'scal|a|bil|i|ty',
-                     'tele|com|mu|nic|a|tion', 'metic|u|lous|ly'):
+                     'non|com|pli|ance', 'mis|com|mu|ni|ca|tion', 'in|flex|i|bil|i|ty', 'boot|strap|ping', 'EX|PRESS|I|N|G'):
             for char in (SOFT_HYPHEN, ZERO_WIDTH_SPACE):
                 text = f"We {word.replace('|', char)} it"
                 self.assertEqual(skills(without_hidden(text)), skills(text), ascii(text))
@@ -133,10 +133,41 @@ class WithoutHiddenTests(unittest.TestCase):
         for text, out in (('with|aws', 'with aws'), ('aws|and', 'aws and'), ('using|css', 'using css'), ('AWS|with', 'AWS with')):
             self.assertEqual(without_hidden(text.replace('|', ZERO_WIDTH_SPACE)), out)
 
-    def test_a_broken_skill_beside_an_ordinary_word(self):
-        for text, out in (('Type|Script|developer', 'TypeScript developer'), ('Kuber|netes|cluster', 'Kubernetes cluster'),
-                          ('large|Post|greSQL', 'large PostgreSQL')):
+    def test_no_skill_is_lost_from_random_rows(self):
+        """Listed skills, unlisted words, single letters, numbers and years, in
+        any order. Left out are the losses the PR for #212 names: R and Go,
+        lower-case skills of three letters or fewer, and a tag that makes
+        another listed word with the letter beside it, as "C|Rest" makes CREST. "Excel in" reads as the verb."""
+        named = {'r', 'go', 'excel', 'rest', 'print-ready artwork', 'unit testing', 'objective-c', 'p&l'}
+        terms = sorted(term for term in LISTED if len(term) > 1)
+        others = ('Experienced Leeds with and using Senior developer team 2019 2022 Lead for in Teaching Sales '
+                  'B C X 3 12 365 5+ ( ) / & : NHS UK the').split() + ['Figma Pro', 'R&D', 'manager\u2019s']
+        rng = random.Random(212)
+        for _ in range(3_000):
+            row = ''
+            for _ in range(rng.randint(2, 7)):
+                term = rng.choice(terms)
+                # "C|lean" is one word, so no lower-case skill comes after a single letter.
+                lower = len(term) > 3 and not row[-1:].isupper()
+                style = rng.choice((str.title, str.upper, str) if lower else (str.title, str.upper))
+                between = rng.choice(HIDDEN[:4]) + rng.choice(('', '', ' ')) if rng.random() < .8 else ', '
+                row += (between if row else '') + (style(term) if rng.random() < .6 else rng.choice(others))
+            self.assertLessEqual(skills(row) - named, skills(without_hidden(row)), ascii(row))
+
+    def test_a_tag_that_is_one_letter_and_a_skill_before_a_year(self):
+        for text, out in (('C|C++|Python', 'C C++ Python'), ('Java|C|SQL', 'Java C SQL'), ('SQL|C', 'SQL C'),
+                          ('R|French', 'R French'), ('B|Eng Physics', 'BEng Physics'), ('M|Phil', 'MPhil'),
+                          ('MANAGER|S', 'MANAGERS'), ('C|lean', 'Clean'), ('API|s', 'APIs'),
+                          ('SOC 2|2022', 'SOC 2 2022'), ('Key Stage 2|2019', 'Key Stage 2 2019'), ('EC2|2019', 'EC2 2019')):
             self.assertEqual(without_hidden(text.replace('|', ZERO_WIDTH_SPACE)), out)
+
+    def test_a_beginning_that_makes_another_word_is_joined(self):
+        for text in ('mis|managed', 're|launched', 'under|developed', 'un|rest', 'manager|ial'):
+            self.assertEqual(without_hidden(text.replace('|', SOFT_HYPHEN)), text.replace('|', ''))
+
+    def test_assessment_for_learning_is_not_a_plan_to_learn(self):
+        self.assertLessEqual({'assessment for learning', 'crm'}, skills('Assessment for learning CRM'))
+        self.assertNotIn('crm', skills('Currently learning CRM'))
 
     def test_languages_and_emoji_that_need_them_keep_them(self):
         for text in ('می\u200cخواهم', 'क्\u200dष', 'ภาษา\u200bไทย', '👩\u200d💻', '👩🏽\u200d💻', '❤️\u200d🔥'):

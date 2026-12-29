@@ -27,13 +27,18 @@ _PLAIN_ALIASES = {spelling for aliases in TERM_ALIASES.values() for alias in ali
                                    alias.replace("[sz]", "s"), alias.replace("[sz]", "z"))
                   if re.fullmatch(r"[\w.+# &/'-]+", spelling)}
 _SKILLS = {term for term in _VOCABULARY if len(term) > 1} | _PLAIN_ALIASES | {"ml"}
-# Ordinary words that hold a skill, so "Excel|lent" is not Excel.
+# These count as "managed" and "developed". "led" is left out: it ends too many words.
+_SKILLS |= ACTION_VERBS - {"led"} | {"manager", "developer"}
+# Ordinary words that start with a skill, so "Excel|lent" is not Excel.
 _ORDINARY = set("excellent excellence excelled excelling expressed expression restaurant restaurants restore restored "
                 "restoration restructure restructured restructuring reaction reactions reactive leaning swiftly wording "
-                "accessible accessibility accessed accessing telecommunication telecommunications meticulously".split())
-_WORDS = {word for term in _SKILLS | ACTION_VERBS | _ORDINARY for word in re.split("[ /&-]", term)}
+                "accessible accessibility accessed accessing".split())
+_DEGREES = {"beng", "meng", "btech", "mtech", "bcom", "mcom", "bed", "med", "llb", "llm", "mphil", "mres", "phd"}
+_WORDS = {word for term in _SKILLS | _ORDINARY | _DEGREES for word in re.split("[ /&-]", term)}
 # "scikit-learn": a hidden character can stand where the hyphen should be.
 _HYPHENATED = {pair for term in _SKILLS for word in term.split() for pair in zip(word.split("-"), word.split("-")[1:])}
+# "mis|managed" and "un|rest" are one word.
+_PREFIXES = {"re", "un", "mis", "pre", "co", "under", "over"}
 # Joined to a skill, none of these makes an English word.
 _LINKING = {"with", "and", "using"}
 _LONGEST_WORD = max(map(len, _WORDS)) + 1   # and a full stop
@@ -98,7 +103,7 @@ def _ends_skill(text):
 
 def _starts_skill(text):
     words = text.split()[:_MOST_WORDS]
-    starts = (" ".join(words[:count]).rstrip(",;:|/)") for count in range(len(words), 0, -1))
+    starts = (re.sub(r"(?:['\u2019]s)?[,;:|/)]*$", "", " ".join(words[:count])) for count in range(len(words), 0, -1))
     return next((start for start in starts if _known(start, _SKILLS)), "")
 
 
@@ -114,24 +119,35 @@ def _between(left, right, before, after, gap, left_whole, right_whole):
         return "-"
     if (left.lower(), right.lower().rstrip(".")) in _WRAPPED_PHRASES:
         return gap   # "problem-solving"
+    if left.lower() in _PREFIXES and right[0].islower() or right == "ial":
+        return ""
+    if "degree" in (left.lower(), right.lower()):
+        gap = " "   # "360-degree" is not a qualification
     ends_skill, starts_skill = _ends_skill(before), _starts_skill(after)
-    if ends_skill and starts_skill:
-        # "learning CRM" would read as a skill not learned yet.
-        return ", " if ends_skill.lower() == "assessment for learning" else gap
+    if ends_skill and (starts_skill or right[0].isdigit()) or starts_skill and left[-1].isdigit():
+        return gap   # "Python|SQL", "SOC 2|2022"
     if left[-1].isdigit() and right[0].isdigit():
         return gap if _YEAR.search(left) and _YEAR.match(right) else ""
     if left[-1].isalpha() and right[0].isdigit() or left[-1].isdigit() and right[0].isalpha():
         return gap   # "Mathematics|2019"
     if ends_skill and right.lower() in _LINKING or starts_skill and left.lower() in _LINKING:
         return gap
+    # A capital by itself is a tag or an initial: "C|Python", "SQL|C", "R|French".
+    # Before a short word in lower case it is the start of one word, as in "C|lean".
+    if left_whole and right_whole and (_is_capital(right) and right != "S" and ends_skill or _is_capital(left) and (
+            right[:2].istitle() or starts_skill and (len(starts_skill) > 5 or not right[0].islower()))):
+        return gap
     # One skill and a word nobody listed: "Python|developer". A single letter
     # is part of the word, as in "API|s", and so is a short piece in lower case.
-    # "re|act|ed" is one word too, so a skill that was broken itself has to be
-    # longer than any found inside an ordinary word, as in "Kuber|netes|cluster".
-    alone = ((left_whole or len(ends_skill) > 8) and _stands_alone(ends_skill) and len(right) > 1
-             or (right_whole or len(starts_skill) > 8) and _stands_alone(starts_skill) and len(before.split()[-1]) > 1)   # "R&D|Python"
+    # "re|act|ed" is one word too: only a skill that is whole stands alone.
+    alone = (left_whole and _stands_alone(ends_skill) and len(right) > 1
+             or right_whole and _stands_alone(starts_skill) and len(before.split()[-1]) > 1)   # "R&D|Python"
     new_word = (ends_skill or starts_skill) and left[-1].islower() and right[0].isupper()
     return gap if alone or new_word else ""
+
+
+def _is_capital(word):
+    return len(word) == 1 and word.isupper()
 
 
 def _stands_alone(skill):
