@@ -11,7 +11,7 @@ from anthropic import Anthropic
 
 from backend import ai_cache
 from backend import log_safe
-from backend.keyword_engine import display_keyword, extract_keywords_from_text
+from backend.keyword_engine import display_keyword
 from backend import ai_budget
 from backend import ai_metrics
 from backend import ai_ratelimit
@@ -129,7 +129,6 @@ def _recommendation_context(results):
 _PROMPT_ITEM_CHARS = 300
 _PROMPT_OPTIONS = 10
 _PROMPT_EXCLUDED_TERMS = 60
-_PROMPT_UNREAD_TERMS = 30
 
 
 def _clip_around(text, term):
@@ -150,27 +149,6 @@ def _prompt_priorities(priorities):
              "suggestion": _clip_around(item["suggestion"], item["display"]),
              "one_of": item["one_of"][:_PROMPT_OPTIONS]}
             for item in priorities[:8]]
-
-
-def _found_in_unread_cv(sent, cv, resume_text, keyword_results):
-    """A prompt line naming the job's skills and certificates that are written,
-    word for word, only in the part of the CV Claude was not sent. cv: the part
-    it was sent. Degrees are never named: the score counts any degree as
-    meeting any other, so a match does not mean the CV has it."""
-    if "Your CV" not in sent.left_out:
-        return ""
-    matched = keyword_results.get("matched_keywords") or {}
-    unread = resume_text[len(cv):]
-    written = {(kind, term) for kind in ("technical_skills", "soft_skills", "certifications") for term in matched.get(kind) or []
-               if re.search(rf"(?<!\w){re.escape(term)}(?!\w)", unread, re.IGNORECASE)}
-    if not written:
-        return ""
-    read = extract_keywords_from_text(cv)
-    terms = [display_keyword(term) for term in sorted({term for kind, term in written if term not in read[kind]})]
-    if not terms:
-        return ""
-    return (f"\nALREADY IN THE CV, in the part you have not been sent: {', '.join(ai_input.first(terms, _PROMPT_UNREAD_TERMS))}. "
-            "Do not call these missing or suggest adding them.")
 
 
 def _scan_limit_note():
@@ -327,7 +305,7 @@ PRIORITIZED REQUIREMENTS: {json.dumps(_prompt_priorities(priorities))}
 Use these source-grounded priorities instead of alphabetically choosing tools. Respect required versus preferred criteria and alternative tools. Do not recommend a missing alternative when an accepted tool is already demonstrated.
 EXCLUDED TERMS: {json.dumps(ai_input.first(excluded_terms, _PROMPT_EXCLUDED_TERMS))}. These are satisfied alternatives or lack actionable requirement evidence. Do not describe them as required gaps anywhere, including the summary, quick wins, or keyword suggestions.
 WORDING: Call the document a "CV", not a "resume", and use UK spelling. Never use an em dash. Write tool and product names with their usual capitalisation (CDN, PostgreSQL).
-TRUTHFULNESS: Never add skills, metrics, or years of experience. Ask the user to supply real evidence; any suggested claim must be conditional on their actual experience. Do not suggest "seniority framing" to conceal an experience shortfall.{role_line}{sent.cut_short()}{_found_in_unread_cv(sent, cv, resume_text, keyword_results)}
+TRUTHFULNESS: Never add skills, metrics, or years of experience. Ask the user to supply real evidence; any suggested claim must be conditional on their actual experience. Do not suggest "seniority framing" to conceal an experience shortfall.{role_line}{sent.cut_short()}
 
 IMPORTANT: Keep your response concise. Each string value should be 1-2 sentences max. Respond with ONLY valid JSON, no other text:
 {{

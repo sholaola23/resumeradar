@@ -6,7 +6,6 @@ certificate, degree and Snowplow work after that point.
 
 import io
 import json
-import re
 import unittest
 from unittest.mock import patch
 
@@ -14,7 +13,7 @@ from test_ai_cache_separation import MemoryCache
 from test_ai_reply import FAKES, SCAN, Base, message, strings
 
 from backend import ai_analyzer, ai_budget, ai_cache, ai_input
-from backend.keyword_engine import EDUCATION_EQUIVALENCES, EDUCATION_KEYWORDS, calculate_match, extract_keywords_from_text
+from backend.keyword_engine import calculate_match, extract_keywords_from_text
 from backend.report_generator import generate_pdf_report
 
 READ = ('Sam Sample\nLeeds\nPROFILE\nData analyst.\nEXPERIENCE\nAnalyst, Sample Retail, 2021 to 2026\n'
@@ -72,54 +71,20 @@ class LongCVTests(Base):
                 self.assertNotIn('Desktop Specialist', prompt, name)
                 self.assertNotIn('Snowplow', prompt, name)
 
-    def test_the_scan_is_given_our_matched_keywords_it_cannot_see(self):
-        for clinic in (False, True):
-            self.scan(SCAN, clinic=clinic)
-            line = re.search(r'\nALREADY IN THE CV, .*?: (.*?)\. Do not', self.prompts[-1])[1]
-            for term in ('Tableau', 'Kubernetes', 'stakeholder management'):
-                self.assertIn(term, line)
-            for term in ('SQL', 'Snowflake', 'Snowplow'):
-                self.assertNotIn(term, line)
-        self.scan(SCAN, cv='Wrote SQL.')
-        self.assertNotIn('ALREADY IN THE CV', self.prompts[-1])
-
-    def test_no_degree_is_ever_named(self):
-        """The score lets any degree meet any other, so with only a BSc on the CV the
-        line once said "PhD" (review 2 of PR 195). Every education term we know is
-        asked for here, with every degree on the CV, in the part Claude reads and after it."""
-        levels = sorted(set().union(*EDUCATION_EQUIVALENCES))
-        ask = f"You must have Tableau and one of these: {'; '.join(sorted(EDUCATION_KEYWORDS))}."
-        job = extract_keywords_from_text(ask, strict=True)
-        matched = 0
-        for held in levels:
-            line = f'EDUCATION\n{held.upper()} Mathematics, Example University, 2019\n'
-            for cv in (line + READ, READ + line):
-                match = calculate_match(extract_keywords_from_text(cv + 'Built Tableau dashboards.'), job)
-                matched += bool(match['matched_keywords']['education'])
-                with patch.dict(MATCH, match):
-                    self.scan(SCAN, cv=cv + 'Built Tableau dashboards.')
-                self.assertIn('not been sent: Tableau. Do not', self.prompts[-1], held)
-        self.assertGreater(matched, len(levels))  # most were matched, and still not named
-
-    def test_only_what_is_written_word_for_word_is_named(self):
-        for tail, named in (('Ran K8s.', None), ('Ran Kubernetes.', 'Kubernetes'), ('Ran KUBERNETES daily.', 'Kubernetes'),
-                            ('Ran K8s and Tableau.', 'Tableau')):
+    def test_claude_is_given_no_names_from_the_part_it_cannot_see(self):
+        """A line once listed them as "already in the CV". It named a PhD for a BSc,
+        and CIMA for "Studying towards CIMA" (review 2 and QA round 5 of PR 195)."""
+        for tail in ('Studying towards CIMA.', 'Interested in Docker.', 'Helped staff react to complaints.', 'Used Tableau daily.'):
             cv = READ + tail
-            match = calculate_match(extract_keywords_from_text(cv), extract_keywords_from_text(JOB, strict=True))
-            self.assertIn('kubernetes', match['matched_keywords']['technical_skills'], tail)
-            with patch.dict(MATCH, match):
-                self.scan(SCAN, cv=cv)
-            line = re.search(r'\nALREADY IN THE CV, .*?: (.*?)\. Do not', self.prompts[-1])
-            self.assertEqual(line and line[1], named, tail)
-
-    def test_a_skill_still_being_learned_is_not_called_known(self):
-        cv = READ + 'Currently learning Tableau. No experience with Kubernetes. Used Snowflake daily.'
-        match = calculate_match(extract_keywords_from_text(cv), extract_keywords_from_text(JOB, strict=True))
-        with patch.dict(MATCH, match):
-            self.scan(SCAN, cv=cv)
-        self.assertIn('not been sent: Snowflake. Do not', self.prompts[-1])
-        self.scan(SCAN, cv='Wrote SQL.')
-        self.assertNotIn('ALREADY IN THE CV', self.prompts[-1])
+            match = calculate_match(extract_keywords_from_text(cv), extract_keywords_from_text(
+                'You must have CIMA, Docker, React and Tableau.', strict=True))
+            self.assertTrue(match['matched_keywords']['technical_skills'] or match['matched_keywords']['certifications'], tail)
+            for clinic in (False, True):
+                with patch.dict(MATCH, match):
+                    self.scan(SCAN, cv=cv, clinic=clinic)
+                self.assertIn('CV CUT SHORT', self.prompts[-1])
+                self.assertNotIn('ALREADY IN THE CV', self.prompts[-1], tail)
+                self.assertNotIn(tail, self.prompts[-1])
 
     def test_the_reply_is_shown_as_written_and_the_notes_say_to_check_it(self):
         """The prompt makes a wrong claim less likely. Nothing blocks one (#203),
@@ -147,11 +112,9 @@ class LongCVTests(Base):
         self.assertIn('Add the rest from your own CV.', result['note'])
 
     def test_clinic_details_stay_out_of_the_prompt(self):
-        """The unread part is only ever sent as names from our own keyword list."""
         self.scan(SCAN, cv=READ + 'Call Pat Private on 07700 900123, pat@example.com, passport P 12345678. Tableau.', clinic=True)
         for text in ('Private', '07700', 'pat@', '12345678'):
             self.assertNotIn(text, self.prompts[-1])
-        self.assertIn('Tableau', self.prompts[-1].split('ALREADY IN THE CV')[1])
 
     def test_no_em_dash_in_what_claude_is_shown(self):
         dash = '\u2014'
