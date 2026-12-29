@@ -17,7 +17,8 @@ from docx.opc.part import Part
 from docx.oxml import parse_xml
 from docx.oxml.ns import nsmap
 
-from backend import resume_parser
+from backend import docx_text, resume_parser
+from backend.keyword_engine import extract_keywords_from_text
 from backend.upload_reader import read_upload
 from tests.test_uploads_stay_in_memory import product
 
@@ -31,6 +32,7 @@ SPACES = {
     'dgm': 'http://schemas.openxmlformats.org/drawingml/2006/diagram'}
 XMLNS = ' '.join(f'xmlns:{prefix}="{uri}"' for prefix, uri in SPACES.items())
 CANNOT_READ = 'Could not read that DOCX. Please try a different file or paste your CV text.'
+EMPTY = 'The DOCX file appears to be empty. Try pasting your CV text directly.'
 
 
 def run(text):
@@ -39,6 +41,10 @@ def run(text):
 
 def para(*inside):
     return f'<w:p>{"".join(inside)}</w:p>'
+
+
+def hidden(text, settings='<w:vanish/>'):
+    return f'<w:r><w:rPr>{settings}</w:rPr><w:t xml:space="preserve">{text}</w:t></w:r>'
 
 
 def text_box(*blocks, only=None):
@@ -143,8 +149,72 @@ class EveryPlaceTests(unittest.TestCase):
             return field(para(run(text)), settings='<w:temporary/><w:showingPlcHdr/>')
         self.assertReads(
             document(prompt('Experience'), prompt('Work History:'), prompt('Skills &amp; Abilities'),
-                     prompt('Leadership'), prompt('List your skills'), prompt('Experience with Python')),
-            'Experience', 'Work History:', 'Skills & Abilities')
+                     prompt('TECHNICAL SKILLS'), prompt('IT skills/qualifications'), prompt('Volunteer Experience'),
+                     prompt('Leadership'), prompt('List your leadership skills'), prompt('Experience with Python')),
+            'Experience', 'Work History:', 'Skills & Abilities', 'TECHNICAL SKILLS', 'IT skills/qualifications',
+            'Volunteer Experience')
+
+    def test_no_heading_we_keep_is_a_skill(self):
+        words = ' '.join(sorted(docx_text._HEADING_WORDS))
+        for text in (words, *words.split()):
+            self.assertFalse(any(extract_keywords_from_text(text).values()), text)
+
+    def test_text_word_hides_is_left_out_everywhere(self):
+        doc = document(para(run('Led a team'), hidden(' Kubernetes')),
+                       para(run('Skills'), text_box(para(run('Python'), hidden(' Terraform')))),
+                       field(para(hidden('Docker'))),
+                       table(row(cell(para(hidden('Perl')), table(row(cell(para(hidden('Ruby')))))), cell(para(run('SQL'))))),
+                       para('<m:oMath><m:r><w:rPr><w:vanish/></w:rPr><m:t>x=1</m:t></m:r></m:oMath>'))
+        doc.sections[0].header._element.append(xml(para(hidden('Fortran')))[0])
+        doc.sections[0].footer._element.append(xml(para(hidden('COBOL')))[0])
+        self.assertReads(doc, 'Led a team', 'Skills', 'Python', 'SQL')
+
+    def test_text_hidden_by_its_style(self):
+        def styled(style, *inside, mark=''):
+            return para(f'<w:pPr><w:pStyle w:val="{style}"/>{mark}</w:pPr>', *inside)
+        shown = '<w:vanish w:val="0"/>'
+        by_text = '<w:rStyle w:val="HiddenText"/>'
+        doc = document(para(hidden('Text style', by_text)), styled('HiddenLine', run('Paragraph style')),
+                       styled('OnHidden', run('Based on it')),
+                       para(hidden('Own setting', by_text + shown)), styled('HiddenLine', hidden('Own setting too', shown)),
+                       styled('ShownAgain', run('Style says shown')),
+                       styled('HiddenLine', hidden('Both styles', by_text)),   # Word shows this, and so does LibreOffice
+                       styled('Loop', run('Styles based on each other')))
+        for name, kind, settings, based_on in (
+                ('HiddenText', 'character', '<w:vanish/>', ''), ('HiddenLine', 'paragraph', '<w:vanish/>', ''),
+                ('OnHidden', 'paragraph', '', 'HiddenLine'), ('ShownAgain', 'paragraph', shown, 'HiddenLine'),
+                ('Loop', 'paragraph', '', 'Loop2'), ('Loop2', 'paragraph', '', 'Loop')):
+            doc.styles.element.append(xml(f'<w:style w:type="{kind}" w:styleId="{name}"><w:basedOn w:val="{based_on}"/>'
+                                          f'<w:rPr>{settings}</w:rPr></w:style>')[0])
+        self.assertReads(doc, 'Own setting', 'Own setting too', 'Style says shown', 'Both styles', 'Styles based on each other')
+        # The style of a paragraph that names none.
+        doc = document(para(run('Hidden')), para(hidden('Shown', shown)))
+        doc.styles['Normal'].element.get_or_add_rPr().append(xml('<w:vanish/>')[0])
+        doc.sections[0].header.paragraphs[0].add_run('Hidden header')
+        add_part(doc, 'footnotes.xml', '<w:footnotes>' + para(run('Hidden note')) + '</w:footnotes>', RT.FOOTNOTES)
+        for style in ('Header', 'Footer'):   # these are based on it
+            self.assertIn(style, docx_text._hiding_styles(doc))
+        self.assertReads(doc, 'Shown')
+
+    def test_text_that_may_be_visible_is_never_taken_as_hidden(self):
+        self.assertReads(
+            document(para('<w:pPr><w:rPr><w:vanish/></w:rPr></w:pPr>', run('Only the line end is hidden')),
+                     para(hidden('White, perhaps on a dark block', '<w:color w:val="FFFFFF"/>')),
+                     para(hidden('Tiny', '<w:sz w:val="2"/>')), para(hidden('Hidden on the web only', '<w:webHidden/>')),
+                     para(hidden('Switched off', '<w:vanish w:val="false"/>')),
+                     para(hidden('Was hidden', '<w:rPrChange><w:rPr><w:vanish/></w:rPr></w:rPrChange>')),
+                     para('<w:r><w:rPr><w:vanish/></w:rPr>' + text_box(para(run('Box placed in hidden text')))[len('<w:r>'):])),
+            'Only the line end is hidden', 'White, perhaps on a dark block', 'Tiny', 'Hidden on the web only',
+            'Switched off', 'Was hidden', 'Box placed in hidden text')
+
+    def test_a_page_with_no_text_is_empty_whatever_its_header_says(self):
+        for on_page in (para(), para('<w:r><w:drawing><a:blip r:embed="rId9"/></w:drawing></w:r>'), para(hidden('Python'))):
+            doc = document(on_page)
+            doc.sections[0].header.paragraphs[0].text = 'Jane Sample Python'
+            doc.sections[0].footer.paragraphs[0].text = 'Page 1 of 1'
+            self.assertEqual(read(doc), (None, EMPTY))
+            doc.element.body.insert(0, xml(para(text_box(para(run('Led a team')))))[0])
+            self.assertReads(doc, 'Jane Sample Python', 'Led a team', 'Page 1 of 1')
 
     def test_tables_inside_tables(self):
         inner = table(row(cell(para(run('Kubernetes'))), cell(para(run('Terraform')))))
@@ -268,7 +338,8 @@ class EveryPlaceTests(unittest.TestCase):
     def test_an_attachment_or_picture_does_not_refuse_the_cv(self):
         for settings in ('DrawAspect="Icon" ProgID="Excel.Sheet.12"',
                          'DrawAspect="Content" ProgID="Package"',   # how Word often saves an attached file
-                         'DrawAspect="Content" ProgID="PBrush"'):
+                         'DrawAspect="Content" ProgID="PBrush"', 'DrawAspect="Content" ProgID="Paint.Picture.1"',
+                         'DrawAspect="Content" ProgID="StaticDib"', 'DrawAspect="Content" ProgID="Photoshop.Image.7"'):
             with self.subTest(settings):
                 self.assertReads(document(para(run('Led a team'), f'<w:r><w:object><o:OLEObject {settings}/></w:object></w:r>')),
                                  'Led a team')
@@ -299,6 +370,14 @@ class ScoreTests(unittest.TestCase):
         self.assertIn('kubernetes', str(sidebar['matched_keywords']).lower())
         for name in ('match_score', 'matched_keywords', 'missing_keywords', 'ats_formatting'):
             self.assertEqual(sidebar[name], plain[name], name)
+
+    def test_a_hidden_skill_does_not_count(self):
+        cv = run('Ran Python services for five years.')
+        _, plain = self.scan(para(cv))
+        for where in (para(cv, hidden(' Kubernetes')), para(cv, text_box(para(hidden('Kubernetes'))))):
+            _, reply = self.scan(where)
+            for name in ('match_score', 'matched_keywords', 'missing_keywords'):
+                self.assertEqual(reply[name], plain[name], name)
 
     def test_a_cv_we_cannot_read_in_full_gets_no_score(self):
         status, reply = self.scan(para(run('Ran Python services')), '<w:altChunk r:id="rId1"/>')

@@ -334,10 +334,16 @@ class ScoreTests(unittest.TestCase):
 
     def test_the_clinic_sends_no_passport_number_typed_into_a_form(self):
         # The labels are on the page, so they are read before the answers.
-        text = '\n'.join(read(form(field('12345678'), field('British'), drawn=show(PAGE) + show('Passport No:')))[0])
-        self.assertIn('12345678', text)
-        self.assertNotIn('12345678', product.clinic.remove_identifiers(text))
-        self.assertIn('British', product.clinic.remove_identifiers(text))
+        for number in ('12345678', 'A1234 5678', 'a 12345678', 'AB 12 34 56 C', '12-34-56-78', '12345678, expires 2030'):
+            with self.subTest(number):
+                labels = show('Full name:', 50, 700) + show('Passport or ID number:', 50, 650)
+                text = '\n'.join(read(form(
+                    field('Jane Sample'), field(number), field('2019 - 2023'), drawn=show(PAGE) + labels))[0])
+                self.assertIn(number, text)
+                sent = product.clinic.remove_identifiers(text)
+                self.assertNotIn(number.split(',')[0], sent)
+                self.assertIn('Jane Sample\n[removed]', sent)
+                self.assertIn('2019 - 2023', sent)
 
     def test_a_form_we_cannot_read_gets_no_score(self):
         self.assertEqual(self.scan(form(field(7))), (400, {'error': PDF_UNREADABLE}))
