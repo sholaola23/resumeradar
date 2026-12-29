@@ -693,7 +693,7 @@ test.describe('Broken AI replies', () => {
     await expectScanResults(page);
     const cv = /Your CV is long, so the AI only read about the first \d\d% of it\./;
     const job = /The job description is long, so the AI only read about the first \d\d% of it\./;
-    for (const said of [cv, job, /The keyword results cover all of it\./]) await expect(page.locator('#aiRestNote')).toHaveText(said);
+    for (const said of [cv, job, /The advice can miss, or be wrong about, anything after that\./, /The keyword results cover all of it\./]) await expect(page.locator('#aiRestNote')).toHaveText(said);
     await expect(page.locator('#aiSuggestions')).toContainText('Clear SQL and Python work');
     await page.locator('#aiRestNote').scrollIntoViewIfNeeded();
     await checkPage(page, 'results long CV');
@@ -702,11 +702,39 @@ test.describe('Broken AI replies', () => {
     expect(await page.evaluate(() => navigator.clipboard.readText())).toMatch(cv);
     await page.locator('#generateCoverLetterBtn').click();
     await expect(page.locator('#coverLetterBody')).not.toBeEmpty();
-    for (const said of [cv, job]) await expect(page.locator('#coverLetterError')).toHaveText(said);
+    for (const said of [cv, job, /Check the letter against your full CV and job description before you send it/]) await expect(page.locator('#coverLetterError')).toHaveText(said);
     await expect(page.locator('#coverLetterError')).toHaveClass('cl-note'); // the letter was written, so not an error
     await page.locator('#coverLetterError').scrollIntoViewIfNeeded();
     await checkPage(page, 'cover letter long CV');
   });
+
+  for (const [name, cvCut, jobCut, advice] of [
+    ['only a long CV', true, false, 'Check the letter against your full CV before you send it, for anything it gets wrong or leaves out.'],
+    ['only a long job advert', false, true, 'Read the rest of the job description, and add anything important that the letter leaves out.'],
+    ['nothing too long', false, false, ''],
+  ] as const) {
+    test(`${name}: each note names only what was cut`, async ({ page }) => {
+      await page.goto('/');
+      await page.locator('#jobDescription').fill(fixtures.job_description + (jobCut ? '\nYou will keep the stock records up to date.'.repeat(80) : ''));
+      await page.locator('.tab-btn[data-tab="paste"]').click();
+      await page.locator('#resumeText').fill(fixtures.cv_text + (cvCut ? '\nKept weekly stock records for the shop.'.repeat(200) : ''));
+      await page.locator('#scanBtn').click();
+      await expectScanResults(page);
+      await expect(page.locator('#aiSuggestions')).toContainText('Clear SQL and Python work');
+      await page.locator('#copyReportBtn').click();
+      await expect(page.locator('#toastMessage')).toContainText('Report copied');
+      const copied = await page.evaluate(() => navigator.clipboard.readText());
+      await page.locator('#generateCoverLetterBtn').click();
+      await expect(page.locator('#coverLetterBody p')).not.toHaveCount(0); // written
+      if (advice) await expect(page.locator('#coverLetterError')).toContainText(`% of it. ${advice}`);
+      else await expect(page.locator('#coverLetterError')).toBeHidden();
+      const letterNote = (await page.locator('#coverLetterError').textContent()) ?? '';
+      for (const text of [(await page.locator('#aiRestNote').textContent()) ?? '', copied, letterNote]) {
+        expect(text.includes('Your CV is long')).toBe(cvCut);
+        expect(text.includes('The job description is long')).toBe(jobCut);
+      }
+    });
+  }
 
   test('a reply with nothing usable gives the report without AI', async ({ page }) => {
     for (const text of ['Sorry, I cannot help with that.', '', '{"summary": "Cut o', '```json']) {
