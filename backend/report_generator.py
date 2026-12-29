@@ -95,7 +95,7 @@ class ResumeRadarPDF(FPDF):
         self.ln(2)
         self.set_font('Helvetica', '', SMALL)
         self.set_text_color(*MUTED)
-        self.cell(0, 5, _safe(f'ResumeRadar Report  |  Built by Olushola Oladipupo  |  Page {self.page_no()}/{{nb}}'), align='C')
+        self.cell(0, 5, _safe(f'ResumeRadar report, built by Olushola Oladipupo. Page {self.page_no()}/{{nb}}'), align='C')
 
     def section_title(self, title, emoji=''):
         """Add a styled section title, never left alone at the foot of a page."""
@@ -151,6 +151,13 @@ class ResumeRadarPDF(FPDF):
         self.ln(2)
 
 
+def report_date(now=None):
+    """"28 Dec 2026", as on the site (dateText in static/js/scan-utils.js). No time:
+    this is the server's clock, which can differ from the reader's."""
+    now = now or datetime.now()
+    return f'{now.day} {now:%b %Y}'
+
+
 def generate_pdf_report(scan_data):
     """
     Generate a formatted PDF report from scan results.
@@ -166,7 +173,6 @@ def generate_pdf_report(scan_data):
     pdf.alias_nb_pages()
     pdf.add_page()
 
-    now = datetime.now().strftime('%B %d, %Y at %I:%M %p')
     ai = scan_data.get('ai_suggestions', {}) or {}
     ats = scan_data.get('ats_formatting', {}) or {}
 
@@ -181,7 +187,7 @@ def generate_pdf_report(scan_data):
     # -- Report Date --
     pdf.set_font('Helvetica', '', SMALL)
     pdf.set_text_color(*MUTED)
-    pdf.cell(0, 5, _safe(f'Report generated: {now}'), new_x='LMARGIN', new_y='NEXT')
+    pdf.cell(0, 5, _safe(f'Report generated: {report_date()}'), new_x='LMARGIN', new_y='NEXT')
     pdf.ln(4)
 
     # ==================================
@@ -212,7 +218,7 @@ def generate_pdf_report(scan_data):
     pdf.cell(0, 20, _safe(f'Match estimate -- {score_label}'), new_x='LMARGIN', new_y='NEXT')
     pdf.ln(4)
 
-    pdf.body_text(scan_data.get('score_explanation') or 'Custom keyword coverage estimate, not an employer score or hiring prediction.')
+    pdf.body_text(scan_data.get('score_explanation') or "A keyword match estimate, not an employer ATS score or hiring prediction.")
 
     # Stats row
     pdf.stat_row('Keywords Matched:', str(scan_data.get('total_matched', 0)), GREEN)
@@ -353,7 +359,7 @@ def generate_pdf_report(scan_data):
             pdf.set_font('Helvetica', 'I', BODY)
             pdf.set_text_color(*GREEN)
             pdf.set_x(10)
-            pdf.multi_cell(190, 5.5, _safe(f'-> {suggestion}'), align='L')
+            pdf.multi_cell(190, 5.5, _safe(suggestion), align='L')
             pdf.ln(4)
 
     # Keyword Suggestions
@@ -367,7 +373,7 @@ def generate_pdf_report(scan_data):
 
             pdf.set_font('Helvetica', 'B', BODY)
             pdf.set_text_color(*INK)
-            pdf.cell(0, 5.5, _safe(f'"{keyword}"  ->  {where}'), new_x='LMARGIN', new_y='NEXT')
+            pdf.cell(0, 5.5, _safe(f'"{keyword}": add to {where}'), new_x='LMARGIN', new_y='NEXT')
             pdf.set_font('Helvetica', '', SMALL)
             pdf.set_text_color(*MUTED)
             pdf.multi_cell(0, 5, _safe(how), align='L')

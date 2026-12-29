@@ -105,6 +105,7 @@ h1 { font-size: var(--text-heading); line-height: var(--leading-display); }
 h2 { font-size: var(--text-title); line-height: var(--leading-heading); }
 h3 { font-size: var(--text-large); font-weight: 600; line-height: var(--leading-heading); }
 h4 { font-size: var(--text-body); font-weight: 600; line-height: var(--leading-heading); }
+h1, h2, h3, h4 { text-wrap: balance; }
 strong, b { font-weight: 600; }
 button, input, textarea { font: inherit; }
 [hidden] { display: none !important; }
@@ -114,6 +115,9 @@ button, input, textarea { font: inherit; }
     margin: 0 auto;
     padding: 0 var(--margin);
 }
+
+/* Digits that change, or sit in a list, keep one width so they do not jump about. */
+#scanCount, .score-number, .stat-number, .category-score, .subscore-pts, .history-bar-score, .history-entry { font-variant-numeric: tabular-nums; }
 
 /* Text only screen readers hear, such as the score read out with its heading. */
 .sr-only {
@@ -247,7 +251,7 @@ textarea { padding: var(--space-12); resize: vertical; }
 .career-toggle input, .feedback-consent input { width: 20px; height: 20px; flex-shrink: 0; accent-color: var(--primary); }
 
 /* ---- Cards, panels, messages ---- */
-.result-card, .scan-form, .share-prompt, .testimonial-card, .role-keyword-category, .role-guide-faq, .role-hub-card {
+.result-card, .scan-form, .share-prompt, .role-keyword-category, .role-guide-faq, .role-hub-card {
     padding: var(--space-16);
     border: 1px solid var(--gray-200);
     border-radius: var(--radius);
@@ -272,12 +276,12 @@ textarea { padding: var(--space-12); resize: vertical; }
 .error-message, .cl-error { color: var(--danger); font-weight: 600; }
 
 @media (min-width: 600px) {
-    .result-card, .scan-form, .share-prompt, .testimonial-card, .role-keyword-category, .role-guide-faq, .role-hub-card { padding: var(--space-24); }
+    .result-card, .scan-form, .share-prompt, .role-keyword-category, .role-guide-faq, .role-hub-card { padding: var(--space-24); }
     .result-card, .share-prompt { margin-bottom: var(--space-24); }
 }
 
 /* ---- Tags and numbers ---- */
-.keyword-tag, .role-keyword-tag, .gate-chip, .velocity-badge, .fit-verdict-badge, .ai-badge, .top-missing-category {
+.keyword-tag, .role-keyword-tag, .gate-chip, .velocity-badge, .fit-verdict-badge, .top-missing-category {
     display: inline-flex;
     align-items: center;
     min-height: 32px;
@@ -289,13 +293,13 @@ textarea { padding: var(--space-12); resize: vertical; }
     font-size: var(--text-small);
     font-weight: 400;
 }
-.keyword-tag.matched, .role-keyword-tag, .velocity-badge, .ai-badge { background: var(--primary-light); color: var(--primary-dark); }
+.keyword-tag.matched, .role-keyword-tag, .velocity-badge { background: var(--primary-light); color: var(--primary-dark); }
 .keyword-tag.missing { border-color: var(--ink); background: var(--paper); color: var(--ink); }
 button.keyword-tag { text-decoration: underline dotted; text-underline-offset: 3px; cursor: pointer; }
 button.keyword-tag:hover { text-decoration-style: solid; }
 .keyword-tags, .role-keywords, .inline-gate-chips, .results-jump, .role-related-links { display: flex; flex-wrap: wrap; gap: var(--space-8); }
 
-.cover-point-num, ol.top-missing-list > .top-missing-item::before, .testimonial-avatar {
+.cover-point-num, ol.top-missing-list > .top-missing-item::before {
     display: flex;
     flex-shrink: 0;
     align-items: center;
@@ -420,8 +424,8 @@ button.keyword-tag:hover { text-decoration-style: solid; }
 }
 
 /* ---- Page sections ---- */
-.how-it-works, .testimonials, .faq-section, .role-guide { padding: var(--space-48) 0; }
-.testimonials, .role-guide { background: var(--gray-50); }
+.how-it-works, .faq-section, .role-guide { padding: var(--space-48) 0; }
+.role-guide { background: var(--gray-50); }
 .faq-title, .role-guide-title { font-size: var(--text-heading); line-height: var(--leading-display); }
 
 .steps-grid { display: grid; gap: var(--space-24); }
@@ -429,14 +433,7 @@ button.keyword-tag:hover { text-decoration-style: solid; }
 .step-number { color: var(--primary); font-family: var(--serif); font-size: var(--text-heading); line-height: 1; }
 .step-content h2 { font-family: var(--sans); font-size: var(--text-large); font-weight: 600; letter-spacing: 0; }
 .step-content p { margin-top: var(--space-4); color: var(--gray-500); }
-.step-arrow { display: none; }
 
-.testimonials-grid { display: grid; gap: var(--space-16); }
-.testimonial-card { display: flex; flex-direction: column; }
-.testimonial-quote { height: 24px; color: var(--primary); font-family: var(--serif); font-size: var(--text-page); line-height: 1; }
-.testimonial-text { max-width: var(--measure); margin-bottom: var(--space-16); font-family: var(--serif); font-size: var(--text-title); line-height: var(--leading-heading); }
-.testimonial-author { display: flex; align-items: center; gap: var(--space-12); margin-top: auto; }
-.testimonial-name { color: var(--gray-500); font-size: var(--text-small); }
 
 .faq-title { margin-bottom: var(--space-24); }
 .faq-item { border-top: 1px solid var(--gray-200); }
@@ -450,10 +447,9 @@ button.keyword-tag:hover { text-decoration-style: solid; }
 
 @media (min-width: 600px) {
     .steps-grid { grid-template-columns: repeat(3, 1fr); }
-    .testimonials-grid { grid-template-columns: 1fr 1fr; gap: var(--space-24); }
 }
 @media (min-width: 840px) {
-    .how-it-works, .testimonials, .faq-section, .role-guide { padding: var(--space-64) 0; }
+    .how-it-works, .faq-section, .role-guide { padding: var(--space-64) 0; }
     /* Four columns for the title, eight for the questions. */
     .faq-section .container { display: grid; grid-template-columns: 1fr 2fr; gap: var(--space-24); }
 }
@@ -543,7 +539,6 @@ ol.top-missing-list > .top-missing-item::before { content: counter(fix); positio
 .share-group-link { margin-top: var(--space-8); }
 .share-group-link a, .share-page-note a { display: inline-flex; align-items: center; min-height: var(--control); color: var(--primary); font-weight: 600; text-underline-offset: 3px; }
 
-.ai-badge { margin-bottom: var(--space-16); font-weight: 600; }
 .ai-section + .ai-section { margin-top: var(--space-24); }
 .ai-section h3 { margin-bottom: var(--space-12); }
 .ai-item { color: var(--gray-700); }
@@ -782,6 +777,7 @@ ol.top-missing-list > .top-missing-item::before { content: counter(fix); positio
 .footer { padding: var(--space-32) 0; border-top: 1px solid var(--gray-200); background: var(--gray-50); color: var(--gray-600); font-size: var(--text-small); }
 .footer-roles { margin-bottom: var(--space-24); padding-bottom: var(--space-16); border-bottom: 1px solid var(--gray-200); }
 .footer-roles-title { font-weight: 600; }
+.footer-roles-links { display: flex; flex-wrap: wrap; column-gap: var(--space-16); }
 .footer-roles-links a, .footer-links a, .footer-built a { display: inline-flex; align-items: center; min-height: var(--control); color: var(--primary); text-underline-offset: 3px; }
 .footer-links { display: flex; flex-wrap: wrap; gap: 0 var(--space-24); }
 .footer-links a, .footer-built a { font-weight: 600; text-decoration: none; }

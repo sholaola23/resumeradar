@@ -501,13 +501,13 @@ ROLE_PAGES = {
     "software-engineer": {
         "title": "Software Engineer",
         "h1": "Does your software engineering resume show what the job description asks for?",
-        "desc": "Free ATS resume checker for Software Engineers. Scan your resume against any software engineering job description and see your keyword match score instantly.",
+        "desc": "Free ATS resume checker for Software Engineers. Scan your resume against any software engineering job description and see your keyword match estimate.",
         "keywords": ["Python", "Java", "JavaScript", "TypeScript", "React", "Node.js", "AWS", "Docker", "Kubernetes", "CI/CD", "Git", "SQL", "REST APIs", "Agile", "microservices"],
     },
     "data-analyst": {
         "title": "Data Analyst",
         "h1": "Does your data analyst resume show what the job description asks for?",
-        "desc": "Free ATS resume checker for Data Analysts. Upload your resume and a job description to instantly see missing keywords like SQL, Tableau, and Python.",
+        "desc": "Free ATS resume checker for Data Analysts. Upload your resume and a job description to see missing keywords like SQL, Tableau, and Python.",
         "keywords": ["SQL", "Python", "Tableau", "Power BI", "Excel", "data visualization", "ETL", "statistics", "A/B testing", "data modeling", "R", "Looker", "BigQuery", "stakeholder management"],
     },
     "project-manager": {
@@ -519,13 +519,13 @@ ROLE_PAGES = {
     "product-manager": {
         "title": "Product Manager",
         "h1": "Does your product manager resume show what the job description asks for?",
-        "desc": "Free ATS resume scanner for Product Managers. Check if your resume includes the keywords recruiters and ATS systems look for in PM roles.",
+        "desc": "Free ATS resume scanner for Product Managers. Check your resume for the keywords in a PM job description, such as roadmap, user research, and OKRs.",
         "keywords": ["product strategy", "roadmap", "user research", "A/B testing", "Agile", "Scrum", "Jira", "data-driven", "stakeholder management", "OKRs", "KPIs", "market research", "PRD"],
     },
     "cloud-engineer": {
         "title": "Cloud Engineer",
         "h1": "Does your cloud engineer resume show what the job description asks for?",
-        "desc": "Free ATS resume checker for Cloud Engineers. Scan your resume for critical keywords like AWS, Azure, Terraform, and Kubernetes that ATS systems look for.",
+        "desc": "Free ATS resume checker for Cloud Engineers. Scan your resume for keywords like AWS, Azure, Terraform, and Kubernetes.",
         "keywords": ["AWS", "Azure", "GCP", "Terraform", "Kubernetes", "Docker", "CI/CD", "CloudFormation", "Linux", "networking", "IAM", "serverless", "Lambda", "EC2", "S3"],
     },
     "devops-engineer": {
@@ -549,7 +549,7 @@ ROLE_PAGES = {
     "cybersecurity-analyst": {
         "title": "Cybersecurity Analyst",
         "h1": "Does your cybersecurity resume show what the job description asks for?",
-        "desc": "Free ATS resume checker for Cybersecurity professionals. Scan for critical keywords like SIEM, penetration testing, incident response, and compliance.",
+        "desc": "Free ATS resume checker for Cybersecurity professionals. Scan for keywords like SIEM, penetration testing, incident response, and compliance.",
         "keywords": ["SIEM", "penetration testing", "incident response", "vulnerability assessment", "firewall", "IDS/IPS", "SOC", "compliance", "NIST", "ISO 27001", "risk assessment", "threat intelligence", "encryption"],
     },
     "business-analyst": {
@@ -561,7 +561,7 @@ ROLE_PAGES = {
     "solutions-architect": {
         "title": "Solutions Architect",
         "h1": "Does your solutions architect resume show what the job description asks for?",
-        "desc": "Free ATS resume checker for Solutions Architects. Check for critical keywords like AWS, Azure, microservices, and system design.",
+        "desc": "Free ATS resume checker for Solutions Architects. Check for keywords like AWS, Azure, microservices, and system design.",
         "keywords": ["AWS", "Azure", "GCP", "microservices", "system design", "cloud architecture", "Terraform", "Kubernetes", "API design", "security", "networking", "high availability", "scalability", "serverless"],
     },
     "frontend-developer": {
@@ -585,7 +585,7 @@ ROLE_PAGES = {
     "machine-learning-engineer": {
         "title": "Machine Learning Engineer",
         "h1": "Does your ML engineer resume show what the job description asks for?",
-        "desc": "Free ATS resume checker for Machine Learning Engineers. Scan for PyTorch, TensorFlow, MLOps, and other critical ML keywords.",
+        "desc": "Free ATS resume checker for Machine Learning Engineers. Scan for PyTorch, TensorFlow, MLOps, and other ML keywords.",
         "keywords": ["Python", "PyTorch", "TensorFlow", "MLOps", "deep learning", "NLP", "computer vision", "Kubernetes", "Docker", "AWS SageMaker", "model deployment", "feature engineering", "scikit-learn", "LLM"],
     },
 }
@@ -671,8 +671,8 @@ def llms_txt():
 # Honest lastmod dates — update ONLY when the page's content actually changes.
 # (Previously datetime.now() on every request, which teaches Google to
 # distrust the field entirely.)
-LASTMOD_CORE = '2026-11-19'   # / and /privacy (wording pass, privacy page)
-LASTMOD_ROLES = '2026-11-19'  # role pages + hub (headline and guide wording pass)
+LASTMOD_CORE = '2026-12-28'   # / and /privacy (home page wording)
+LASTMOD_ROLES = '2026-12-28'  # role pages + hub (claims with no source removed)
 
 
 @app.route('/sitemap.xml')
@@ -793,7 +793,9 @@ def scan_resume():
         )
 
         # 8. Increment scan counter + funnel analytics
-        _increment_scan_count()
+        # The example report is not someone's CV, so it stays out of the public count.
+        if request.form.get('example') != '1':
+            _increment_scan_count()
         funnel_metrics.record("scan_completed", request.form.get("journey_id"))
 
         # 9. Compile final response

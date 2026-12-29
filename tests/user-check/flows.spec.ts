@@ -92,9 +92,12 @@ test.describe('Scan with a CV and a job description', () => {
   });
 
   test('example report runs a scan', async ({ page }) => {
+    const count = async () => (await (await page.request.get('/api/scan-count')).json()).count as number;
     await page.goto('/');
+    const before = await count();
     await page.locator('#demoScanBtn').click();
     await expectScanResults(page);
+    expect(await count(), 'the example is not a real scan').toBe(before);
     await expect(page.locator('#exampleNote')).toContainText('example report for a made-up CV');
     await expect(page.locator('#scoreHeading')).toContainText('Example keyword coverage');
     // Nothing that is only about the visitor's own CV.
@@ -106,6 +109,12 @@ test.describe('Scan with a CV and a job description', () => {
     await page.locator('#generateCoverLetterBtn').click();
     expect((await call).postData()).toContain('Senior Software Engineer');
     await checkPage(page, 'example report');
+  });
+
+  test('the scan count is a plain live number', async ({ page }) => {
+    await page.route('**/api/scan-count', (route) => route.fulfill({ json: { count: 9206, velocity: 0 } }));
+    await page.goto('/');
+    await expect(page.locator('#scanCount')).toHaveText('9,206 scans so far');
   });
 
   test('example report keeps the text already in the form and stays out of scan history', async ({ page }) => {
@@ -121,8 +130,11 @@ test.describe('Scan with a CV and a job description', () => {
     await expect(page.locator('#resumeText')).toHaveValue(fixtures.cv_text);
     await expect(page.locator('#jobDescription')).toHaveValue(fixtures.job_description);
     // The visitor's own scan then shows a normal report, and is saved.
+    const count = async () => (await (await page.request.get('/api/scan-count')).json()).count as number;
+    const before = await count();
     await page.locator('#scanBtn').click();
     await expectScanResults(page);
+    expect(await count(), 'their own scan counts').toBe(before + 1);
     await expect(page.locator('#exampleNote')).toBeHidden();
     await expect(page.locator('#scoreHeading')).toContainText('Your keyword coverage');
     await expect(page.locator('#rescanUpdatedBtn')).toBeVisible();
@@ -1024,9 +1036,14 @@ test.describe('Copy report and rescan', () => {
     // The note promising a comparison goes with it: the next scan has none until Rescan is pressed.
     await expect(page.locator('#rescanHint')).toBeHidden();
     await expect(page.locator('#historyList .history-entry')).toHaveCount(2);
+    // Dates are written one way: "28 Dec 2026, 10:47".
+    await expect(page.locator('#historyList .history-entry').first()).toContainText(/\d{1,2} [A-Z][a-z]{2} \d{4}, \d\d:\d\d/);
     await checkPage(page, 'rescan comparison');
     await page.locator('#clearHistoryBtn').click();
     await expect(page.locator('#scanHistoryCard')).toBeHidden();
+    // The card going away is the message; only a screen reader is told in words.
+    await expect(page.locator('#toastLive')).toHaveText('Scan history cleared');
+    await expect(page.locator('#toast')).toBeHidden();
     expect(await page.evaluate(() => JSON.stringify(localStorage))).not.toContain('jdSnippet');
   });
 });
