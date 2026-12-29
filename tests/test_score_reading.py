@@ -82,6 +82,83 @@ class DegreeLevels(unittest.TestCase):
                 result = score(cv_with('BSc Mathematics'), ad_for(wording))
                 self.assertEqual(terms(result, 'missing_keywords'), set())
 
+    def test_other_ways_of_offering_a_choice(self):
+        """Found by QA: each of these told a BSc holder a higher degree was missing."""
+        for wording in ('BSc (or MSc)', "Bachelor's (or Master's) degree", "Bachelor's and/or Master's degree",
+                        'Bachelor of Science or Master of Science', 'BS, MS, or PhD in Biology', 'Degree in Biology (BSc, MSc, PhD)',
+                        "Bachelor's (BSc) or Master's (MSc) degree", "Bachelor's degree or equivalent, or a Master's degree",
+                        'BSc 2:1 or MSc', "Bachelor's degree\nor Master's degree", "Bachelor's degree in Biology\nor Master's degree",
+                        'one of: BSc, MSc, PhD', 'a BSc or higher (MSc, PhD)', 'a BSc, HND or MSc', 'degree level (BSc, BA, MSc)',
+                        "a Bachelor's degree required, or Master's degree", 'a BSc in Biology / MSc in Biology',
+                        "a Bachelor's degree + 5 years experience or Master's + 3 years"):
+            with self.subTest(wording=wording):
+                missing = terms(score(cv_with('BSc Biology'), ad_for(wording)), 'missing_keywords')
+                self.assertEqual(missing & engine.EDUCATION_LEVELS, set())
+
+    def test_a_wish_for_a_higher_degree_is_not_a_choice(self):
+        for wording, missing in (("a Bachelor's degree (Master's a plus)", {'master'}), ('a BSc and an MSc', {'msc'}),
+                                 ('a BSc or equivalent, MSc desirable', {'msc'}), ("a bachelor's or above. PhD needed", {'phd'}),
+                                 ("a Bachelor's degree (Master's or PhD preferred)", {'master', 'phd'}),
+                                 ('BSc/BA, MSc required', {'msc'}), ('BSc or HND, MSc desirable', {'msc'}), ('BSc or MSc (PhD preferred)', {'phd'}),
+                                 ("Bachelor's or Master's degree (PhD preferred)", {'phd'}), ('BSc or equivalent (MSc preferred)', {'msc'}),
+                                 ('BSc or above (MSc preferred)', {'msc'})):
+            with self.subTest(wording=wording):
+                found = terms(score(cv_with('BSc Biology'), ad_for(wording)), 'missing_keywords')
+                self.assertEqual(found, missing)
+
+    def test_higher_degrees_by_other_names(self):
+        for held in ('MSN', 'MFA', 'MFA Fine Art', 'MPA', 'MPP', 'MCom', 'MCA', 'MDes', 'MBiochem', 'LLM', 'MA - Journalism',
+                     'Master of Applied Science', 'Master of Teaching', 'Master of Design', 'Master of Accounting', 'M. Sc. Finance'):
+            with self.subTest(held=held):
+                cv = f'Education\n{held}, University of Leeds, 2021\nBSc Biology, University of Leeds, 2019\nSkills: SQL, Python'
+                self.assertEqual(terms(score(cv, ad_for("a master's degree")), 'missing_keywords'), set())
+        for held in ('Doctor of Education', 'Doctor of Business Administration', 'DBA', 'Ed.D.'):
+            with self.subTest(held=held):
+                cv = f'Education\n{held}, University of Leeds, 2021\nMSc Biology, University of Leeds, 2019\nSkills: SQL, Python'
+                self.assertEqual(terms(score(cv, ad_for('a PhD')), 'missing_keywords'), set())
+
+    def test_the_same_letters_elsewhere_are_not_a_degree(self):
+        for text in ('Rolled out MFA and SSO at University of Leeds', 'DBA, University of Leeds, 2019', 'Built LLM tools at a University',
+                     'Education\nTraining\nMCA, DoLS, Leeds College', 'Master of Ceremonies at events', 'MFA, SSO, SQL',
+                     'Education\nExperience\nMCA lead, University College Hospital', 'Studying for an MFA', 'No DBA',
+                     'Education\nLLM Engineer, University of Leeds', 'Education\nMFA Rollout, University of Leeds',
+                     'Education\nMCA Training, Leeds College', 'Education\nDBA (Oracle), University of Leeds'):
+            with self.subTest(text=text):
+                self.assertEqual(engine.extract_keywords_from_text(text)['education'], set())
+
+    def test_master_of_as_praise_is_not_a_degree(self):
+        for jd in ('We want a master of marketing automation.', 'You are a master of technology.', 'Be a master of design systems.'):
+            self.assertEqual(engine.extract_keywords_from_text(jd, strict=True)['education'], set())
+
+    def test_an_ma_in_any_subject_after_a_university(self):
+        for text in ('University of York, MA Business Analytics', '• MA Medieval Studies', 'University of Leeds - MA Applied Linguistics'):
+            self.assertIn('master', engine.extract_keywords_from_text(text)['education'])
+
+    def test_other_peoples_degrees_over_a_line_break(self):
+        for text in ('Mentored MSc\nstudents on projects', 'Taught undergraduate and Masters\nstudents', 'Supervised Ph.D.\nstudents'):
+            self.assertEqual(engine.extract_keywords_from_text(text)['education'], set())
+
+    def test_student_on_the_next_line_does_not_remove_a_degree(self):
+        self.assertIn('bsc', engine.extract_keywords_from_text('Biology BSc\nStudent Ambassador, 2017 to 2019')['education'])
+        for jd in ('Must have an MSc.\nStudents on placement are welcome.', 'Must have an MSc. Students on placement are welcome.'):
+            self.assertIn('msc', engine.extract_keywords_from_text(jd, strict=True)['education'])
+
+    def test_the_state_of_massachusetts_is_not_a_masters(self):
+        for text in ('Boston University, MA  September 2018 - May 2020', 'Boston College, MA Research Assistant', 'Boston College, MA   May 2018',
+                     'Boston University\nMA, USA', 'Thermo Fisher - MA Office', '• MA State Certified Nurse', 'Boston College, MA History Teacher'):
+            with self.subTest(text=text):
+                self.assertEqual(engine.extract_keywords_from_text(text)['education'], set())
+
+    def test_a_finished_degree_beside_an_unfinished_one(self):
+        for text, held in (('MSc Biology 2015, Ph.D. Physics (in progress)', {'msc'}), ('Studying for an MBA, BSc Biology 2019', {'bsc'}),
+                           ('BSc Biology 2015, MSc Physics (in progress)', {'bsc'}), ('Studying MSc, BSc completed 2019', {'bsc'}),
+                           ('Studying for an MSc 2027, BSc Biology 2015 - 2019', {'bsc'}), ('Studying for a BSc, MSc', set()),
+                           ('MSc Biology 2015, PhD Physics 2025, in progress', {'msc'}), ('Studying for an MBA, MSc Finance 2024 - present', set()),
+                           ('Studying for an MBA, MSc Finance expected 2026', set()), ('Studying for an MBA, MSc started 2024', set()),
+                           ('MBA, March 2024, in progress', set()), ('PhD Physics, March 2023, due to finish 2027', set())):
+            with self.subTest(text=text):
+                self.assertEqual(engine.extract_keywords_from_text(text)['education'], held)
+
     def test_separate_levels_are_not_a_choice(self):
         for wording, missing in (('a BSc. MSc or PhD preferred', {'msc', 'phd'}),
                                  ('a BSc in Maths or Physics, MSc preferred', {'msc'}),
@@ -145,6 +222,28 @@ class SkillsNextToOtherScripts(unittest.TestCase):
                 self.assertEqual(engine.extract_keywords_from_text(cv)['technical_skills'], set())
         self.assertIn('kubernetes', engine.extract_keywords_from_text('没有停机地部署Kubernetes')['technical_skills'])
 
+    def test_a_denial_ends_with_its_clause(self):
+        for cv, held in (('不会Java，Python熟练', {'python'}), ('没有AWS，Python和SQL精通', {'python', 'sql'}), ('不会Java、Python', set()),
+                         ('不会 Java，Python 熟练', {'python'}), ('没有Java，Python，SQL经验', set()), ('不熟悉Java, Python, SQL', set()),
+                         ('Java，Python経験なし', set()), ('精通SQL，Python経験なし', {'sql'}),
+                         ('精通Python 不要眼高手低，熟悉SQL', {'python', 'sql'}), ('需要精通Python不要转行的', {'python'})):
+            with self.subTest(cv=cv):
+                self.assertEqual(engine.extract_keywords_from_text(cv)['technical_skills'], held)
+
+    def test_a_skill_the_ad_does_not_need(self):
+        for jd in ('要求：熟悉Python和SQL，无需Java经验', '熟悉Python和SQL，不要求Java', '熟悉Python和SQL，不需要会Java', 'PythonとSQL。Java不要',
+                   'Python、SQL。Java经验不是必须'):
+            with self.subTest(jd=jd):
+                self.assertEqual(engine.extract_keywords_from_text(jd, strict=True)['technical_skills'], {'python', 'sql'})
+
+    def test_a_pasted_cv_is_accepted(self):
+        from backend.resume_parser import extract_text_from_paste
+        for cv in ('负责数据分析和报表制作，熟练使用Python和SQL。' * 4, 'データ分析とレポート作成を担当。PythonとSQLを使用。' * 3):
+            with self.subTest(cv=cv):
+                self.assertEqual(extract_text_from_paste(cv), (cv, None))
+        for short in ('熟练使用Python和SQL', 'Python SQL Tableau'):
+            self.assertIn('too short', extract_text_from_paste(short)[1])
+
     def test_and_is_not_read_as_or(self):
         for jd, choices in (('CIMA와 ACCA 필수', []), ('需要CIMA和ACCA', []), ('CIMA或ACCA', [frozenset({'cima', 'acca'})])):
             with self.subTest(jd=jd):
@@ -198,6 +297,9 @@ class SkillsSplitOverTwoLines(unittest.TestCase):
                            ('Wrote infrastructure\nas code', 'infrastructure as code'),
                            ('Ran services on Google\nCloud', 'gcp'),
                            ('Education\nBSc Computer\nScience, Example University', 'computer science'),
+                           ('Machine\nLearning Models', 'machine learning'), ('SQL, Power\nBI Dashboards', 'power bi'),
+                           ('Google\nCloud Platform', 'gcp'), ('Skills: SQL, Google\nCloud', 'gcp'), ('Skills: Microsoft\nOffice', 'microsoft office'),
+                           ('BSc Computer\nScience University of Leeds', 'computer science'),
                            ('使用machine\nlearning技术', 'machine learning')):
             with self.subTest(text=text):
                 self.assertIn(term, self.found(text))
@@ -211,9 +313,15 @@ class SkillsSplitOverTwoLines(unittest.TestCase):
                            ('Cleaned sales data\nEntry to the role came later', 'data entry'),
                            ('Taught Key Stage\n1. Planned lessons', 'key stage 1'),
                            ('Built a machine\n\nlearning from others', 'machine learning'),
-                           ('- machine\n- learning', 'machine learning')):
+                           ('- machine\n- learning', 'machine learning'),
+                           ('Google\nCloud Engineer\nJan 2020', 'gcp'), ('Microsoft\nOffice Manager', 'microsoft office'),
+                           ('Software Engineer, Google\nCloud engineer, Example Ltd', 'gcp'), ('Data Analyst at Google\nCloud migrations', 'gcp'),
+                           ('Project\nManagement Consultant', 'project management')):
             with self.subTest(text=text):
                 self.assertNotIn(term, self.found(text))
+
+    def test_no_more_breaks_are_closed_than_a_real_cv_has(self):
+        self.assertEqual(len(engine._wrapped_breaks('Built machine\nlearning models\n' * 300)), engine._MOST_BREAKS)
 
     def test_a_denied_skill_stays_denied(self):
         self.assertNotIn('machine learning', self.found('No experience with machine\nlearning.'))

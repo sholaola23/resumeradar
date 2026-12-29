@@ -6,6 +6,9 @@ Extracts keywords from job descriptions and matches them against resumes.
 
 import functools
 import re
+from datetime import date
+
+from backend.word_count import count_words
 
 # ============================================================
 # KEYWORD CATEGORIES
@@ -118,19 +121,19 @@ _ANOTHER_DEGREE = r"(?:[bm]\.?(?:sc|eng|tech|[as])\.?|ph\.?d|mba|bachelor|master
 # not in "Boston, MA or remote", "Boston, MA, BSc Physics" or "the BA or PM".
 _SHORT_DEGREE_CONTEXT = (r"(?=[ \t]+(?:in|degree|hons)\b|[ \t]*\(hons\)|,?[ \t]+(?:" + _FIELD_NAMES + r")\b|"
                          r"(?:[ \t]+or[ \t]+|[ \t]*/[ \t]*)" + _ANOTHER_DEGREE + r"|"
-                         r"(?<!,\s[bm][as]),[ \t]+(?:or[ \t]+)?" + _ANOTHER_DEGREE + r"[^.;\n]{0,20}(?:\bor\b|/))")
+                         r",[ \t]+or[ \t]+" + _ANOTHER_DEGREE + r"|"
+                         r"(?<!,\s[bm][as]),[ \t]+" + _ANOTHER_DEGREE + r"[^.;\n]{0,20}(?:\bor\b|/))")
 # Degree names that are not keywords of their own count as their level, so a
 # BEng meets "bachelor's degree" and an MS meets "master's".
 _BACHELOR_DEGREE = re.compile(
-    r"\bbachelor(?=['’]?s\b|\b)(?!['’]?s?\s+students?\b)|(?<!\w)(?:b\.?eng|b\.?tech|b\.?com|ll\.?b)\b|\bb[as]" + _SHORT_DEGREE_CONTEXT,
+    r"\bbachelor(?=['’]?s\b|\b)(?!['’]?s?[ \t]+students?\b)|(?<!\w)(?:b\.?eng|b\.?tech|b\.?com|ll\.?b)\b|\bb[as]" + _SHORT_DEGREE_CONTEXT,
     re.IGNORECASE)
 # "master" is the degree only as "master's", "masters", "master of <subject>",
 # "master in" or "master degree", never in "Scrum Master(s)", "master data"
 # or "mastering".
 _MASTER_DEGREE = re.compile(
-    r"(?<!scrum\s)\bmaster(?:['’]?s\b(?!\s+students?\b)|\s+in\b(?!-)|\s+degree\b|\s+of\s+(?:science|arts|engineering|"
-    r"business|philosophy|research|laws|public|education|fine|computer|data|information|"
-    r"architecture|commerce|economics|finance|management|music|nursing|social\s+work)\b)|"
+    r"(?<!scrum\s)\bmaster(?:['’]?s\b(?![ \t]+students?\b)|\s+in\b(?!-)|\s+degree\b|\s+of\s+(?:science|arts|engineering|"
+    r"business|philosophy|research|laws|public|education|fine|computer|data|information)\b)|"
     r"(?<!\w)(?:m\.?eng|m\.?tech|m\.?phil|m\.?res|mchem|mphys|mmath)\b|(?<!\w)(?:m\.ed|ll\.m)\b|"
     # "Postgraduate degree" asks for a master's or higher; "undergraduate or postgraduate degree" does not.
     r"(?<!or\s)(?<!and\s)(?<!/)\bpost-?graduate\s+degree\b|(?<!\d)(?<!\d\s)\bm[as]" + _SHORT_DEGREE_CONTEXT,
@@ -138,37 +141,125 @@ _MASTER_DEGREE = re.compile(
 # "degree" is not "a high degree of autonomy" or "360-degree feedback".
 # "An undergraduate or master's qualification" offers a first degree.
 _DEGREE_WORD = re.compile(r"(?<![\w-])degrees?\b(?!\s+of\b)|"
-                          r"\bundergraduate(?=\s*(?:/|\bor\b)\s*(?:an?\s+)?(?:post-?graduate|master|m\.?sc|mba|ph\.?d)\b)",
+                          r"\b(?:undergraduate|first)(?=\s*(?:/|\bor\b)\s*(?:an?\s+)?(?:post-?graduate|master|m\.?sc|mba|ph\.?d)\b)",
                           re.IGNORECASE)
-_DOCTORATE = re.compile(r"\bdoctora(?:te|l)s?\b(?!\s+students?\b)", re.IGNORECASE)
+_DOCTORATE = re.compile(r"\bdoctora(?:te|l)s?\b(?![ \t]+students?\b)", re.IGNORECASE)
 # The dotted and spelt-out forms count as the short name. "Supervise PhD
 # students" names other people's degree, not one the job or the person has.
+# A full stop or a new line before "Students" starts something else, so ".?+"
+# keeps the dot of "Ph.D." and never gives it back.
 _DEGREE_SPELLINGS = {
-    "bsc": r"bscs?|b\.sc\.?",
-    "msc": r"mscs?|m\.sc\.?",
-    "mba": r"mbas?|m\.b\.a\.?|master(?:['’]?s)?\s+(?:of|in)\s+business\s+administration",
-    "phd": r"phds?|ph\.\s?d\.?|d\.?phil|doctor\s+of\s+philosophy",
+    "bsc": r"bscs?|b\.sc\.?+",
+    "msc": r"mscs?|m\.sc\.?+",
+    "mba": r"e?mbas?|m\.b\.a\.?+|master(?:['’]?s)?\s+(?:of|in)\s+business\s+administration",
+    "phd": r"phds?|ph\.\s?d\.?+|d\.?phil|doctor\s+of\s+philosophy",
 }
-_DEGREE_SPELLINGS = {term: re.compile(r"(?<!\w)(?:" + forms + r")(?!\w)(?!\.?\s+students?\b)", re.IGNORECASE)
+_DEGREE_SPELLINGS = {term: re.compile(r"(?<!\w)(?:" + forms + r")(?!\w)(?![ \t]+students?\b)", re.IGNORECASE)
                      for term, forms in _DEGREE_SPELLINGS.items()}
 # On a CV only, written in these capitals: "70 mph", "March" and "MSCI World"
 # are not degrees.
 _CV_DEGREES = {
     "master": re.compile(
-        r"(?<!\w)(?<!\d\s)(?:MEd|MSci|MSW|MPH|MLitt|MArch|MBiol|MGeol|MMus|MPharm|MTheol)\b(?!\s+students?\b)|"
-        r"\b[Pp]ost-?graduate\s+[Dd]egree\b|"
+        r"(?<!\w)(?<!\d\s)(?:MEd|MSci|MSW|MPH|MLitt|MArch|MBiol|MBiochem|MGeol|MMus|MPharm|MTheol|MCom|M\.Com|MDes|MSt|"
+        r"MAcc|MASc|MLIS)\b(?![ \t]+students?\b)|"
+        # Written as a title: "a master of design systems" is praise, not a degree.
+        r"\b(?:Master of|MASTER OF) (?i:accountancy|accounting|applied|architecture|clinical|commerce|design|divinity|economics|"
+        r"environmental|european|finance|health|human|international|journalism|landscape|library|management|marketing|mathematics|"
+        r"music|nursing|pharmacy|physics|professional studies|psychology|social work|statistics|studies|teaching|technology|"
+        r"theology|urban)\b|"
+        r"\b[Pp]ost[ -]?[Gg]raduate\s+[Dd]egree\b|(?<!\w)M\.? Sc\b|"
         # LLM is the law degree only as an entry of its own, not in "built LLM law search".
-        r"(?:^|[,;|•(])[ \t]*LLM,?[ \t]+(?:in[ \t]+)?(?:[A-Za-z]+[ \t]+){0,3}Law\b(?=[ \t]*(?:$|[,;.()|–-]))|"
-        # "University of Leeds, MA English", not "Boston, MA Software Engineer".
-        r"(?:(?:University|College|School|Institute)\b[^,;\n]{0,40}(?:,|[ \t][-–|])|[-–|•(])[ \t]+MA[ \t]+(?:in[ \t]+)?[A-Z][a-z]{3,}",
+        r"(?:^|[,;|•(])[ \t]*LLM,?[ \t]+(?:in[ \t]+)?(?:[A-Za-z]+[ \t]+){0,3}Law\b(?=[ \t]*(?:$|[,;.()|–-]))",
         re.MULTILINE),
-    "doctorate": re.compile(r"(?<!\w)(?:EdD|EngD|DClinPsy|DSc)\b(?!\s+students?\b)"),
+    "doctorate": re.compile(r"(?<!\w)(?:EdD|Ed\.D|EngD|DClinPsy|DSc)\b(?![ \t]+students?\b)|"
+                            r"\bDoctor of (?:Education|Engineering|Science|Business Administration|Clinical Psychology|Theology)\b"),
 }
+# "Boston College, MA Research Assistant" and "Boston University, MA September
+# 2018" name a state. MA is the degree after a university or a dash only when
+# a subject ends the entry: "University of Leeds, MA English".
+_MA_SUBJECT = (r"(?:Accounting|Acting|Advertising|African|American|Ancient|Animation|Anthropology|Applied|Arabic|Archaeology|"
+               r"Architecture|Art|Arts|Asian|Broadcast|Business|Celtic|Childhood|Chinese|Classical|Classics|"
+               r"Communications?|Comparative|Conflict|Contemporary|Counselling|Creative|Criminology|Cultural|Dance|Design|"
+               r"Development|Digital|Drama|Early|Economics|Education|Educational|English|Environmental|Ethics|European|"
+               r"Fashion|Film|Finance|Fine|French|Games?|Gender|Geography|German|Global|Graphic|Health|Heritage|Hispanic|"
+               r"History|Human|Illustration|Inclusive|Industrial|Innovation|Interior|International|Islamic|Italian|"
+               r"Japanese|Jewish|Journalism|Latin|Law|Leadership|Library|Linguistics|Literature|Management|Marketing|Media|"
+               r"Medieval|Middle|Migration|Modern|Museum|Music|Performance|Philosophy|Photography|Political|Politics|"
+               r"Popular|Product|Psychology|Public|Publishing|Religious|Renaissance|Russian|Screen|Security|Social|"
+               r"Sociology|Spanish|Special|Sports?|Sustainable|Teaching|TESOL|Theatre|Theology|Translation|Urban|Victorian|"
+               r"Visual|War|World|Writing|Youth)")
+_MA_AFTER_PLACE = re.compile(
+    r"(?:(?:University|College|School|Institute)\b[^,;\n]{0,40}(?:,|[ \t][-–|])|[-–|•(])[ \t]+MA[ \t]+(?:in[ \t]+)?"
+    + _MA_SUBJECT + r"\b(?:[ \t]+(?:and|of|&|[A-Z][a-z]+)){0,4}+(?=[ \t]*(?:$|[,;.()|\d–-]))", re.MULTILINE)
+_JOB_TITLE_WORD = re.compile(r"\b(?:Assistant|Teacher|Tutor|Lecturer|Manager|Officer|Director|Coordinator|Editor|Designer|"
+                             r"Worker|Researcher|Consultant|Specialist|Lead|Head|Department|Office|Center|Centre|Analyst|Engineer|Developer|"
+                             r"Representative|Associate|Advis[eo]r|Services|Rollout|Training|Project)\b")
+# These letters mean other things too (multi-factor authentication, the Mental
+# Capacity Act, a database administrator), so they count only as an entry
+# under an education heading that names where it was studied.
+_ENTRY_ENDS = (r"\b[ \t]*(?:(?:[(:–-][ \t]*|,[ \t]*|in[ \t]+)?(?:" + _MA_SUBJECT + r"|Commercial|Computer|Corporate|Nursing|Software|Tax|Family)\b|"
+               r"[,(|–-][ \t]*(?:(?:19|20)\d\d\b|(?:[A-Z][\w.'’&-]*[ \t]+){0,5}?(?:University|College|School of|Institute|Polytechnic)\b))")
+_CV_DEGREE_ENTRIES = {
+    "master": re.compile(r"[ \t•*–-]*(?:(?:MFA|MPA|MPP|MCA|MSN|MHA|LLM)" + _ENTRY_ENDS + r"|MA[ \t]*[:–-][ \t]*" + _MA_SUBJECT + r"\b)"),
+    "doctorate": re.compile(r"[ \t•*–-]*DBA" + _ENTRY_ENDS),
+}
+_CV_EDUCATION_HEADING = re.compile(r"\b(?:education|academic|qualifications?|degrees?)\b", re.IGNORECASE)
+_CV_OTHER_HEADING = re.compile(r"\b(?:experience|employment|work|career|skills?|projects?|training|certifications?|certificates?|"
+                               r"courses?|interests?|hobbies|languages?|summary|profile|volunteer(?:ing)?|awards?|"
+                               r"publications?|references?|achievements?|practice|roles?|positions?|placements?)\b", re.IGNORECASE)
+_PLACE_OF_STUDY = re.compile(r"\b(?:University|College|School of|Institute|Polytechnic)\b")
+
+
+def _cv_degree_levels(text):
+    """Levels of the degrees on a CV that EDUCATION_KEYWORDS has no word for."""
+    levels = {level for level, pattern in _CV_DEGREES.items() if pattern.search(text)}
+    if any(not _JOB_TITLE_WORD.search(match.group(0)) for match in _MA_AFTER_PLACE.finditer(text)):
+        levels.add("master")
+    lines, studying = text.split("\n"), False
+    for index, line in enumerate(lines):
+        if len(line) < 50 and len(line.split()) <= 5 and not re.search(r"[,\d]", line):
+            if _CV_EDUCATION_HEADING.search(line):
+                studying = True
+                continue
+            if _CV_OTHER_HEADING.search(line):
+                studying = False
+        if not studying:
+            continue
+        for level, entry in _CV_DEGREE_ENTRIES.items():
+            if level not in levels and entry.match(line) and _PLACE_OF_STUDY.search(line) \
+                    and not _JOB_TITLE_WORD.search(line):
+                levels.add(level)
+    return levels
+
+
 # Every way of writing a degree that a "no" or "studying for" may be about.
-_DEGREE_FORMS = (r"ph\.\s?d\.?|d\.?phil|doctor\s+of\s+philosophy|[bm]\.sc\.?|m\.b\.a\.?|m\.ed\.?|ll\.m\.?|"
+_DEGREE_FORMS = (r"ph\.\s?d\.?|d\.?phil|doctor\s+of\s+\w+|[bm]\.sc\.?|m\.b\.a\.?|m\.ed\.?|ll\.m\.?|m\.com|"
                  r"(?:m\.?phil|m\.?res|m\.?eng|m\.?tech|b\.?eng|b\.?tech|mchem|mphys|mmath|med|msci|msw|mph|mlitt|march|"
-                 r"mbiol|mgeol|mmus|mpharm|mtheol|edd|engd|dclinpsy|dsc)")
+                 r"mbiol|mbiochem|mgeol|mmus|mpharm|mtheol|mcom|mdes|mst|macc|masc|mlis|mfa|mpa|mpp|mca|msn|mha|"
+                 r"edd|engd|dclinpsy|dsc|dba)")
 _DOTTED_DEGREE = re.compile(r"(?<!\w)(?:ph\.\s?d|[bm]\.sc|m\.b\.a|m\.ed|ll\.m|[bm]\.[as])\.?(?!\w)")
+
+# "Studying for an MBA, BSc Biology 2019" and "MSc Biology 2015, PhD (in
+# progress)": the comma beside a dated degree ends that entry.
+_DATED = (r"(?<!\w)(?:[bm]sc|mba|phd|llm|[bm][as]|(?:bachelor|master)(?:['’]?s)?|"
+          + _DEGREE_FORMS.replace("|march", "") + r")(?!\w)")  # "March 2024" is a date
+_DATED_DEGREE = _DATED + r"[^,;.\n()]{0,40}?\b((?:19|20)\d\d)\b(?:\s*(?:[-–—]|to)\s*((?:19|20)\d\d|present|now|current|ongoing))?"
+_COMMA_BEFORE_DATED = re.compile(r",(?=[ \t]*" + _DATED_DEGREE + ")", re.IGNORECASE)
+_COMMA_AFTER_DATED = re.compile(_DATED_DEGREE + r"\)?[ \t]*,(?=[ \t]*" + _DATED + ")", re.IGNORECASE)
+
+
+def _part_degree_entries(text):
+    """`text` with ";" for a comma beside a degree already finished."""
+    def part(match):
+        last = match.group(2) or match.group(1)
+        finished = last.isdigit() and int(last) <= date.today().year
+        # The lookahead's words: "MSc expected 2026" is not finished.
+        words = text[match.start():match.end(1)]
+        if not finished or re.search(r"\b(?:expected|due|predicted|start(?:s|ed|ing)?|began|begun|commenc(?:ed|ing)|since|from|until)\b", words):
+            return match.group(0)
+        return match.group(0)[:-1] + ";"
+    return _COMMA_AFTER_DATED.sub(part, _COMMA_BEFORE_DATED.sub(part, text))
+
 
 # Words that show a sentence is about a qualification.
 _DEGREE_CUE = re.compile(
@@ -190,7 +281,10 @@ _CV_EDUCATION_LINES = 3
 # degree in any subject, not only the fields listed above.
 # "MS Office" and the like are software, not degrees.
 _NOT_A_SUBJECT = (r"(?!(?:office|excel|word|outlook|powerpoint|teams|project|access|sql|azure|dynamics|"
-                  r"visio|sharepoint|exchange|windows|365)\b)")
+                  r"visio|sharepoint|exchange|windows|365|"
+                  # "MA, USA" and "MA September 2018" are a state.
+                  r"usa?|united|jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|"
+                  r"sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?|research\s+assistant)\b)")
 _CV_SHORT_DEGREE = {
     "bachelor": re.compile(r"^[ \t]*b[as],?[ \t]+" + _NOT_A_SUBJECT + r"[a-z]", re.IGNORECASE | re.MULTILINE),
     "master": re.compile(r"^[ \t]*m[as],?[ \t]+" + _NOT_A_SUBJECT + r"[a-z]", re.IGNORECASE | re.MULTILINE),
@@ -203,14 +297,26 @@ EDUCATION_LEVELS = {"bachelor", "master", "phd", "doctorate", "mba", "bsc", "msc
 _LEVEL_JOIN = re.compile(
     r"(?:['’]?s)?(?:[ \t]+degree)?[ \t]*(?:,[ \t]*)?(?:or\s+(?:an?\s+)?|/\s*)?|"
     r"(?:['’]?s)?(?:[ \t]+degree)?(?:[ \t]*\(hons\))?"
-    r"(?:[ \t]+in[ \t]+(?:(?!(?:required|essential|preferred|desirable|needed|mandatory|must|is|are|experience)\b)"
-    r"[\w&'’/-]+,?[ \t]+){1,8}?|"
-    r"[ \t]+(?:with|and|plus)[ \t]+[^.;\n]{0,30}?\b(?:years?|yrs?)\b['’]?(?:[ \t]+(?:of[ \t]+)?(?:[\w-]+[ \t]+){0,3}?experience)?)?"
-    r"[ \t]*,?[ \t]*\bor\s+(?:an?\s+)?", re.IGNORECASE)
+    r"(?:[ \t]+in(?:[ \t]+(?!(?:required|essential|preferred|desirable|needed|mandatory|must|is|are|experience)\b)"
+    r"[\w&'’/-]+,?){1,8}?|"
+    r"[ \t]+(?:with|and|plus|\+)[ \t]+[^.;\n]{0,30}?\b(?:years?|yrs?)\b['’]?(?:[ \t]+(?:of[ \t]+)?(?:[\w-]+[ \t]+){0,3}?experience)?)?"
+    r"[ \t]*,?[ \t]*(?:\n[ \t]*)?(?:\bor\s+|/[ \t]*)(?:an?\s+)?|"
+    # Anything made only of these small words: "BSc (or MSc)", "Bachelor of
+    # Science or Master of", "Bachelor's degree or equivalent, or a", "BSc 2:1 or".
+    r"(?:['’]s\b|\b(?:s|degrees?|levels?|hons|honours|or|and/or|equivalent|similar|an?|either|ideally|alternatively|at|minimum|higher|above|"
+    r"required(?=,?[ \t]+or\b)|b[as]|m[as]|hn[dc]|"
+    r"of[ \t]+(?:science|arts|engineering|laws|commerce|technology|education)|2[:.][12])\b|[ \t,()/]|\n[ \t]*(?=(?:and/)?or\b))*+",
+    re.IGNORECASE)
+# "Degree in Biology (BSc, MSc, PhD)" and "one of: BSc, MSc, PhD" offer a
+# choice with no "or" in the list.
+_CHOICE_BEFORE = re.compile(r"(?:\bdegrees?\b[^.;\n()]{0,60}\(|\b(?:one|any|either)\s+of(?:\s+the\s+following)?\s*:?\s*)$", re.IGNORECASE)
+# An "or" that belongs to the same level: "BSc or equivalent, MSc", "BSc/BA, MSc".
+_OR_EQUIVALENT = re.compile(r"\bor\s+(?:equivalent|similar|(?:higher|above)\b(?!\s*\())|(?:\bor\s+|/\s*)(?:an?\s+)?(?:[bm][as]|hn[dc])\b", re.IGNORECASE)
 # "Bachelor's degree, Master's or PhD preferred" asks for the first and would
 # like one of the others.
 _PREFERRED_AFTER = re.compile(r"(?:['’]?s)?(?:\s+degree)?\s*(?:\(?\s*|is\s+|are\s+|would\s+be\s+)"
                               r"(?:prefer|desir|a\s+plus|a\s+bonus|an?\s+advantage|advantageous|ideal)", re.IGNORECASE)
+_WISH_STARTS = re.compile(r"(?:['’]?s)?\s+degree\s*,\s*|[^(]*\(\s*", re.IGNORECASE)
 _DEGREE_AFTER_LEVEL = re.compile(r"(?:['’]?s)?\s*", re.IGNORECASE)
 
 # Sentence units for job descriptions. Abbreviations such as "B.S." and "e.g."
@@ -935,14 +1041,19 @@ def _fold_character(match):
     return "," if char.isalnum() else char
 
 
-# Plain ways to say "no Python experience" there. The English patterns in
+# Plain ways to say "no Python experience" and "Python not required" there.
+# "，" starts a new clause ("不会Java，Python熟练"); "、" goes on with the list. The English patterns in
 # _positive_evidence cannot read them once the letters are folded.
 # The limits, and "+" (never give a match back), keep long lists quick.
 _LATIN_TERM = r"[A-Za-z][A-Za-z0-9+#./-]{0,30}+(?:[ ][A-Za-z0-9+#./-]{1,30}+){0,3}+"
-_LATIN_TERMS = (r"(?<![A-Za-z0-9+#./-])" + _LATIN_TERM + r"(?:[ ]?[、和或与與及,，とや][ ]?" + _LATIN_TERM + r"){0,12}+[ ]?")
+_LATIN_TERMS = (r"(?<![A-Za-z0-9+#./-])" + _LATIN_TERM + r"(?:[ ]?[、和或与與及とや][ ]?" + _LATIN_TERM + r"){0,12}+[ ]?")
+# "没有Java，Python，SQL经验" denies the whole list; the items are bare to the end.
+_LATIN_COMMA_LIST = (r"(?<![A-Za-z0-9+#./-])" + _LATIN_TERM + r"(?:[ ]?[、和或与與及とや,，][ ]?" + _LATIN_TERM + r"){1,12}[ ]?")
 _DENIED_IN_OTHER_SCRIPT = re.compile(
-    r"(?:没有|沒有|没|沒|不会|不會|不懂|不熟悉|不了解|未曾|未|无|無|缺乏)(?:使用|接触|接觸|学习|學習|用|学|學|做)?[过過]?(?:任何)?\s*" + _LATIN_TERMS +
-    r"|" + _LATIN_TERMS + r"[のはをが]?\s*(?:(?:使用|実務|業務|開発)?経験[はがも]?\s*(?:ない|なし|無し|無い|ありません|有りません)|未経験)"
+    r"(?:没有|沒有|没|沒|不会|不會|不懂|不熟悉|不了解|未曾|未|无需|無需|无须|無須|不需要|不需|不必|不要求|无|無|缺乏)(?:掌握|熟悉|具备|具備|会|會|有)?(?:使用|接触|接觸|学习|學習|用|学|學|做)?[过過]?(?:任何)?\s*(?:" + _LATIN_COMMA_LIST +
+    r"(?=经验|經驗|経験|\s*(?:$|[。；;\n]))|" + _LATIN_TERMS + r")"
+    r"|(?:(?<![^\s。；;])" + _LATIN_COMMA_LIST + r"|" + _LATIN_TERMS + r")[のはをが]?\s*(?:(?:使用|実務|業務|開発)?経験[はがも]?\s*(?:ない|なし|無し|無い|ありません|有りません)|未経験)"
+    r"|" + _LATIN_TERMS + r"(?:经验|經驗|経験)?[はがも]?\s*(?:不要(?=\s*(?:$|[。，、,;；)）\n\u3040-\u30ff]))|不問|(?:不是|并非|並非|非)必[需须須])"
     r"|" + _LATIN_TERMS + r"[은는을를]?\s*(?:사용\s*)?경험[이은]?\s*(?:없|전무)")
 
 
@@ -952,21 +1063,6 @@ def _fold_scripts(text):
         return text
     text = _DENIED_IN_OTHER_SCRIPT.sub(lambda match: " " * len(match.group(0)), text)
     return _OTHER_SCRIPT.sub(_fold_character, text)
-
-
-# Written Chinese and Japanese has no spaces. About two characters say what
-# one English word does (1,000 words come to 1,600 to 2,500 characters).
-_UNSPACED = "\u3005\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff\uff66-\uff9f\U00020000-\U0003ffff"
-_UNSPACED_LETTER = re.compile(f"[{_UNSPACED}]")
-_UNSPACED_TEXT = re.compile(f"[{_UNSPACED}\u3000-\u303f\uff01-\uff0f\uff1a-\uff20\uff3b-\uff40\uff5b-\uff65]+")
-
-
-def count_words(text):
-    """How many words long `text` is. Chinese and Japanese are estimated."""
-    letters = len(_UNSPACED_LETTER.findall(text))
-    if not letters:
-        return len(text.split())
-    return len(_UNSPACED_TEXT.sub(" ", text).split()) + (letters + 1) // 2
 
 
 def _wrapped_phrases():
@@ -992,6 +1088,14 @@ _LINE_BREAK = re.compile(r"(?<=\S)[^\S\n]*\n[^\S\n]*(?=\S)")
 _LINE_WORD = re.compile(r"[\w&+#'’.-]*[\w+#]")
 _ITEM_END = ",;:|/•·(-–"
 _SHORT_LINE = 40
+_MOST_BREAKS = 100  # more than any real CV has
+_JOB_TITLE_NEXT = re.compile(r"(?:[ \t]+[\w&/-]+){0,2}[ \t]+(?:engineer|manager|consultant|architect|administrator|advis[eo]r|analyst|"
+                             r"developer|assistant|officer|director|lead|leader|specialist|coordinator|accountant|executive|technician|"
+                             r"trainer|supervisor|associate|partner|representative|scientist|teacher|intern|operator|agent|designer|"
+                             r"curator|practitioner|worker|clerk|head|tutor|lecturer|nurse)s?\b", re.IGNORECASE)
+_DEGREE_AT_END = re.compile(r"(?<!\w)(?:[BM]\.?(?:Sc|A|Eng|Ed|Phil|Res)|MBA|Ph\.?D|[Dd]octora(?:l|te)|(?:[Bb]achelor|[Mm]aster)(?:['’]?s)?)\.?$")
+# "Google" above "Cloud Engineer" is an employer above a job title.
+_EMPLOYER_NAMES = {"google", "microsoft", "amazon", "oracle", "ibm", "sap", "adobe", "salesforce", "cisco", "apple"}
 _LEARNING_AS_A_VERB = re.compile(r"learning\s+(?:new|from|how|to|about|more|on|the|and\s+development)\b", re.IGNORECASE)
 
 
@@ -1009,10 +1113,15 @@ def _wrapped_breaks(text):
     breaks = []
     # 80 characters on each side hold any phrase and keep long lines quick.
     for match in _LINE_BREAK.finditer(text):
+        if len(breaks) == _MOST_BREAKS:
+            break
         line_start = text.rfind("\n", 0, match.start()) + 1
         line_end = text.find("\n", match.end())
         left = text[max(line_start, match.start() - 80):match.start()]
         right = text[match.end():min(line_end if line_end != -1 else len(text), match.end() + 80)]
+        if re.match(r"students?\b", right) and _DEGREE_AT_END.search(left):
+            breaks.append(match.span())  # "Mentored MSc" / "students": other people's degree
+            continue
         left_words = [(m.start(), m.group(0)) for m in _LINE_WORD.finditer(left)]
         right_words = [m.group(0) for m in _LINE_WORD.finditer(right)]
         if not left_words or not right_words or not left.endswith(left_words[-1][1]) or not right.startswith(right_words[0]):
@@ -1045,6 +1154,14 @@ def _is_wrapped(words, before, left, left_words, right, right_words):
     if any(tuple(lower_right[:size]) in _PHRASE_WORDS for size in range(after + 1, min(len(lower_right), 6) + 1)):
         return False
     lead = left[:left_words[-before][0]].rstrip()
+    rest = re.sub(r"^" + r"\s+".join(map(re.escape, words[before:])), "", right, flags=re.IGNORECASE)
+    if _JOB_TITLE_NEXT.match(rest) and " ".join(words) not in EDUCATION_FIELDS:
+        return False  # "Google" / "Cloud Engineer", "Project" / "Management Consultant"
+    if words[0] in _EMPLOYER_NAMES and len(words) == 2:
+        # "Ran services on Google", "Skills: SQL, Google" lead into the skill. "Google" alone and "at Google" may not.
+        ends_item = not rest.strip() or re.match(r"[ \t]*[,;/)]", rest)
+        if re.search(r"\b(?:at|for|joined)$", lead) or not re.search(r"(?:^|[ \t])[a-z]+$" + (r"|[,:;/(]$" if ends_item else ""), lead):
+            return False
     starts_item = not lead or lead[-1] in _ITEM_END
     if starts_item and words[:before] in _PHRASE_WORDS:
         return False  # "AWS" is a whole item, then "Certified ..."
@@ -1282,7 +1399,7 @@ def _extract(text, *, strict=False):
                 elif kinds and "role" not in kinds:
                     found["desirable"].add(edu)
     if not strict:
-        found["education"] |= {level for level, pattern in _CV_DEGREES.items() if pattern.search(original)}
+        found["education"] |= _cv_degree_levels(original)
     if strict:
         found["education_alternatives"] = _field_alternatives(lower)
         found["certification_alternatives"] = _certification_alternatives(
@@ -1436,27 +1553,38 @@ def _alternatives(text, terms, join):
         spans = sorted(spans + [(start, end, "degree") for start, end in _job_education_spans("degree", text)
                                 if not any(level_end <= start and _DEGREE_AFTER_LEVEL.fullmatch(text[level_end:start])
                                            for _, level_end, _ in spans)])
-    groups, run, has_or = [], [], False
+    groups, run = [], []
+
+    def offers_choice(part):
+        joiners = [text[a[1]:b[0]] for a, b in zip(part, part[1:])]
+        if any(re.search(r"\bor\b|/", _OR_EQUIVALENT.sub("", joiner)) for joiner in joiners):
+            return True
+        if _RELATED_FIELD.match(text, part[-1][1]):
+            return True
+        named = part[1:] if part[0][2] == "degree" else part
+        return (terms is EDUCATION_LEVELS and len(named) > 1
+                and bool(_CHOICE_BEFORE.search(text[max(0, named[0][0] - 80):named[0][0]]))
+                and all("," in text[a[1]:b[0]] for a, b in zip(named, named[1:])))
 
     def close():
+        parts = [run]
         if terms is EDUCATION_LEVELS and _PREFERRED_AFTER.match(text, run[-1][1]):
             for index in range(len(run) - 1, 0, -1):
-                if re.fullmatch(r"(?:['’]?s)?\s+degree\s*,\s*", text[run[index - 1][1]:run[index][0]], re.IGNORECASE):
-                    del run[:index]
+                if _WISH_STARTS.fullmatch(text[run[index - 1][1]:run[index][0]]):
+                    parts = [run[:index], run[index:]]
                     break
-        fields = {field for _, _, field in run}
-        if len(fields) > 1 and (has_or or _RELATED_FIELD.match(text, run[-1][1])):
-            groups.append(frozenset(fields))
+        for part in parts:
+            fields = {field for _, _, field in part}
+            if len(fields) > 1 and offers_choice(part):
+                groups.append(frozenset(fields))
 
     for span in spans:
-        joiner = text[run[-1][1]:span[0]] if run else ''
-        if run and span[0] >= run[-1][1] and join.fullmatch(joiner):
-            has_or = has_or or bool(re.search(r'\bor\b|/', joiner))
+        if run and span[0] >= run[-1][1] and join.fullmatch(text[run[-1][1]:span[0]]):
             run.append(span)
             continue
         if run:
             close()
-        run, has_or = [span], False
+        run = [span]
     if run:
         close()
     return groups
@@ -1797,6 +1925,7 @@ def _positive_evidence(text):
     # Find the cue, then blank its whole clause by hand: a regex that starts
     # with [^.;\n]* rescans from every position and is quadratic on long lines.
     # The dots in "Ph.D. Physics (in progress)" do not end the clause.
+    text = _part_degree_entries(text)
     clauses = _DOTTED_DEGREE.sub(lambda match: match.group(0).replace(".", "_"), text)
     for cue in reversed(list(_IN_PROGRESS_CUE.finditer(text))):
         start = max(clauses.rfind(stop, 0, cue.start()) for stop in ".;\n") + 1
