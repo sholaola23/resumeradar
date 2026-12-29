@@ -65,7 +65,7 @@ class DeniedSkillTests(unittest.TestCase):
                      "never used in my current role", "not yet used in my current role", "not yet a strong skill",
                      "no experience in production systems", "no experience of any kind", "limited real-world experience",
                      "limited experience in a team", "limited to basics", "limited practice time", "limited commercial support",
-                     "no experience like this", "never used at Unilever", "never used at university", "limited to one course", "limited awareness",
+                     "no experience like this", "no experience during my career", "limited experience during my placement", "never used at Unilever", "never used at university", "limited to one course", "limited awareness",
                      "not yet covered in training", "limited working knowledge", "limited theoretical knowledge", "limited basic knowledge",
                      "limited to tutorials", "working towards learning it"):
             with self.subTest(rest=rest):
@@ -115,11 +115,13 @@ class DeniedSkillTests(unittest.TestCase):
         for line, term in lines.items():
             for mark in (" – ", " - ", " (", ": "):
                 for rest in ("no previous experience", "no commercial experience", "no work experience yet",
-                             "no practical experience", "no experience", "no experience in industry", "zero experience"):
+                             "no practical experience", "no experience", "no experience in industry", "zero experience",
+                             "no hands-on skills yet", "not yet employed", "not yet working in the field", "not yet used on site",
+                             "not yet used in a role", "never used", "working towards my first role"):
                     with self.subTest(line=line + mark + rest):
                         self.assertIn(term, held(line + mark + rest))
         self.assertEqual(held("PRINCE2, Kubernetes – no experience") & {"prince2", "kubernetes"}, {"prince2"})
-        for rest in ("none", "not yet", "not yet started", "working towards"):
+        for rest in ("none", "not yet", "not yet started", "working towards", "no knowledge"):
             with self.subTest(rest=rest):
                 self.assertFalse(held("PRINCE2, Kubernetes – " + rest) & {"prince2", "kubernetes"})
         for line in ("PRINCE2: no knowledge", "PRINCE2 – no expertise", "PRINCE2: limited knowledge",
@@ -225,7 +227,8 @@ class DeniedQualificationTests(unittest.TestCase):
                  "ITIL v4 – none": "itil", "CCNA – not yet taken": "ccna", "CCNA – not yet passed": "ccna",
                  "PRINCE2: working towards certification": "prince2", "PRINCE2 – working towards foundation": "prince2",
                  "ACCA: working towards final papers": "acca", "CIPD – working towards membership": "cipd",
-                 "CIPD: working towards a new module": "cipd", "PRINCE2 – not yet booked": "prince2",
+                 "CIPD: working towards a new module": "cipd", "PRINCE2 – not yet booked": "prince2", "CSCS card – not yet held": "cscs",
+                 "CSCS card – not yet applied for": "cscs", "PRINCE2 – not yet started": "prince2",
                  "ACCA – working towards exams with Kaplan": "acca", "ACCA – working towards the final": "acca",
                  "CIPD Level 5 – not yet completed": "cipd", "CSCS test – not yet passed": "cscs", "CSCS: no cards": "cscs", "CSCS card: not yet a holder": "cscs",
                  "CSCS card – working towards my green card": "cscs", "NEBOSH – not yet a member": "nebosh"}

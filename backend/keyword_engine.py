@@ -1567,7 +1567,7 @@ _OF_SOMETHING_ELSE = (
     r"|" + _GAP + r"(?:beyond|outside)" + _GAP + r"(?!(?:of" + _GAP + r")?(?:" + _THE_SAME + r"|" + _ONLY_STUDY + r"))"
     r"|" + _GAP + r"(?:needed|required|necessary|gaps?)\b"
     r"|" + _GAP + r"like" + _GAP + r"(?!" + _THE_SAME + r")"
-    r"|" + _GAP + r"(?!using\b)\w+ing" + _GAP + r"(?!(?:(?:with|in|on)" + _GAP + r")?" + _THE_SAME + r"))")
+    r"|" + _GAP + r"(?!(?:using|during)\b)\w+ing" + _GAP + r"(?!(?:(?:with|in|on)" + _GAP + r")?" + _THE_SAME + r"))")
 _NOW_QUALIFIED = r"(?:certified|qualified|accredited|registered|licensed|chartered)\b"
 # "CCNA – not yet CCNP": the next certificate is missing, not this one.
 _NAMED = r"(?:" + "|".join(re.escape(name) for name in sorted(CERTIFICATIONS, key=len, reverse=True)) + r")\b"
@@ -1605,19 +1605,23 @@ _WHEN = (r"(?:\d|early|mid|late|spring|summer|autumn|winter|this|next|jan|feb|ma
          r"aug|sep|oct|nov|dec)")
 _WHOLE_GOAL = (r"(?:" + _SO_FAR + r"|" + _GAP + r"(?:it\b|this\b|(?:(?:the|my|its|full|final|an?(?=" + _GAP + r"(?:distinction|merit|first|pass)\b))" + _GAP + r"){0,2}"
                r"(?:exams?|assessments?|certification|qualification|accreditation|membership|completion|finals|final(?=" + _SO_FAR + r")|papers?|"
-               r"distinction|merit|first|pass)\b(?!" + _GAP + r"(?:(?:in|as|of|for)\b|(?:with|by|from)" + _GAP + _NAMED + r")(?!" + _GAP + _WHEN + r"))))")
+               r"distinction|(?:merit|first|pass)(?=" + _SO_FAR + r"))\b(?!" + _GAP + r"(?:(?:in|as|of|for)\b|(?:with|by|from)" + _GAP + _NAMED + r")(?!" + _GAP + _WHEN + r"))))")
 _FIRST_STAGE = (_GAP + r"(?:(?:the|my|full)" + _GAP + r")?(?:(?:foundation|practitioner|level|chartered)\b"
                 r"|(?:\w+" + _GAP + r"){0,2}card\b)")
 # "MSc: working towards" anything but a job or another certificate.
 _TOWARDS_IT = (
     r"\s*:\s*working\s+towards\b(?!" + _GAP + r"(?:(?:(?:my|the|an?)" + _GAP + r")?" + _NAMED +
     r"|(?:\w+" + _GAP + r"){0,3}(?:career|promotion|role|job|position)\b))")
-# "PRINCE2 – no commercial experience" still holds PRINCE2, so experience isn't one of these.
-_NOT_THERE = (r"(?:(?:" + _MARK + r"|\s+)(?:" + _NOT_YET + r"|(?:not|never)\s+used" + _SO_FAR + r")|" + _MARK + _NONE +
-              r"|(?:" + _MARK + r"|" + _GAP + r")(?:no|zero)\s+" + _KIND + r"{0,3}(?!experience)" + _HELD + r"\b(?!" + _OF_SOMETHING_ELSE + r")"
+# "PRINCE2 – no commercial experience" and "CSCS card – not yet used on site" still hold
+# them, so only words about getting the qualification count here.
+_NOT_THERE = (r"(?:(?:" + _MARK + r"|\s+)not\s+yet\b(?:" + _SO_FAR + r"|" + _GAP +
+              r"(?:held|passed|started|applied|taken|sat|booked|obtained|achieved|gained|completed|finished|awarded|received|an?" + _GAP +
+              r"(?:holder|member)|(?!chartered)" + _NOW_QUALIFIED + r")\b)|" + _MARK + _NONE +
+              r"|(?:" + _MARK + r"|" + _GAP + r")(?:no|zero)\s+" + _KIND + r"{0,3}(?!experience|skill)" + _HELD + r"\b(?!" + _OF_SOMETHING_ELSE + r")"
               r"|\s*:\s*(?:limited|minimal)(?:" + _SO_FAR + r"|" + _GAP + r"(?!experience)" + _HELD + r"\b(?!" + _OF_SOMETHING_ELSE + r")))")
 # "PRINCE2, Kubernetes – none" denies the whole list, so the qualification too.
-_ALL_OF_IT = (_MARK + r"(?:" + _NONE + r"|(?:not\s+yet(?:" + _GAP + r"started)?|working\s+towards)" + _SO_FAR + r")")
+_ALL_OF_IT = (_MARK + r"(?:" + _NONE + r"|(?:not\s+yet(?:" + _GAP + r"started)?|working\s+towards|no\s+knowledge)" + _SO_FAR + r")"
+              r"|\s*:\s*(?:limited|minimal)" + _SO_FAR)
 _NOT_QUALIFIED = (
     r"(?:(?:" + _GAP + r"(?:\w+" + _GAP + r"){0,2}" + _QUALIFICATION +
     r"|" + _GAP + r"(?:foundation|practitioner|associate|professional|v?\d\w*))?(?:" + _NOT_THERE + r"|(?:" + _MARK + r"|" + _GAP + r")(?:"
@@ -1766,11 +1770,11 @@ def _positive_evidence(text):
     text = "".join("\0" if any(char != original for char in chars) else original
                    for original, *chars in zip(text, skills_read, *read.values()))
     # "Learning: SQL – not yet used, Python" is still one list.
-    study = r"(?<!machine\s)(?<!deep\s)\b(?:learning|studying)(?:\s*:)?\s+"
+    study = r"(?<!machine\s)(?<!deep\s)\b(?:learning|studying)(?:\s*:)?\s+(?!\s)"
     listed = r'(?:' + term + r'|\0+(?:' + _GAP + r'\0+)*\)?)'
     text = re.sub(study + listed + r'(?:' + join + listed + r')*', blank, text, flags=re.I)
     terms = term + r'(?:' + join + term + r')*'
-    text = re.sub(r'(?:' + prefix + r')' + terms + r'(?:\s+' + experience + r')?', blank, text, flags=re.I).replace("\0", " ")
+    text = re.sub(r'(?:' + prefix + r')(?!\s)' + terms + r'(?:\s+' + experience + r')?', blank, text, flags=re.I).replace("\0", " ")
     # "I have not yet held a site role or managed trades": everything up to
     # the end of that clause is something the person has not done.
     # "CIPD – not yet chartered, Excel" is one word long, so the list after it stays.
