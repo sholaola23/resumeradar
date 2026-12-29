@@ -12,6 +12,7 @@ another config file (-c) or --logger-class would bypass it.
 import itertools
 import logging
 import os
+import re
 import sys
 
 from gunicorn.glogging import Logger
@@ -50,6 +51,14 @@ _request_messages = _RequestMessages()
 _count = itertools.count(1)
 
 
+def _path(uri):
+    """Return the address up to its query, on one line and with no quotes.
+
+    gunicorn accepts a line break in an address, which could fake a log line.
+    """
+    return re.sub(r'[\x00-\x1f"\x7f]', lambda m: f'%{ord(m[0]):02X}', log_safe.address(uri))
+
+
 class RequestLogger(Logger):
     def setup(self, cfg):
         super().setup(cfg)
@@ -61,14 +70,14 @@ class RequestLogger(Logger):
             # The first half is the worker's process ID, as in "WORKER TIMEOUT (pid:12)".
             req.log_number = f'{os.getpid()}-{next(_count)}'
             self.access_log.info('%s "POST %s" started %s', self.now(),
-                                 log_safe.address(req.uri), req.log_number)
+                                 _path(req.uri), req.log_number)
 
     def atoms(self, resp, req, environ, request_time):
         atoms = super().atoms(resp, req, environ, request_time)
         atoms = {name: log_safe.address(value) if isinstance(value, str) else value
                  for name, value in atoms.items()}
         # The cut takes the protocol off the request line too, so build it again.
-        atoms['r'] = f"{atoms['m']} {log_safe.address(environ['RAW_URI'])} {atoms['H']}"
+        atoms['r'] = f"{atoms['m']} {_path(environ['RAW_URI'])} {atoms['H']}"
         atoms['q'] = atoms['{query_string}e'] = ''
         atoms['n'] = getattr(req, 'log_number', '-')
         return atoms

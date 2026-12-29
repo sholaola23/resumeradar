@@ -10,4 +10,6 @@ access_log_format = '%(h)s %(l)s %(u)s %(t)s "%(r)s" %(s)s %(b)s "%(f)s" "%(a)s"
 
 
 def pre_request(worker, req):
-    worker.log.started(req)
+    # Starting gunicorn with --logger-class puts another logger here.
+    if hasattr(worker.log, 'started'):
+        worker.log.started(req)

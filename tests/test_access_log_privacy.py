@@ -260,6 +260,18 @@ class AccessLogPrivacyTest(unittest.TestCase):
             self.assertIsNotNone(end, server.log)
             self.assertLess(start.start(), end.start())
 
+    def test_an_address_cannot_fake_a_log_line(self):
+        with Server() as server:
+            server.send(_request('/a\nfaked"line', 'Content-Length: 0', method='POST'))
+        self.assertRegex(server.log, r'"POST /a%0Afaked%22line" started \d+-\d+\n')
+        self.assertIn('"POST /a%0Afaked%22line HTTP/1.1" 404 ', server.log)
+        self.assertNotIn('\nfaked', server.log)
+
+    def test_another_logger_does_not_break_requests(self):
+        with Server(options=['--logger-class', 'gunicorn.glogging.Logger']) as server:
+            reply = server.send(_request('/api/scan', 'Content-Length: 0', method='POST'))
+        self.assertIn(' 400 ', reply.splitlines()[0])
+
     def test_the_log_shows_how_long_a_request_took(self):
         log = self.run_module(SLOW_APP, '/slow', '/quick')
         took = {path: int(ms) for path, ms in re.findall(r'"GET (/\w+) HTTP/1\.1" 200 .* (\d+)ms -$', log, re.M)}
