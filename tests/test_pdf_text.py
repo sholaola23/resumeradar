@@ -21,6 +21,7 @@ from pypdf.generic import (
 )
 
 from backend import resume_parser
+from backend.keyword_engine import extract_keywords_from_text
 from backend.resume_parser import PDF_UNREADABLE, clean_text
 from backend.upload_reader import TOO_HEAVY, read_upload
 from tests.test_uploads_stay_in_memory import REPO, product
@@ -280,6 +281,21 @@ class MixedDirectionTests(unittest.TestCase):
     def test_words_drawn_one_at_a_time_do_not_run_together(self):
         drawn = b'BT /F2 12 Tf 50 750 Td (A) Tj ET BT /F2 12 Tf 60 750 Td (python) Tj ET BT /F2 12 Tf 110 750 Td (B) Tj ET'
         self.assertEqual(read(form(drawn=drawn))[0], ['\u05d0 python \u05d1'])
+
+    def test_skills_with_signs_in_them_stay_whole(self):
+        # Drawn from the right, a piece at a time, as LibreOffice does in a table.
+        def drawn(*pieces):
+            return form(drawn=' '.join(f'BT /F2 12 Tf {x} 750 Td ({piece}) Tj ET' for x, piece in pieces).encode())
+
+        for skill, pieces in {
+                '.net': [(200, ' A'), (197, '.'), (174, 'net'), (160, 'B ')],
+                'c++': [(200, ' A'), (170, 'c++'), (150, 'B ')],
+                'c#': [(200, ' A'), (170, 'c#'), (150, 'B ')],
+        }.items():
+            with self.subTest(skill):
+                text = read(drawn(*pieces))[0][0]
+                self.assertEqual(text.split(), ['\u05d0', skill, '\u05d1'])
+                self.assertIn(skill, extract_keywords_from_text(text)['technical_skills'])
 
     def test_every_character_still_counts_once(self):
         with patch.object(resume_parser, 'MAX_PDF_TEXT_CHARS', 8):

@@ -143,7 +143,8 @@ def is_drawn(answer, area, page_text, drawn):
 def keep_both_directions():
     """When a line changes between left-to-right and right-to-left text, pypdf 6
     drops the words before the change. This keeps them, as pypdf 7 does, and
-    keeps the two apart: next to a Hebrew letter, "Python" isn't a word."""
+    keeps the two apart: next to a Hebrew letter, "Python" isn't a word. A full stop stays with
+    the words after it, or ".NET" becomes "NET"."""
     from pypdf._text_extraction._text_extractor import TextExtraction
     add_text = TextExtraction._handle_tj
 
@@ -152,7 +153,9 @@ def keep_both_directions():
 
         def keep(text, *where):   # called with the words being dropped
             self.output += text
-            if self.output and not self.output[-1].isspace():
+            if self.output.endswith('.'):
+                self.output = self.output[:-1] + ' .'
+            elif self.output and not self.output[-1].isspace():
                 self.output += ' '
             if tell_visitor is not None:
                 tell_visitor(text, *where)
