@@ -27,7 +27,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 with patch.dict(os.environ, {}, clear=True), patch('dotenv.load_dotenv'):
     import app as app_module  # noqa: E402
 
-from backend import ai_analyzer, ai_budget, ai_cache, clinic  # noqa: E402
+from backend import ai_analyzer, ai_budget, ai_cache, clinic, keyword_engine  # noqa: E402
 from backend.keyword_engine import CERTIFICATIONS, TECHNICAL_SKILLS  # noqa: E402
 
 app = app_module.app
@@ -688,6 +688,16 @@ class IdentifierTests(unittest.TestCase):
                      '2016-19 @ example.com', 'Q3.2024 @ example.com', 'B.Sc @ example.ac.uk', 'Sr. @ example.com',
                      'Software Intern@Google\nReact.js work', 'Intern@Google\nB.Sc Computing', 'Intern@Google\nLondon\nB.Tech Computing',
                      'React.js\n@example.com', 'Engineer @ Yahoo.com', 'Scores 07 85 90 78 92', 'Scores: 07 85 90 78 92'):
+            self.assertEqual(clinic.remove_identifiers(text), text)
+
+    def test_every_skill_before_an_at_sign_kept(self):
+        spellings = {alias for aliases in keyword_engine.TERM_ALIASES.values() for alias in aliases if re.fullmatch(r'[\w .+#/&-]+', alias)}
+        for skill in keyword_engine.TECHNICAL_SKILLS | keyword_engine.CERTIFICATIONS | spellings | {'Python3', 'HTML5', 'CSS3', 'OAuth2', 'Power BI'}:
+            for text in ('Lead, {} @ example.com', '{}\n@example.com', 'Intern@Google\n{} work', 'Intern@Google.\n{} work'):
+                for name in (skill, skill.upper(), skill.title()):
+                    if name != skill.lower() or '.\n' not in text:   # "jane@example." then "com" looks the same
+                        self.assertIn(name, clinic.remove_identifiers(text.format(name)), text)
+        for text in ('Software Intern@Google.\nLed a team of 4', 'Intern@Google.\nPower BI dashboards'):
             self.assertEqual(clinic.remove_identifiers(text), text)
 
     def test_mailboxes_with_capitals_and_a_third_phone(self):

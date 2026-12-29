@@ -25,7 +25,7 @@ import secrets
 import threading
 from datetime import datetime, timezone
 
-from backend.keyword_engine import CERTIFICATIONS, TECHNICAL_SKILLS
+from backend.keyword_engine import CERTIFICATIONS, TECHNICAL_SKILLS, TERM_ALIASES
 
 COOKIE_NAME = "rr_clinic"
 
@@ -500,9 +500,19 @@ def _is_name(match):
 _WORK_WORD_RE = re.compile(r"(?i).+\.js|q[1-4][.\-]?(?:19|20)\d\d|(?:b|m)\.(?:sc|a|tech|eng?|com|ed|phil|b\.a|res)|ph\.d|ll\.[bm]")
 
 
+_OTHER_SPELLING_RE = re.compile("(?i)" + "|".join(alias for aliases in TERM_ALIASES.values() for alias in aliases))   # "K8s"
+
+
 def _is_work_word(word):
     word = word.lower()
-    return word.removesuffix(".net") in _SKILLS or word in _SKILLS or bool(_WORK_WORD_RE.fullmatch(word))
+    return (word in _SKILLS or re.sub(r"\.net$|-?\d{1,2}(?:\.\d{1,2})?$", "", word) in _SKILLS   # "Python3"
+            or bool(_WORK_WORD_RE.fullmatch(word) or _OTHER_SPELLING_RE.fullmatch(word)))
+
+
+def _is_work_before_at(match):
+    """The word before the @ is a skill, or the end of one such as "Power BI"."""
+    words = (_before(match, 60).rpartition("\n")[2] + match["local"]).split()
+    return any(_is_work_word(" ".join(words[-size:])) for size in range(1, 6))
 
 
 def _has_domain(match):
@@ -510,6 +520,7 @@ def _has_domain(match):
 
 
 _MORE_WORDS_RE = re.compile(r"[ \t]{1,3}[a-z]")
+_SENTENCE_RE = re.compile(r"[ \t]{1,3}[\w&]|/[A-Z]")
 
 
 def _is_broken_email(match):
@@ -517,7 +528,7 @@ def _is_broken_email(match):
     has a full domain, unless a skill or a plain word starts there."""
     if not match["at"]:
         return False
-    if match["line"] and (re.fullmatch("[A-Z][a-z]+", match["local"]) or _is_work_word(match["local"])):
+    if match["line"] and (re.fullmatch("[A-Z][a-z]+", match["local"]) or _is_work_before_at(match)):
         return False   # "Engineer", then "@acme.com"
     domain, last = match["domain"], "at"
     for line in ("one", "two"):
@@ -528,6 +539,8 @@ def _is_broken_email(match):
             return False
         if domain.endswith(".") and "." not in part and (
                 line == "one" and not domain[0].isupper() and re.fullmatch("[A-Z][a-z]+", part)
+                or part != part.lower() and part.lower() not in ("com", "org", "net", "co", "uk", "ac", "edu")
+                and _SENTENCE_RE.match(match.string, match.end(line))   # "Intern@Acme.", then "Led a team"
                 or len(part) > 6 and _MORE_WORDS_RE.match(match.string, match.end(line))):   # "at acme.", then "Maintained the site"
             return False
         domain, last = domain + part, line
@@ -536,7 +549,7 @@ def _is_broken_email(match):
 
 def _is_spelt_email(match):
     local, domain = match["local"], match["n"][len(match["local"]) + len(match["at"]):]
-    if _is_work_word(local) or local.endswith(".") or not re.search(r"[^\W\d_]", local):   # "Node.js (at) Booking.com", "2019-2021 @ example.com"
+    if _is_work_before_at(match) or local.endswith(".") or not re.search(r"[^\W\d_]", local):   # "Node.js (at) Booking.com", "2019-2021 @ example.com"
         return False
     if match["dot"] != "." or _MAIL_ONLY_RE.match(domain):
         return True
