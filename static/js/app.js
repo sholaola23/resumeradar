@@ -163,12 +163,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const scanCountEl = document.getElementById('scanCount');
 
     function scanCountText(count) {
-        const num = count.toLocaleString();
-        if (count >= 1000) return `${num}+ CVs scanned. Join the movement`;
-        if (count >= 750) return `${num}+ job seekers have scanned their CVs`;
-        if (count >= 500) return `${num}+ CVs scanned and counting`;
-        if (count >= 250) return `${num}+ CVs scanned. Are you next?`;
-        return `${num}+ CVs scanned`;
+        return `${count.toLocaleString('en-GB')} scans so far`;
     }
 
     // Used on first load and again after each scan, so the banner keeps its words.
@@ -461,6 +456,22 @@ document.addEventListener('DOMContentLoaded', () => {
         hideError();
     }
 
+    // Browsers can't send a file that was edited, moved or deleted after it was
+    // chosen. Chromium fails the request as if there were no connection, and
+    // Firefox sends a broken one. Reading the whole file first finds out, and
+    // the copy it read is what gets sent.
+    function readCV(file, signal) {
+        return new Promise((resolve, reject) => {
+            const reader = new FileReader();
+            reader.onload = () => resolve(new Blob([reader.result], { type: file.type }));
+            // Offline, a file kept in the cloud can't be read either, so that is a connection problem.
+            reader.onerror = () => reject(new Error(navigator.onLine === false ? 'offline' : 'file unreadable'));
+            reader.onabort = () => reject(new DOMException('Too slow', 'AbortError'));
+            signal.addEventListener('abort', () => reader.abort());
+            reader.readAsArrayBuffer(file);
+        });
+    }
+
     // ============================================================
     // FORM SUBMISSION
     // ============================================================
@@ -508,14 +519,18 @@ document.addEventListener('DOMContentLoaded', () => {
             const formData = new FormData();
             formData.append('job_description', jobDescription);
             formData.append('journey_id', journeyId);
+            // The example is not someone's CV, so it stays out of the public scan count.
+            if (isExample) formData.append('example', '1');
 
-            formData.append(cvField, cv);
+            const sentFile = cvField === 'resume_file' ? cv : null;
+            if (!sentFile) formData.append(cvField, cv);
 
             const controller = new AbortController();
             const timeoutId = setTimeout(() => controller.abort(), 60000);
 
             let response;
             try {
+                if (sentFile) formData.append('resume_file', await readCV(sentFile, controller.signal), sentFile.name);
                 response = await fetch('/api/scan', {
                     method: 'POST',
                     body: formData,
@@ -527,6 +542,14 @@ document.addEventListener('DOMContentLoaded', () => {
                     trackEvent('scan_failed');
                     setLoading(false); // bring the form back first, so the error is not pushed off screen
                     showError('The scan is taking longer than usual. Please try again in a moment. Your text is still here.');
+                    return;
+                }
+                if (err.message === 'file unreadable') {
+                    trackEvent('scan_failed');
+                    // The same file can't work a second time.
+                    if (resumeFile.files[0] === sentFile) removeFileBtn.click();
+                    setLoading(false);
+                    showUploadError('Your CV file could not be read. It may have been changed, moved or deleted. Please choose it again or paste your CV text.', dropZone);
                     return;
                 }
                 throw err;
@@ -740,9 +763,7 @@ Nice to Have
     function generateTextReport(data) {
         const ai = data.ai_suggestions || {};
         const ats = data.ats_formatting || {};
-        const now = new Date().toLocaleDateString('en-US', {
-            year: 'numeric', month: 'long', day: 'numeric', hour: '2-digit', minute: '2-digit'
-        });
+        const now = ResumeRadarScan.dateTimeText(new Date());
 
         let report = [];
 
@@ -829,7 +850,7 @@ Nice to Have
             report.push('───────────────────────────────────────────');
             ai.critical_improvements.forEach(item => {
                 report.push(`  [${(item.priority || 'medium').toUpperCase()}] ${item.section}: ${item.issue}`);
-                report.push(`    → ${item.suggestion}`);
+                report.push(`    ${item.suggestion}`);
                 report.push('');
             });
         }
@@ -840,7 +861,7 @@ Nice to Have
             report.push('  HOW TO ADD MISSING KEYWORDS');
             report.push('───────────────────────────────────────────');
             ai.keyword_suggestions.forEach(item => {
-                report.push(`  "${item.keyword}" → ${item.where_to_add}`);
+                report.push(`  "${item.keyword}": add to ${item.where_to_add}`);
                 report.push(`    ${item.how_to_add}`);
                 report.push('');
             });
@@ -1265,10 +1286,10 @@ Nice to Have
         let report = [];
 
         report.push('RESUMERADAR: ATS SCAN REPORT');
-        report.push(`Generated: ${new Date().toLocaleDateString()}`);
+        report.push(`Generated: ${ResumeRadarScan.dateTimeText(new Date())}`);
         report.push('');
         report.push(`JOB-DESCRIPTION MATCH ESTIMATE: ${ResumeRadarScan.scoreText(data.match_score)}`);
-        report.push(`Keywords Matched: ${data.total_matched} | Missing: ${data.total_missing} | Total: ${data.total_job_keywords}`);
+        report.push(`Keywords matched: ${data.total_matched} of ${data.total_job_keywords}`);
         report.push('');
 
         if (ai.summary) {
@@ -1475,7 +1496,7 @@ Nice to Have
         return `
             <li class="top-missing-item fix-${escapeHtml(item.kind || 'add')}">
                 <strong class="top-missing-keyword">${title}</strong>
-                <span class="top-missing-category">${escapeHtml(labels.join(' · '))}</span>
+                ${labels.map(label => `<span class="top-missing-category">${escapeHtml(label)}</span>`).join('\n                ')}
                 <div class="recommendation-detail">${reason}<p>${escapeHtml(item.suggestion || '')}</p></div>
             </li>`;
     }
@@ -1566,7 +1587,7 @@ Nice to Have
         const explanation = document.getElementById('scoreExplanation');
         const method = document.getElementById('scoreMethod');
         if (method) method.hidden = !scored;
-        if (explanation) explanation.textContent = data.score_explanation || 'A custom keyword coverage estimate, not an employer’s score, applicant ranking, or interview prediction.';
+        if (explanation) explanation.textContent = data.score_explanation || 'A keyword match estimate, not an employer ATS score or hiring prediction.';
 
         // Animate circle
         const circumference = 339.292;
@@ -1962,7 +1983,6 @@ Nice to Have
     function renderAISuggestions(suggestions) {
         const card = document.getElementById('aiCard');
         const container = document.getElementById('aiSuggestions');
-        const badge = document.getElementById('aiBadge');
         container.innerHTML = '';
 
         // Without AI this card would only repeat the "Priorities for this
@@ -1972,9 +1992,6 @@ Nice to Have
         const aiPowered = !!(suggestions && suggestions.ai_powered);
         if (card) card.style.display = aiPowered ? '' : 'none';
         if (!aiPowered) return;
-
-        badge.textContent = 'AI-powered analysis';
-        badge.className = 'ai-badge powered';
 
         // Strengths
         if (suggestions.strengths && suggestions.strengths.length > 0) {
@@ -1998,7 +2015,7 @@ Nice to Have
                 div.className = `ai-item ${priority}-priority`;
                 div.innerHTML = `
                     <p><span class="label">${escapeHtml(item.section)}:</span> ${escapeHtml(item.issue)}</p>
-                    <p class="advice">→ ${escapeHtml(item.suggestion)}</p>
+                    <p class="advice">${escapeHtml(item.suggestion)}</p>
                 `;
                 section.appendChild(div);
             });
@@ -2014,7 +2031,7 @@ Nice to Have
                 const div = document.createElement('div');
                 div.className = 'ai-item';
                 div.innerHTML = `
-                    <p><span class="label">"${escapeHtml(item.keyword)}"</span> → Add to: ${escapeHtml(item.where_to_add)}</p>
+                    <p><span class="label">"${escapeHtml(item.keyword)}"</span> Add to: ${escapeHtml(item.where_to_add)}</p>
                     <p>${escapeHtml(item.how_to_add)}</p>
                 `;
                 section.appendChild(div);
@@ -2032,7 +2049,7 @@ Nice to Have
                 div.className = 'ai-item';
                 div.innerHTML = `
                     <p><span class="label">${escapeHtml(item.section)}:</span> ${escapeHtml(item.current_issue)}</p>
-                    <p class="advice">→ ${escapeHtml(item.suggested_approach)}</p>
+                    <p class="advice">${escapeHtml(item.suggested_approach)}</p>
                 `;
                 section.appendChild(div);
             });
@@ -2363,7 +2380,7 @@ Nice to Have
                     let barColor = entry.score >= 75 ? 'var(--success)' : entry.score >= 50 ? 'var(--warning)' : 'var(--danger)';
                     const isLatest = i === chartData.length - 1;
                     return `
-                        <div class="history-bar-wrap ${isLatest ? 'latest' : ''}" title="${entry.score}%, ${new Date(entry.date).toLocaleDateString()}">
+                        <div class="history-bar-wrap ${isLatest ? 'latest' : ''}" title="${entry.score}%, ${ResumeRadarScan.dateTimeText(entry.date)}">
                             <span class="history-bar-score">${entry.score}%</span>
                             <div class="history-bar" style="--score: ${Math.max(4, entry.score) / 100}; background: ${barColor};"></div>
                         </div>
@@ -2376,8 +2393,7 @@ Nice to Have
         // --- History list (last 5) ---
         const recent = history.slice(0, 5);
         list.innerHTML = '<p class="history-list-title">Recent scans, all jobs</p>' + recent.map((entry, i) => {
-            const date = new Date(entry.date);
-            const timeStr = date.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) + ' at ' + date.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+            const timeStr = ResumeRadarScan.dateTimeText(entry.date);
             const snippet = ResumeRadarScan.jobTitle(entry.jdSnippet);
             let scoreColor = entry.score >= 75 ? 'var(--success)' : entry.score >= 50 ? 'var(--warning)' : 'var(--danger)';
 
@@ -2403,7 +2419,8 @@ Nice to Have
             clearBtn.onclick = function () {
                 localStorage.removeItem(HISTORY_KEY);
                 card.style.display = 'none';
-                showToast('Scan history cleared');
+                // The card going away shows it worked. Screen readers need to be told.
+                announce(document.getElementById('toastLive'), 'Scan history cleared');
             };
         }
     }

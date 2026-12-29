@@ -1,5 +1,6 @@
 // Each test.describe block matches a row in docs/feature-map.md.
 import { test, expect, fixtures, checkPage, scanPasted, expectScanResults, isApi } from './helpers';
+import { renameSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import type { Page } from '@playwright/test';
 
 test.describe('Scan with a CV and a job description', () => {
@@ -92,9 +93,12 @@ test.describe('Scan with a CV and a job description', () => {
   });
 
   test('example report runs a scan', async ({ page }) => {
+    const count = async () => (await (await page.request.get('/api/scan-count')).json()).count as number;
     await page.goto('/');
+    const before = await count();
     await page.locator('#demoScanBtn').click();
     await expectScanResults(page);
+    expect(await count(), 'the example is not a real scan').toBe(before);
     await expect(page.locator('#exampleNote')).toContainText('example report for a made-up CV');
     await expect(page.locator('#scoreHeading')).toContainText('Example keyword coverage');
     // Nothing that is only about the visitor's own CV.
@@ -106,6 +110,12 @@ test.describe('Scan with a CV and a job description', () => {
     await page.locator('#generateCoverLetterBtn').click();
     expect((await call).postData()).toContain('Senior Software Engineer');
     await checkPage(page, 'example report');
+  });
+
+  test('the scan count is a plain live number', async ({ page }) => {
+    await page.route('**/api/scan-count', (route) => route.fulfill({ json: { count: 9206, velocity: 0 } }));
+    await page.goto('/');
+    await expect(page.locator('#scanCount')).toHaveText('9,206 scans so far');
   });
 
   test('example report keeps the text already in the form and stays out of scan history', async ({ page }) => {
@@ -121,8 +131,11 @@ test.describe('Scan with a CV and a job description', () => {
     await expect(page.locator('#resumeText')).toHaveValue(fixtures.cv_text);
     await expect(page.locator('#jobDescription')).toHaveValue(fixtures.job_description);
     // The visitor's own scan then shows a normal report, and is saved.
+    const count = async () => (await (await page.request.get('/api/scan-count')).json()).count as number;
+    const before = await count();
     await page.locator('#scanBtn').click();
     await expectScanResults(page);
+    expect(await count(), 'their own scan counts').toBe(before + 1);
     await expect(page.locator('#exampleNote')).toBeHidden();
     await expect(page.locator('#scoreHeading')).toContainText('Your keyword coverage');
     await expect(page.locator('#rescanUpdatedBtn')).toBeVisible();
@@ -345,6 +358,154 @@ test.describe('CV file too large', () => {
     await page.locator('#scanBtn').click();
     await expect(page.locator('#scanErrorText')).toContainText('job advert is too long');
     await expect(page.locator('#resumeFile')).toHaveValue(/big_cv\.pdf/);
+  });
+});
+
+// Browsers can't send a file that changed on disk after it was chosen (issue #183).
+// Chromium fails the request, Firefox sends a broken one. The page must notice first.
+test.describe('CV file changed after it was chosen', () => {
+  const FILE_UNREADABLE = 'Your CV file could not be read. It may have been changed, moved or deleted. Please choose it again or paste your CV text.';
+  const LOST = /^Failed to load resource: net::ERR_/;
+  const PAGES = [
+    { path: '/', api: '/api/scan', error: '#uploadError', other: '#errorMessage', offline: 'Check your connection' },
+    { path: '/clinic', api: '/api/clinic/scan', error: '#scanErrorText', other: '#fileError', offline: 'No connection' },
+  ];
+  // Word saves over the same name. The time is set forward because the browser compares whole seconds.
+  const save = (file: string, cv: Buffer) => {
+    writeFileSync(file, cv);
+    const later = new Date(Date.now() + 60_000);
+    utimesSync(file, later, later);
+  };
+
+  const openWithFile = async (page: Page, path: string, file: string) => {
+    const cv = await (await page.request.get('/__user-check/sample-cv.docx')).body();
+    writeFileSync(file, cv);
+    await page.goto(path);
+    if (path === '/clinic') {
+      await page.locator('#clinicCode').fill(fixtures.clinic_code);
+      await page.locator('#codeBtn').click();
+    }
+    await page.locator('#jobDescription').fill(fixtures.job_description);
+    await page.locator('#resumeFile').setInputFiles(file);
+    return cv;
+  };
+  // Waits for the reply, as an earlier scan's results can still be showing. The home page moves
+  // focus to the score just after, which would take it from whatever the test checks next.
+  const scan = async (page: Page, path: string) => {
+    const api = path === '/' ? '/api/scan' : '/api/clinic/scan';
+    const [reply] = await Promise.all([page.waitForResponse(isApi(api)), page.locator('#scanBtn').click()]);
+    expect(reply.status()).toBe(200);
+    if (path === '/') await expectScanResults(page);
+    else await expect(page.locator('#results')).toBeVisible();
+  };
+
+  for (const { path, api, error, other, offline } of PAGES) {
+    test(`${path}: a CV edited after a scan has to be chosen again, then it is scanned`, async ({ page }, info) => {
+      const file = info.outputPath('my_cv.docx');
+      const cv = await openWithFile(page, path, file);
+      await scan(page, path);
+      save(file, cv);
+      const sent: string[] = [];
+      page.on('request', (r) => { if (r.url().endsWith(api)) sent.push(r.url()); });
+      await page.locator('#scanBtn').click();
+      await expect(page.locator(error)).toHaveText(FILE_UNREADABLE);
+      expect(sent, 'the changed file was sent').toEqual([]);
+      await expect(page.locator(other)).toBeHidden();
+      await expect(page.locator('#resumeFile')).toHaveValue('');
+      await expect(page.locator('#scanBtn')).toBeEnabled();
+      if (path === '/clinic') await expect(page.locator('#retryBtn')).toBeHidden(); // the same file can't work
+      else await expect(page.locator('#dropZone')).toBeFocused();
+      await page.locator(error).scrollIntoViewIfNeeded();
+      await checkPage(page, `file changed ${path}`);
+      await page.locator('#resumeFile').setInputFiles(file);
+      await scan(page, path);
+      await expect(page.locator(error)).toBeHidden();
+    });
+
+    for (const [label, change] of [
+      ['renamed or moved', (file: string) => renameSync(file, `${file}.old.docx`)],
+      ['deleted', (file: string) => rmSync(file)],
+    ] as const) {
+      test(`${path}: a CV ${label} before the scan gets the same message, and pasted text still works`, async ({ page }, info) => {
+        const file = info.outputPath('my_cv.docx');
+        await openWithFile(page, path, file);
+        change(file);
+        await page.locator('#scanBtn').click();
+        await expect(page.locator(error)).toHaveText(FILE_UNREADABLE);
+        if (path === '/') await page.locator('.tab-btn[data-tab="paste"]').click();
+        await page.locator('#resumeText').fill(fixtures.cv_text);
+        await scan(page, path);
+      });
+    }
+
+    // A cloud-stored file can fail like this on Wi-Fi with no internet. The browser gives the same
+    // error as for an edited file, so the page must not say for certain that the file changed.
+    test(`${path}: an unchanged CV that can't be read is not blamed on an edit`, async ({ page }, info) => {
+      const file = info.outputPath('my_cv.docx');
+      await openWithFile(page, path, file);
+      const sent: string[] = [];
+      page.on('request', (r) => { if (r.url().endsWith(api)) sent.push(r.url()); });
+      await page.evaluate(() => {
+        const read = FileReader.prototype.readAsArrayBuffer;
+        FileReader.prototype.readAsArrayBuffer = function () {
+          FileReader.prototype.readAsArrayBuffer = read; // only the first read fails
+          setTimeout(() => this.dispatchEvent(new ProgressEvent('error')));
+        };
+      });
+      expect(await page.evaluate(() => navigator.onLine)).toBe(true);
+      await page.locator('#scanBtn').click();
+      await expect(page.locator(error)).toHaveText(FILE_UNREADABLE);
+      expect(sent, 'a file the page could not read was sent').toEqual([]);
+      await page.locator('#resumeFile').setInputFiles(file);
+      await scan(page, path);
+      await expect(page.locator(error)).toBeHidden();
+    });
+
+    test(`${path}: a lost connection keeps its own message and the chosen file`, async ({ page, context, guard }, info) => {
+      guard.allowConsole.push(LOST, /Scan error/);
+      const file = info.outputPath('my_cv.docx');
+      const cv = await openWithFile(page, path, file);
+      await page.route(`**${api}`, (route) => route.abort('connectionreset')); // online, but the request is lost
+      await page.locator('#scanBtn').click();
+      await expect(page.locator(path === '/' ? '#errorMessage' : '#scanErrorText')).toContainText(offline);
+      await expect(page.locator('#resumeFile')).toHaveValue(/my_cv\.docx/);
+      await page.unroute(`**${api}`);
+      await scan(page, path);
+      // Offline, the connection comes first even if the file can't be read.
+      save(file, cv);
+      await context.setOffline(true);
+      await page.locator('#scanBtn').click();
+      await expect(page.locator(path === '/' ? '#errorMessage' : '#scanErrorText')).toContainText(offline);
+      await expect(page.locator('#resumeFile')).toHaveValue(/my_cv\.docx/);
+      await context.setOffline(false);
+    });
+  }
+
+  // The file was sent, so the slow scan is the problem, whatever happened to the file since.
+  for (const { path, api } of PAGES) {
+    test(`${path}: a scan that times out says so, even if the CV was edited meanwhile`, async ({ page, guard }, info) => {
+      guard.allowConsole.push(LOST);
+      await page.clock.install();
+      const file = info.outputPath('my_cv.docx');
+      const cv = await openWithFile(page, path, file);
+      await page.route(`**${api}`, () => {}); // never answers
+      await Promise.all([page.waitForRequest(`**${api}`), page.locator('#scanBtn').click()]);
+      save(file, cv);
+      await page.clock.fastForward(91_000);
+      await expect(page.locator(path === '/' ? '#errorMessage' : '#scanErrorText')).toContainText(path === '/' ? 'taking longer than usual' : 'connection is too slow');
+      await expect(page.locator('#resumeFile')).toHaveValue(/my_cv\.docx/);
+    });
+  }
+
+  test('/clinic: a CV edited while waiting in the queue gets the same message', async ({ page, guard }, info) => {
+    guard.allowConsole.push(/status of 503/);
+    const file = info.outputPath('my_cv.docx');
+    expect((await page.request.post('/__user-check/next-upload/BUSY')).status()).toBe(200);
+    await openWithFile(page, '/clinic', file);
+    await page.locator('#scanBtn').click();
+    await expect(page.locator('#progressText')).toContainText("You're in the queue");
+    save(file, Buffer.from('edited'));
+    await expect(page.locator('#scanErrorText')).toHaveText(FILE_UNREADABLE, { timeout: 30_000 }); // it waits 4 to 9 seconds
   });
 });
 
@@ -1024,9 +1185,14 @@ test.describe('Copy report and rescan', () => {
     // The note promising a comparison goes with it: the next scan has none until Rescan is pressed.
     await expect(page.locator('#rescanHint')).toBeHidden();
     await expect(page.locator('#historyList .history-entry')).toHaveCount(2);
+    // Dates are written one way: "28 Dec 2026, 10:47".
+    await expect(page.locator('#historyList .history-entry').first()).toContainText(/\d{1,2} [A-Z][a-z]{2} \d{4}, \d\d:\d\d/);
     await checkPage(page, 'rescan comparison');
     await page.locator('#clearHistoryBtn').click();
     await expect(page.locator('#scanHistoryCard')).toBeHidden();
+    // The card going away is the message; only a screen reader is told in words.
+    await expect(page.locator('#toastLive')).toHaveText('Scan history cleared');
+    await expect(page.locator('#toast')).toBeHidden();
     expect(await page.evaluate(() => JSON.stringify(localStorage))).not.toContain('jdSnippet');
   });
 });
