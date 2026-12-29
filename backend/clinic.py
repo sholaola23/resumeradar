@@ -331,6 +331,7 @@ _DATE = (r"(?:(?:(?:" + _DAY + r"[/. \-])?" + _MONTH + r"[/. \-])?(?:19|20)\d\d"
          r"|(?:19|20)\d\d[/.\-]" + _MONTH + r"(?:[/.\-]" + _DAY + r")?|(?:19|20)\d\d[/\-–]\d\d)")
 _DATES_RE = re.compile(_DATE + r"(?: ?[\-–|/] ?" + _DATE + ")*")
 _SCORES_RE = re.compile(r"\d{1,3}\.\d{1,2}(?: \d{1,3}\.\d{1,2})*")
+_EXAM_CODE_RE = re.compile(r"[A-Za-z]{2}-\d+")
 _KNOWN_TERMS = TECHNICAL_SKILLS | CERTIFICATIONS | {"ml"}   # ML is read as machine learning
 
 
@@ -389,9 +390,8 @@ def _phone_or_keep(match):
         return text
     if _is_dates_or_scores(text):   # phone numbers always have a longer group
         return text
-    code = re.match(r"\d+", text)   # "AZ-104 2021 - 2024"
-    if (code and _is_dates_or_scores(text[code.end():])
-            and match.string[max(match.start() - 3, 0):match.start() + code.end()].lower() in CERTIFICATIONS):
+    code = _EXAM_CODE_RE.match(match.string, max(match.start() - 3, 0))   # "AZ-104 2021 - 2024"
+    if code and code.group().lower() in CERTIFICATIONS and _is_dates_or_scores(re.sub(r"^\d+", "", text)):
         return text
     # Keep an opening bracket whose closing one is outside the match.
     if text.startswith("(") and text.count("(") > text.count(")"):
