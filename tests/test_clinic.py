@@ -481,6 +481,9 @@ class IdentifierTests(unittest.TestCase):
             rows = [term + after for term in terms] + [term.upper() + after for term in terms]
             rows += [f'{one}{after} | {two}{after}' for one, two in zip(terms, terms[1:])]
             alone = clinic.remove_identifiers('\n'.join(rows))
+            for row, cleaned in zip(rows, alone.split('\n')):
+                if 'entra id' not in row.lower():   # "ID" is a label itself
+                    self.assertEqual(cleaned, row)
             for label in ('Passport: British', 'Passport No: A1234567', 'NRIC: S1234567D', 'ID | Yes', 'ID card: yes',
                           'Passport Details:', 'Passport No |', 'IC |', 'NI number:'):
                 self.assertEqual(clinic.remove_identifiers(label + '\nSkills\n' + '\n'.join(rows)).split('\nSkills\n')[1],

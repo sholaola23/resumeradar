@@ -389,6 +389,10 @@ def _phone_or_keep(match):
         return text
     if _is_dates_or_scores(text):   # phone numbers always have a longer group
         return text
+    code = re.match(r"\d+", text)   # "AZ-104 2021 - 2024"
+    if (code and _is_dates_or_scores(text[code.end():])
+            and match.string[max(match.start() - 3, 0):match.start() + code.end()].lower() in CERTIFICATIONS):
+        return text
     # Keep an opening bracket whose closing one is outside the match.
     if text.startswith("(") and text.count("(") > text.count(")"):
         return "(" + REMOVED
