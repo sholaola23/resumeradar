@@ -270,7 +270,7 @@ class LongCVTests(Base):
     def test_a_part_left_with_nothing_is_named(self):
         result = self.scan({**SCAN, 'quick_wins': ['Add Tableau.'], 'summary': 'Tableau is missing.'})
         self.assertEqual(result['quick_wins'], [])
-        self.assertIn('the part it had not read: improvements to start with.', result['partial_note'])
+        self.assertIn('the part it had not read: quick wins.', result['partial_note'])
         self.assertNotIn('We left', self.scan(SCAN)['partial_note'])
 
     def test_a_mixed_up_field_name_is_read_before_the_check(self):

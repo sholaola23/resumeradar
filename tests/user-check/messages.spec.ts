@@ -661,7 +661,7 @@ test.describe('"This job" is the job on screen', () => {
   }
 
   // A scan that came back but could not be drawn. Its letter must not wait for the next report.
-  for (const odd of [{ strengths: 'Good' }, { quick_wins: [null] }, { cover_letter_points: 'x' }]) {
+  for (const odd of [{ strengths: 'Good' }, { quick_wins: [7] }, { cover_letter_points: 'x' }]) {
     test(`a report that stops drawing at ${Object.keys(odd)[0]} leaves no letter behind, then or on the next scan`, async ({ page, guard }) => {
       guard.allowConsole.push(/Scan error/);
       const other = `Robin Other\nrobin.other@example.com\n${fixtures.cv_text}`;
