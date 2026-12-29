@@ -143,19 +143,30 @@ def _has_extras(value, spec):
     return False
 
 
-def _clean(value, spec, exact=False):
-    """(value in the shape of spec, or None if it can't be; nothing was lost)."""
+def _clean(value, spec, exact=False, also=None, path="", problems=None):
+    """(value in the shape of spec, or None if it can't be; nothing was lost).
+
+    also and problems are as in read_json. path is the field's place in the
+    schema, so it is made of our names only."""
+    also = also or {}
+    problems = [] if problems is None else problems
     if isinstance(spec, list):
         if not isinstance(value, list):
+            problems.append(f"{path} is not a list")
             return None, False
-        cleaned = [_clean(item, spec[0], exact) for item in value]
+        cleaned = [_clean(item, spec[0], exact, also, path, problems) for item in value]
         return [item for item, _ in cleaned if item is not None], all(ok for _, ok in cleaned)
     if isinstance(spec, dict):
         if not isinstance(value, dict):
+            problems.append(f"{path} entry is not an object")
             return None, False
         out, whole = {}, not (exact and _has_extras(value, spec))
         for key, part in spec.items():
-            cleaned, ok = _clean(value.get(key), part, exact)
+            name = key
+            if key not in value and also.get(key) in value:
+                name = also[key]
+                problems.append(f"{path}.{key} sent as {name}")
+            cleaned, ok = _clean(value.get(name), part, exact, also, f"{path}.{key}", problems)
             whole = whole and ok
             if cleaned is None:
                 if part == REQUIRED:
@@ -166,15 +177,17 @@ def _clean(value, spec, exact=False):
     if value is None and spec == OPTIONAL:
         return "", True
     if not isinstance(value, str):
+        problems.append(f"{path} is {'absent' if value is None else 'not text'}")
         return None, False
     # Half of an emoji pair can't be sent or signed, so it is dropped.
     text = _CONTROL.sub("", value).encode("utf-8", "ignore").decode("utf-8").strip()
     if _looks_like_code(text) or (not text and spec == REQUIRED):
+        problems.append(f"{path} {'looks like code' if text else 'is empty'}")
         return None, False
     return text, True
 
 
-def read_json(message, schema, exact=False):
+def read_json(message, schema, exact=False, also=None, problems=None):
     """Read a JSON reply.
 
     schema maps each field to REQUIRED, OPTIONAL, [spec] or {name: spec}.
@@ -183,12 +196,17 @@ def read_json(message, schema, exact=False):
     the fields that were absent, wrong or cut short, even if part was kept.
     With exact, a filled-in field we did not ask for also counts as lost, and
     one beside the schema's own fields is reported as OTHER.
+    also maps a field inside an entry to a second name to look under when
+    the entry doesn't have it.
+    problems, a list, is filled with what was wrong with which field. It holds
+    only names from schema and also, never the reply's text, so it can be logged.
     """
     parsed, unfinished = _parse(_reply_text(message))
     parsed = parsed or {}
     data, missing = {}, []
     for field, spec in schema.items():
-        data[field], whole = _clean(parsed.get(field), spec, exact) if field in parsed else (None, False)
+        data[field], whole = (_clean(parsed[field], spec, exact, also, field, problems)
+                              if field in parsed else (None, False))
         if not whole or field == unfinished:
             missing.append(field)
     broke_off = unfinished not in (None, "", *schema) or (unfinished == "" and not missing)

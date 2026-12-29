@@ -479,6 +479,7 @@ test.describe('Broken AI replies', () => {
       ['strengths', 'Good with data', 'strengths'],
       ['keyword_suggestions', [null], 'how to add keywords'],
       ['cover_letter_points', 'Knows SQL', 'cover letter points'],
+      ['rewrite_suggestions', [...scan.rewrite_suggestions, { section: 'Skills' }], 'some of the section rewrites'],
       ['quick_wins', [null], 'quick wins'],
     ] as const) {
       await page.request.post('/__user-check/reset');
@@ -491,6 +492,17 @@ test.describe('Broken AI replies', () => {
       await expect(page.locator('#aiSuggestions')).toContainText('Add a real figure to each bullet');
       await expect(page.locator('#coverLetterAiNote')).toBeHidden();
     }
+  });
+
+  test("a section rewrite sent under the other list's field names is shown", async ({ page }) => {
+    const odd = { section: 'Skills', issue: 'A long list of tools', suggestion: 'Put the tools this job names first' };
+    await reply(page, JSON.stringify({ ...scan, rewrite_suggestions: [...scan.rewrite_suggestions, odd] }));
+    await scanPasted(page);
+    await wholeReport(page);
+    await expect(page.locator('#aiSuggestions')).toContainText(scan.rewrite_suggestions[0].suggested_approach);
+    await expect(page.locator('#aiSuggestions')).toContainText(odd.issue);
+    await expect(page.locator('#aiSuggestions')).toContainText(odd.suggestion);
+    await expect(page.locator('#aiRestNote')).not.toContainText('did not come through');
   });
 
   test('a cut-off reply keeps the finished advice and says what is missing', async ({ page }) => {
@@ -1335,7 +1347,7 @@ test.describe('Clinic mode', () => {
     await cutOff(fixtures.fake_ai.scan, 'Mention stakeholders');
     await page.locator('#scanBtn').click();
     await expect(page.locator('#winsList')).toHaveText('Add Tableau if you have used it');
-    await expect(page.locator('#aiNote')).toContainText('did not come through: quick wins.');
+    await expect(page.locator('#aiNote')).toContainText('did not come through: some of the quick wins.');
     await cutOff(fixtures.fake_ai.clinic_rewrite, 'Wrote SQL');
     await page.locator('#rewriteBtn').click();
     await expect(page.locator('#rewrite')).toContainText('Built Power BI dashboards');
