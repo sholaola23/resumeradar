@@ -1244,6 +1244,90 @@ test.describe('Report: download and email', () => {
     await expect(page.locator('#toastMessage')).toHaveText(`Report sent to other.${address}!`, { timeout: 20_000 });
   });
 
+  // The first link's answer is lost, then a second try gets no answer at all, from the status check either.
+  for (const [when, early] of [['after the connection is back', false], ['before the page has checked again', true]] as const) {
+    test(`a second try while offline does not stop the first link from working, confirmed ${when}`, async ({ page, guard }) => {
+      guard.allowConsole.push(/status of 500|ERR_INTERNET_DISCONNECTED/);
+      const address = `offline.${early}.${test.info().project.name}@example.com`;
+      await scanPasted(page);
+      await page.request.post('/__user-check/resend/lost');
+      await askForReport(page, address);
+      await expect(page.locator('#emailSendError')).toHaveText(NOT_CONFIRMED);
+      await page.request.post('/__user-check/resend/ok');
+      const down = /\/api\/email-report/;
+      let [tries, offline] = [0, true];
+      await page.route(down, (route) => {
+        if (/email-report$/.test(route.request().url())) tries += 1;
+        return offline ? route.abort('internetdisconnected') : route.fallback();
+      });
+      await page.locator('#sendEmailBtn').click();
+      await expect.poll(() => tries).toBe(1);
+      await expect(page.locator('#sendEmailBtn')).toBeEnabled();
+      if (early) await pressConfirm(page, address);
+      const checked = page.waitForResponse(/email-report\/status$/);
+      offline = false;
+      if (!early) {
+        await checked;
+        await pressConfirm(page, address);
+      }
+      await expect(page.locator('#toastMessage')).toHaveText(`Report sent to ${address}!`, { timeout: 20_000 });
+      await page.waitForTimeout(6000); // past the next check
+      expect((await outboxFor(page, address)).map((m) => m.attachments.length)).toEqual([0, 1]);
+    });
+  }
+
+  test('lost links for two scans both still work', async ({ page, guard }) => {
+    guard.allowConsole.push(/status of 500/);
+    const address = `two.${test.info().project.name}@example.com`;
+    await scanPasted(page);
+    await page.request.post('/__user-check/resend/lost');
+    await askForReport(page, address);
+    await expect(page.locator('#emailSendError')).toHaveText(NOT_CONFIRMED);
+    await page.locator('#cancelModal').click();
+    await page.locator('#rescanUpdatedBtn').click();
+    await page.locator('#demoScanBtn').click();
+    await expect(page.locator('#exampleNote')).toBeVisible();
+    await page.locator('#emailReportBtn').click();
+    await page.getByRole('button', { name: 'Email the newest instead' }).click();
+    await page.locator('#emailInput').fill(`other.${address}`);
+    await page.locator('#sendEmailBtn').click();
+    await expect(page.locator('#emailSendError')).toBeVisible();
+    await expect(page.locator('#emailSendError')).toHaveText(NOT_CONFIRMED);
+    await page.request.post('/__user-check/resend/ok');
+    await page.locator('#cancelModal').click();
+    await confirmNewest(page, address);
+    await expect(page.locator('#toastMessage')).toHaveText(`The report from your earlier scan was sent to ${address}.`, { timeout: 20_000 });
+    await confirmNewest(page, `other.${address}`);
+    await expect(page.locator('#toastMessage')).toHaveText(`Report sent to other.${address}!`, { timeout: 20_000 });
+  });
+
+  // A tall phone has room for both, so check the short ones too.
+  test('a message that stays is moved clear of the box when the box opens after it', async ({ page, guard }) => {
+    guard.allowConsole.push(/status of 500/);
+    const address = `under.${test.info().project.name}@example.com`;
+    await scanPasted(page);
+    await askAndWait(page, address);
+    await page.locator('#closeModal').click();
+    await page.locator('#rescanUpdatedBtn').click();
+    await page.locator('#demoScanBtn').click();
+    await expect(page.locator('#exampleNote')).toBeVisible();
+    await page.request.post('/__user-check/resend/down');
+    await confirmNewest(page, address);
+    await expect(page.locator('#toastClose')).toBeVisible({ timeout: 20_000 });
+    for (const size of [{ width: 320, height: 568 }, { width: 375, height: 553 }, page.viewportSize()!]) {
+      await page.setViewportSize(size);
+      await page.locator('#emailReportBtn').click();
+      await expect(page.locator('#emailInput')).toBeFocused();
+      const covered = await page.evaluate(() => ['emailInput', 'cancelModal', 'sendEmailBtn', 'closeModal', 'toastClose'].filter((id) => {
+        const el = document.getElementById(id)!;
+        const r = el.getBoundingClientRect();
+        return ![r.top + 2, r.bottom - 2].every((y) => el.contains(document.elementFromPoint(r.x + r.width / 2, y)));
+      }));
+      expect(covered, `covered at ${size.width} x ${size.height}`).toEqual([]);
+      await page.locator('#cancelModal').click();
+    }
+  });
+
   test('the form for the newest report never opens with an earlier error', async ({ page, guard }) => {
     guard.allowConsole.push(/status of 500/);
     const address = `stale.${test.info().project.name}@example.com`;

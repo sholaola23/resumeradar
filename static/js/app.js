@@ -960,6 +960,7 @@ Nice to Have
         modalReturnFocus = document.activeElement;
         emailModal.style.display = 'flex';
         fitModalToViewport();
+        clearToast();
         if (reportsGoingOut) {
             // A blank form here could send the same report a second time.
             showEmailStep('wait');
@@ -971,7 +972,7 @@ Nice to Have
             emailInput.focus();
             return;
         }
-        const wait = emailConfirmWait || unconfirmedWait;
+        const wait = emailConfirmWait || unconfirmedWaits[unconfirmedWaits.length - 1];
         if (wait) {
             // Still waiting for a click on the confirm link: show that, not a blank form.
             showWait(wait, wait.scan !== lastScanData);
@@ -982,6 +983,19 @@ Nice to Have
         clearEmailError();
         emailSendError.hidden = true;
         emailInput.focus();
+    }
+
+    // A message that stays may already be up, over this box's buttons. Move it to the top, and
+    // start the box below it if the two would still overlap.
+    function clearToast() {
+        const toast = document.getElementById('toast');
+        if (toast.style.display !== 'flex' || toastClose.hidden) return;
+        toast.classList.add('toast-top');
+        const message = toast.getBoundingClientRect();
+        const box = emailModal.querySelector('.modal').getBoundingClientRect();
+        if (message.bottom > box.top && message.left < box.right && message.right > box.left) {
+            emailModal.style.setProperty('--toast-room', `${message.bottom - emailModal.getBoundingClientRect().top}px`);
+        }
     }
 
     function showEmailStep(step) {
@@ -1157,6 +1171,7 @@ Nice to Have
         emailModal.style.display = 'none';
         emailModal.style.removeProperty('--modal-top');
         emailModal.style.removeProperty('--modal-height');
+        emailModal.style.removeProperty('--toast-room');
         if (modalReturnFocus && document.contains(modalReturnFocus)) modalReturnFocus.focus();
         modalReturnFocus = null;
     }
@@ -1168,8 +1183,8 @@ Nice to Have
     // Every 5 seconds for the first 5 minutes, then every 15, then every 60
     // if the server says to slow down: well inside the status route's limit.
     const CONFIRM_WAIT_MS = 60 * 60 * 1000; // the link's own lifetime
-    let emailConfirmWait = null; // { email, scan, timer, until, started, busy, slow, unconfirmed }
-    let unconfirmedWait = null; // the same, for a link that may not have gone out
+    let emailConfirmWait = null; // { email, scan, timer, until, started, busy, slow, unconfirmed, linkOnly }
+    const unconfirmedWaits = []; // the same, for links that may not have gone out: one per scan, newest last
     let shownWait = null; // the one the box shows
     let reportsGoingOut = 0; // confirmed, and the email is being sent
 
@@ -1182,7 +1197,7 @@ Nice to Have
         if (!wait) return;
         clearTimeout(wait.timer);
         if (wait === emailConfirmWait) emailConfirmWait = null;
-        if (wait === unconfirmedWait) unconfirmedWait = null;
+        if (unconfirmedWaits.includes(wait)) unconfirmedWaits.splice(unconfirmedWaits.indexOf(wait), 1);
     }
 
     // earlier: asked for from a scan that is no longer the newest.
@@ -1200,32 +1215,35 @@ Nice to Have
 
     function newWait(email, scan, unconfirmed) {
         const now = Date.now();
-        return { email, scan, timer: null, until: now + CONFIRM_WAIT_MS, started: now, busy: false, slow: false, unconfirmed };
+        return { email, scan, timer: null, until: now + CONFIRM_WAIT_MS, started: now, busy: false, slow: false, unconfirmed, linkOnly: !unconfirmed };
     }
 
     // The link went out. This request replaces any other.
     function startConfirmWait(email, scan) {
         stopWait(emailConfirmWait);
-        stopWait(unconfirmedWait);
+        [...unconfirmedWaits].forEach(stopWait);
         emailConfirmWait = newWait(email, scan, false);
         showWait(emailConfirmWait);
         scheduleConfirmCheck(emailConfirmWait);
     }
 
     // We don't know if the link went out. The form stays up with its message, and if
-    // the link did arrive and is pressed, the report still follows. A request from an
-    // earlier scan, whose link did go out, carries on beside it.
-    function startUnconfirmedWait(email, scan) {
-        stopWait(unconfirmedWait);
-        unconfirmedWait = newWait(email, scan, true);
-        scheduleConfirmCheck(unconfirmedWait);
+    // the link did arrive and is pressed, the report still follows. Requests from
+    // earlier scans carry on beside it.
+    // linkOnly: the lost email can only have been the link, not the report itself.
+    function startUnconfirmedWait(email, scan, linkOnly) {
+        stopWait(unconfirmedWaits.find(wait => wait.scan === scan));
+        const wait = newWait(email, scan, true);
+        wait.linkOnly = linkOnly;
+        unconfirmedWaits.push(wait);
+        scheduleConfirmCheck(wait);
     }
 
     // Ends the newest report's, and returns it. An earlier scan's is for another report,
     // and is still wanted.
     function stopUnconfirmedWait() {
-        const wait = unconfirmedWait;
-        if (!wait || wait.scan !== lastScanData) return null;
+        const wait = unconfirmedWaits.find(each => each.scan === lastScanData);
+        if (!wait) return null;
         stopWait(wait);
         return wait;
     }
@@ -1235,6 +1253,7 @@ Nice to Have
     }
 
     // Has this address confirmed it wants this scan's report? null if we couldn't find out.
+    // reportSent: this scan's report has been emailed, or may have been.
     async function askConfirmed(email, scan) {
         try {
             const response = await fetch('/api/email-report/status', {
@@ -1242,13 +1261,14 @@ Nice to Have
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ email, scan_data: ResumeRadarScan.reportPayload(scan) }),
             });
-            return { confirmed: response.ok ? (await response.json()).confirmed === true : null, slow: response.status === 429 };
+            const result = response.ok ? await response.json() : null;
+            return { confirmed: result && result.confirmed === true, reportSent: Boolean(result && result.report_sent), slow: response.status === 429 };
         } catch (err) {
-            return { confirmed: null, slow: false }; // network blip
+            return { confirmed: null, reportSent: false, slow: false }; // network blip
         }
     }
 
-    const isWaiting = (wait) => wait === emailConfirmWait || wait === unconfirmedWait;
+    const isWaiting = (wait) => wait === emailConfirmWait || unconfirmedWaits.includes(wait);
     async function checkConfirmed(wait) {
         if (!isWaiting(wait) || wait.busy) return;
         // A new scan doesn't end the wait: the report that was asked for is still sent.
@@ -1258,12 +1278,25 @@ Nice to Have
             return;
         }
         wait.busy = true;
-        const { confirmed, slow } = await askConfirmed(wait.email, wait.scan);
+        const { confirmed, reportSent, slow } = await askConfirmed(wait.email, wait.scan);
         wait.slow = slow;
         wait.busy = false;
         if (!isWaiting(wait)) return;
+        // The server emails a report only to a confirmed address, so whatever was lost was the link.
+        if (confirmed === false) wait.linkOnly = true;
         if (confirmed) {
             stopWait(wait);
+            if (!wait.linkOnly && reportSent) {
+                // The lost email may have been the report: don't send it twice.
+                const shown = emailModal.style.display === 'flex' && wait === shownWait && !emailWaitStep.hidden;
+                if (wait.scan !== lastScanData) {
+                    if (shown) closeModal();
+                    showToast(EARLIER_UNCONFIRMED, 'keep');
+                } else if (shown) {
+                    showSendError(wait.email, EMAIL_UNCONFIRMED);
+                }
+                return;
+            }
             if (wait.unconfirmed && wait.scan === lastScanData && emailModal.style.display === 'flex') showEmailStep('wait');
             emailWaitText.textContent = `Address confirmed. Sending your report to ${wait.email}...`;
             // Too late to cancel or change the address, so don't offer it.
@@ -1271,10 +1304,12 @@ Nice to Have
             emailWaitActions.hidden = true;
             reportsGoingOut += 1;
             try {
-                await sendReportEmail(wait.email, wait.scan, false);
+                await sendReportEmail(wait.email, wait.scan, true);
             } finally {
                 reportsGoingOut -= 1;
             }
+            // The box was showing another request: put that back.
+            if (!reportsGoingOut && !emailWaitStep.hidden && isWaiting(shownWait)) showWait(shownWait, shownWait.scan !== lastScanData);
         } else {
             scheduleConfirmCheck(wait);
         }
@@ -1283,7 +1318,7 @@ Nice to Have
     // Coming back from the inbox: check straight away rather than on the next tick.
     function checkConfirmedNow() {
         if (document.visibilityState !== 'visible') return;
-        [emailConfirmWait, unconfirmedWait].forEach(wait => {
+        [emailConfirmWait, ...unconfirmedWaits].forEach(wait => {
             if (!wait || wait.busy) return;
             clearTimeout(wait.timer);
             checkConfirmed(wait);
@@ -1292,9 +1327,11 @@ Nice to Have
     document.addEventListener('visibilitychange', checkConfirmedNow);
     window.addEventListener('focus', checkConfirmedNow);
 
+    const EMAIL_UNCONFIRMED = "We couldn't confirm the email was sent. Check your inbox and spam folder before trying again.";
+    const EARLIER_UNCONFIRMED = 'We could not confirm that the report from your earlier scan was sent. Check your inbox before running that scan again.';
     // Returns true when the email surely wasn't sent.
-    // firstEmail: this one can only be the confirm link, because the address isn't confirmed.
-    async function sendReportEmail(email, scan, firstEmail) {
+    // confirmed: what askConfirmed said just before. If false, this email can only be the confirm link.
+    async function sendReportEmail(email, scan, confirmed) {
         const response = await fetch('/api/email-report', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
@@ -1322,7 +1359,7 @@ Nice to Have
         // No answer, or one that isn't ours (a gateway's error page): it may have gone.
         const unconfirmed = result.unconfirmed || (!result.error && (!response || response.ok || response.status >= 500));
         const message = result.error || (unconfirmed
-            ? "We couldn't confirm the email was sent. Check your inbox and spam folder before trying again."
+            ? EMAIL_UNCONFIRMED
             : "The email wasn't sent. Please try again in a few minutes, or download your report instead.");
         // If the API isn't configured, fall back to mailto
         if (message.includes('not configured')) {
@@ -1342,13 +1379,13 @@ Nice to Have
                 if (emailModal.style.display === 'flex') closeModal();
                 showEmailStep('form');
             }
-            showToast(unconfirmed ? 'We could not confirm that the report from your earlier scan was sent. Check your inbox before running that scan again.'
+            showToast(unconfirmed ? EARLIER_UNCONFIRMED
                 : `The report from your earlier scan was not sent. ${response.status < 500 && result.error ? result.error : 'To get it, run that scan again.'}`, 'keep');
         } else {
             showSendError(email, message);
         }
-        // Never after a lost report: the next check would find the address confirmed and send it twice.
-        if (unconfirmed && firstEmail && emailInput.value.trim() === email) startUnconfirmedWait(email, scan);
+        // Not after a lost report: that may have gone, and the message says to check the inbox.
+        if (unconfirmed && confirmed !== true && emailInput.value.trim() === email) startUnconfirmedWait(email, scan, confirmed === false);
         return !unconfirmed;
     }
 
@@ -1376,9 +1413,9 @@ Nice to Have
         try {
             const scan = lastScanData;
             const { confirmed } = await askConfirmed(email, scan);
-            const refused = await sendReportEmail(email, scan, confirmed === false);
+            const refused = await sendReportEmail(email, scan, confirmed);
             // Nothing went out this time, but the last try's link may still arrive.
-            if (refused && paused && confirmed !== true && emailInput.value.trim() === paused.email) startUnconfirmedWait(paused.email, scan);
+            if (refused && paused && confirmed !== true && emailInput.value.trim() === paused.email) startUnconfirmedWait(paused.email, scan, paused.linkOnly);
         } finally {
             sendText.style.display = 'inline';
             sendLoading.style.display = 'none';

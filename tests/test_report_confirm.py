@@ -94,7 +94,7 @@ class ReportConfirmTest(unittest.TestCase):
         done = self.client.post('/confirm-email', data={'t': token})
         self.assertEqual(done.status_code, 200)
         self.assertIn(b'Address confirmed', done.data)
-        self.assertEqual(self.status().get_json(), {'confirmed': True})
+        self.assertEqual(self.status().get_json(), {'confirmed': True, 'report_sent': False})
 
     def test_head_and_options_do_not_confirm(self):
         self.ask()
@@ -136,7 +136,7 @@ class ReportConfirmTest(unittest.TestCase):
     def test_confirmation_covers_only_that_address_and_scan(self):
         self.ask()
         click_confirm(self.client, self.send.call_args[0][0])
-        self.assertEqual(self.status('ME@Example.com').get_json(), {'confirmed': True})
+        self.assertEqual(self.status('ME@Example.com').get_json(), {'confirmed': True, 'report_sent': False})
         self.assertEqual(self.status('other@example.com').get_json(), {'confirmed': False})
         self.assertEqual(self.status(scan=self.rescan(60)).get_json(), {'confirmed': False})
         self.send.reset_mock()
@@ -293,7 +293,19 @@ class ReportConfirmTest(unittest.TestCase):
         self.ask()
         click_confirm(self.client, self.send.call_args[0][0])
         with patch.object(app_module, 'generate_pdf_report', side_effect=RuntimeError('no pdf')):
-            self.assertEqual(self.ask().get_json(), {'error': app_module.EMAIL_NOT_SENT_MESSAGE})
+            # More tries than the cap of three: none was sent, so none counts.
+            for _ in range(4):
+                self.assertEqual(self.ask().get_json(), {'error': app_module.EMAIL_NOT_SENT_MESSAGE})
+            self.assertEqual(self.status().get_json(), {'confirmed': True, 'report_sent': False})
+        self.assertEqual([self.ask().status_code for _ in range(4)], [200, 200, 200, 429])
+
+    def test_status_says_when_the_report_may_have_gone(self):
+        self.ask()
+        click_confirm(self.client, self.send.call_args[0][0])
+        self.send.side_effect = ConnectionResetError('answer lost')
+        self.assertEqual(self.ask().get_json()['error'], app_module.EMAIL_NOT_CONFIRMED_MESSAGE)
+        self.assertEqual(self.status().get_json(), {'confirmed': True, 'report_sent': True})
+        self.assertEqual(self.status('other@example.com').get_json(), {'confirmed': False})
 
     # --- fail closed -------------------------------------------------------
 

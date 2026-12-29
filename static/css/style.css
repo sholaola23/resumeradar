@@ -691,6 +691,8 @@ ol.top-missing-list > .top-missing-item::before { content: counter(fix); positio
     align-items: flex-start;
     justify-content: center;
     padding: var(--space-12);
+    /* app.js sets this when a message is already at the top as the box opens. */
+    border-top: var(--toast-room, 0) solid transparent;
     overflow-y: auto;
     background: var(--scrim);
 }

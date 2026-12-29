@@ -1115,6 +1115,16 @@ def _give_back_email_slot(key):
         print(f"Report send counter unavailable: {type(e).__name__}")
 
 
+def _email_slots_used(key):
+    if not _redis_client:
+        raise _EmailCountersUnavailable()
+    try:
+        return int(_redis_client.get(key) or 0)
+    except Exception as e:
+        print(f"Report send counter unavailable: {type(e).__name__}")
+        raise _EmailCountersUnavailable() from None
+
+
 def _is_confirmed(scan_id, address_id):
     if not _redis_client:
         raise _EmailCountersUnavailable()
@@ -1242,6 +1252,7 @@ def email_report():
     Returns:
         JSON success/error response.
     """
+    slot_taken = None  # the count this report is held against, given back if nothing goes
     try:
         data = request.get_json(silent=True)
         if not isinstance(data, dict):
@@ -1268,12 +1279,12 @@ def email_report():
             return jsonify({"error": "Email service is not configured yet. Please download or copy your report instead."}), 503
 
         scan_id = report_signing.signature_id(scan_data)
-        report_sends_key = _report_sends_key(scan_id)
         try:
             confirmed = _is_confirmed(scan_id, report_signing.email_id(email))
             if not confirmed:
                 return _send_confirm_email(email, scan_data, resend_key)
-            if not _take_email_slot(report_sends_key, _REPORT_SENDS_PER_SCAN, report_signing.MAX_AGE_SECONDS):
+            slot_taken = _report_sends_key(scan_id)
+            if not _take_email_slot(slot_taken, _REPORT_SENDS_PER_SCAN, report_signing.MAX_AGE_SECONDS):
                 return jsonify({"error": "This report has already been emailed a few times. Please download it instead."}), 429
         except _EmailCountersUnavailable:
             return jsonify({"error": EMAIL_UNAVAILABLE_MESSAGE}), 503
@@ -1370,13 +1381,7 @@ def email_report():
             ],
         }
 
-        try:
-            _send_email(params)
-        except _EmailNotConfirmed:
-            raise  # it may have gone, so it counts
-        except Exception:
-            _give_back_email_slot(report_sends_key)
-            raise
+        _send_email(params)
 
         return jsonify({
             "success": True,
@@ -1384,8 +1389,12 @@ def email_report():
         })
 
     except _EmailNotConfirmed:
+        # It may have gone, so it counts.
         return jsonify({"error": EMAIL_NOT_CONFIRMED_MESSAGE, "unconfirmed": True}), 500
     except Exception as e:
+        # Nothing went, whether building the report or sending it failed.
+        if slot_taken:
+            _give_back_email_slot(slot_taken)
         print(f"Email sending error: {log_safe.describe(e)}")
         return jsonify({"error": EMAIL_NOT_SENT_MESSAGE}), 500
 
@@ -1405,10 +1414,13 @@ def email_report_status():
     if report_signing.verify(scan_data) is None:
         return jsonify({"error": REPORT_EXPIRED_MESSAGE}), 403
     try:
-        confirmed = _is_confirmed(report_signing.signature_id(scan_data), report_signing.email_id(email))
+        scan_id = report_signing.signature_id(scan_data)
+        if not _is_confirmed(scan_id, report_signing.email_id(email)):
+            return jsonify({"confirmed": False})
+        # So a page that lost an answer can tell whether the report itself may have gone.
+        return jsonify({"confirmed": True, "report_sent": _email_slots_used(_report_sends_key(scan_id)) > 0})
     except _EmailCountersUnavailable:
         return jsonify({"error": EMAIL_UNAVAILABLE_MESSAGE}), 503
-    return jsonify({"confirmed": confirmed})
 
 
 @app.route('/confirm-email', methods=['GET', 'POST'])

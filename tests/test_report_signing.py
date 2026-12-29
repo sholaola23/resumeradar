@@ -43,6 +43,9 @@ class FakeRedis:
     def exists(self, key):
         return int(key in self.values)
 
+    def get(self, key):
+        return self.counts.get(key, self.values.get(key))
+
     def set(self, key, value, ex=None, nx=False):
         if nx and key.startswith('resumeradar:report_confirmed:'):
             if key in self.values:
