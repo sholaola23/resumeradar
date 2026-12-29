@@ -88,7 +88,7 @@ class DegreeLevels(unittest.TestCase):
                         'Bachelor of Science or Master of Science', 'BS, MS, or PhD in Biology', 'Degree in Biology (BSc, MSc, PhD)',
                         "Bachelor's (BSc) or Master's (MSc) degree", "Bachelor's degree or equivalent, or a Master's degree",
                         'BSc 2:1 or MSc', "Bachelor's degree\nor Master's degree", "Bachelor's degree in Biology\nor Master's degree",
-                        'one of: BSc, MSc, PhD', 'a BSc or higher (MSc, PhD)', 'a BSc, HND or MSc', 'degree level (BSc, BA, MSc)',
+                        'one of: BSc, MSc, PhD', 'a BSc or higher (MSc, PhD)', 'a BSc, HND or MSc', 'degree level (BSc, BA, MSc)', 'an undergraduate or postgraduate degree (MSc or PhD)',
                         "a Bachelor's degree required, or Master's degree", 'a BSc in Biology / MSc in Biology',
                         "a Bachelor's degree + 5 years experience or Master's + 3 years"):
             with self.subTest(wording=wording):
@@ -99,6 +99,9 @@ class DegreeLevels(unittest.TestCase):
         for wording, missing in (("a Bachelor's degree (Master's a plus)", {'master'}), ('a BSc and an MSc', {'msc'}),
                                  ('a BSc or equivalent, MSc desirable', {'msc'}), ("a bachelor's or above. PhD needed", {'phd'}),
                                  ("a Bachelor's degree (Master's or PhD preferred)", {'master', 'phd'}),
+                                 ('an advanced degree (MSc or PhD) in Biology', {'msc', 'phd'}), ('a higher degree (MSc or PhD)', {'msc', 'phd'}),
+                                 ("a graduate degree (Master's or PhD)", {'master', 'phd'}),
+                                 ("a postgraduate degree (Master's or PhD)", {'master', 'phd'}),
                                  ('BSc/BA, MSc required', {'msc'}), ('BSc or HND, MSc desirable', {'msc'}), ('BSc or MSc (PhD preferred)', {'phd'}),
                                  ("Bachelor's or Master's degree (PhD preferred)", {'phd'}), ('BSc or equivalent (MSc preferred)', {'msc'}),
                                  ('BSc or above (MSc preferred)', {'msc'})):
@@ -116,6 +119,60 @@ class DegreeLevels(unittest.TestCase):
             with self.subTest(held=held):
                 cv = f'Education\n{held}, University of Leeds, 2021\nMSc Biology, University of Leeds, 2019\nSkills: SQL, Python'
                 self.assertEqual(terms(score(cv, ad_for('a PhD')), 'missing_keywords'), set())
+
+    MASTERS = ('MFA', 'MFA Fine Art', 'MPA', 'MPP', 'MCA', 'MSN', 'MHA', 'LLM', 'LLM Commercial Law', 'MA', 'MA Fine Art', 'MA Nutrition',
+               'MA Social Work', 'MA - Journalism', 'MS Physics', 'MS Nutrition', 'MSc Physics', 'MCom', 'MDes', 'MPH', 'MEng Civil',
+               'Master of Public Administration (MPA)', 'PGDM')
+    DOCTORATES = ('DBA', 'EdD', 'Doctor of Education', 'DPhil', 'Ph.D.', 'PsyD')
+    LAYOUTS = (
+        'Education\n{}, University of Leeds, 2021\nBSc Biology, University of Leeds, 2018',
+        'Education\n{}\nUniversity of Leeds, 2021\nBSc Biology\nUniversity of Leeds, 2018',
+        'Education\nUniversity of Leeds\n{}, 2021\nUniversity of Leeds\nBSc Biology, 2018',
+        'Education\n{}, 2021\nBSc Biology, 2018',
+        'EDUCATION\n{} | University of Leeds | 2021\nBSc Biology | University of Leeds | 2018',
+        'Education and Training\n{}, University of Leeds, 2021\nBSc Biology, University of Leeds, 2018',
+        'Education\n2021 {}, University of Leeds\n2018 BSc Biology, University of Leeds',
+        'Education\n2019 - 2021  {}, University of Leeds\n2015 - 2018  BSc Biology',
+        'Education\nSep 2019 – Jul 2021: {}, University of Leeds\nBSc Biology',
+        'Education\nUniversity of Leeds, {}, 2021\nUniversity of Leeds, BSc Biology, 2018',
+        'Qualifications\nUniversity of Leeds – {} (2021)\nUniversity of Leeds – BSc Biology (2018)',
+        'Education\n• {}, University of Leeds (2021)\n• BSc Biology, University of Leeds (2018)',
+        'Education\n2021 | University of Leeds | {}\n2018 | University of Leeds | BSc Biology',
+        'Education: {}, 2021; BSc Biology, 2018',
+        'Education & Qualifications:\n{}\nBSc Biology',
+        '{}, University of Leeds, 2021\nBSc Biology, 2018')
+
+    def test_every_higher_degree_in_every_ordinary_layout(self):
+        for level, held in ((ad_for("a master's degree"), self.MASTERS), (ad_for('a PhD'), self.DOCTORATES)):
+            for layout in self.LAYOUTS:
+                for degree in held:
+                    with self.subTest(layout=layout, degree=degree):
+                        cv = 'Alex Example\n' + layout.format(degree) + '\nSkills\nSQL, Python'
+                        self.assertEqual(terms(score(cv, level), 'missing_keywords'), set())
+
+    def test_letters_that_are_clearly_not_a_degree(self):
+        for rest in ('Skills\nPython, LLM, PyTorch', 'Experience\nBuilt LLM tools, MFA, SSO', 'Training\nMCA, DoLS, Leeds College',
+                     'Experience\nSmith College, MA Research Assistant', 'Skills\nMS Office, MS Excel', 'Experience\nDBA, Example Ltd',
+                     'LLM Engineer, University of Leeds', 'Boston University, MA  September 2015 - May 2019', 'Boston, MA',
+                     'Studying for an MFA', 'MFA (expected 2027)', 'Work Experience\nMPA project, 2020',
+                     'Skills: SQL, Python, LLM, PyTorch', 'Technical Skills: SQL, Python, MFA, SSO', 'Profile\nBuilt LLM tools',
+                     'Positions of Responsibility\nMFA rollout', 'IT Proficiency\nSQL, MS Visual Studio', 'Supervised MFA students',
+                     'Master of Science, MSc (expected 2027)', "Master's degree, MSc Physics (expected 2027)",
+                     'Harvard University – Cambridge, MA', 'Jackson State University, Jackson, MS Graduated 2019'):
+            with self.subTest(rest=rest):
+                cv = 'Education\nBSc Biology\n' + rest + '\nSkills\nSQL, Python'
+                self.assertEqual(terms(score(cv, ad_for("a master's degree")), 'missing_keywords'), {'master'})
+
+    def test_a_town_or_a_job_is_not_a_doctorate(self):
+        for cv in ('Alex Example\nBaltimore, MD 21201\nEducation\nBSc Biology', 'Alex Example | DBA\nEducation\nBSc Biology',
+                   'Education\nBSc Biology, Towson University, Towson, MD, 2019', 'DBA, Example Ltd\nEducation\nBSc Biology',
+                   'Education\nBSc Biology\nWork Experience (2015-2020)\nDBA, Example Ltd', 'Education\nBSc Biology\nExperience: 2015 to 2020\nDBA'):
+            with self.subTest(cv=cv):
+                self.assertEqual(terms(score(cv + '\nSkills\nSQL, Python', ad_for('a PhD')), 'missing_keywords'), {'phd'})
+
+    def test_letters_beside_another_degrees_university_are_not_certain(self):
+        cv = 'Education\nBSc Biology, University of Leeds\nMFA\nSSO'
+        self.assertEqual(engine.extract_keywords_from_text(cv)['education'], {'bsc'})
 
     def test_the_same_letters_elsewhere_are_not_a_degree(self):
         for text in ('Rolled out MFA and SSO at University of Leeds', 'DBA, University of Leeds, 2019', 'Built LLM tools at a University',
@@ -154,6 +211,8 @@ class DegreeLevels(unittest.TestCase):
                            ('BSc Biology 2015, MSc Physics (in progress)', {'bsc'}), ('Studying MSc, BSc completed 2019', {'bsc'}),
                            ('Studying for an MSc 2027, BSc Biology 2015 - 2019', {'bsc'}), ('Studying for a BSc, MSc', set()),
                            ('MSc Biology 2015, PhD Physics 2025, in progress', {'msc'}), ('Studying for an MBA, MSc Finance 2024 - present', set()),
+                           ('BSc Biology (2018), MSc Physics (expected 2027)', {'bsc'}), ('BSc Biology, MSc Physics (in progress)', {'bsc'}),
+                           ('MSc Physics (in progress), BSc Biology', {'bsc'}), ('BSc, MSc (in progress)', set()),
                            ('Studying for an MBA, MSc Finance expected 2026', set()), ('Studying for an MBA, MSc started 2024', set()),
                            ('MBA, March 2024, in progress', set()), ('PhD Physics, March 2023, due to finish 2027', set())):
             with self.subTest(text=text):
