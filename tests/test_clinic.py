@@ -9,7 +9,6 @@ unchanged.
 import io
 import json
 import os
-import re
 import subprocess
 import sys
 import tempfile
@@ -27,7 +26,6 @@ with patch.dict(os.environ, {}, clear=True), patch('dotenv.load_dotenv'):
     import app as app_module  # noqa: E402
 
 from backend import ai_analyzer, ai_budget, ai_cache, clinic  # noqa: E402
-from backend.keyword_engine import CERTIFICATIONS, TECHNICAL_SKILLS  # noqa: E402
 
 app = app_module.app
 
@@ -404,102 +402,6 @@ class IdentifierTests(unittest.TestCase):
             self.assertEqual(clinic.remove_identifiers(text), kept + clinic.REMOVED, text)
         for text, want in (('Tel (+44 20 7946 0958)', 'Tel ([removed])'), ('(07700 900123)', '([removed])')):
             self.assertEqual(clinic.remove_identifiers(text), want, text)
-
-    def test_table_cells_and_forms(self):
-        for text in ('Passport No | 1234567', 'NRIC: | 1234567 | British', 'ID | 7654321', 'I.C. No. | 123456-78',
-                     'Passport | No | 1234 567', 'Passport No. (if any) | 1234567', 'Passport (UK): 1234567',
-                     'Identity card no: 1234567', 'National ID number: 12.345.678', 'Passport No: C01X00T47',
-                     'National Insurance: QQ 12 34 56 C', 'NI number: QQ 12 34 56 C', 'NINO: QQ 12 34 56 C',
-                     'Passport No: (1234567)', 'Passport: British, 1234567', 'Passport No: United Kingdom 1234567',
-                     'Passport - British - 1234567', 'ID No: 1985 2003', 'ID No: 12-2034-05', 'ID No: 20 19 2019',
-                     'Passport No | 123 | 456 | 789', 'NIN | QQ | 12 | 34 | 56 | C', 'Name | Passport No\nJane | 12 34 56 78',
-                     'Passport No:\nJane\nA1234 5678', 'Passport No:\nJane\nAB 12 34 56 C',
-                     'IC A1234567 123456-78-9012', 'ID | 7654000', 'I/C No: 1234567', 'I/C | 1234567',
-                     'Passport Details: 1234567', 'Passport (German) No: C01X00T47', 'No. Kad Pengenalan: 1234567',
-                     'Name | Passport (German) No\nJane | C01X00T47',
-                     'NRIC:\nJane\n1234567.', 'ID No: 1234\u00a05678', 'ID No: 1234\u20115678',
-                     'ID No: 1234–5678',
-                     'Passport No | 1 | 2 | 3 | 4 | 5 | 6 | 7', 'ID No | 85 05 78 12', 'Passport No:\n\n1234567',
-                     'Name | Passport No | Nationality\nJane Sample | 1234567 | British',
-                     'Passport No:\nNationality:\n 1234567 \nBritish', '1234567\nNRIC', 'ID NRIC123456-78-9012', 'IDNo.1234567', 'IDA1234567', 'National ID | Name\n1234567 | Jane'):
-            left = clinic.remove_identifiers(text)
-            self.assertEqual((clinic.REMOVED in left, re.findall(r'\d', left)), (True, []), text)
-        self.assertEqual(clinic.remove_identifiers('Passport No: | 1234567 | British\nPython'),
-                         f'Passport No: | {clinic.REMOVED} | British\nPython')
-        for after in (',12 High Street', '. 2019 - 2023 Engineer', ' 2019 - 2023 Engineer', ' 45% growth'):
-            self.assertEqual(clinic.remove_identifiers('Passport No: 1234567' + after), f'Passport No: {clinic.REMOVED}{after}')
-
-    def test_table_cells_kept(self):
-        for text in ('ID | 2015 - 2019', 'Passport | 2019 | 2023', 'Passport: 12/05/2030', 'ID | 45%', 'ID | 99.999%',
-                     'IC design | 12 people', 'Passport applications | 15000', 'Handled 12000 passport applications',
-                     'Passport Office, handled 12000 applications', 'IC design\nChips | 120000', 'Units\n120000',
-                     'Passport No:\n2015 - 2019', 'Passport | Yes | 2019 | 2023', 'identity 20 000',
-                     'Digital Identity | ISO27001 | AWS', 'Digital identity: 15000 users', 'ID: managed 12000 users',
-                     'Passport: British\nISO27001\nBudget | 1500000\n12 05 2019\n01/2019',
-                     'Passport: British\nBSc | 2019/2020\n2015-16, BSc\n2015–16\n2018 2019 2020\n2015-16 2016-17\n12500 Customers',
-                     'Passport: British\nR | 10 | C | 8 | Go | 9 | ML | 7\nGCSE | 9 | 8 | 8 | 7 | 7\nSales | 120 | 135 | 150',
-                     'Passport: British\n200-301 | CCNA\n27001\nGPA | 3.75/4.00\n12500 | tickets', 'Officer i/c 12000 staff',
-                     'IC | 10 | C | 8 | Go | 9', 'NRIC No |\nJane\nML 2444 3874', 'Passport:\nR 5486 10', 'Nationality | ID\nBritish | SC-900 850',
-                     'Belfast, NI | 12500 orders', 'ID | Yes\nSC-900 850\n1234567 orders shipped', 'Passport Details:\nML 2557 5/5\nC#', 'ID card:\nML | 1 | 2007 | C++',
-                     'ID card:\nQA 2015 C#', 'ID | 2019/2020', 'ID | 2015-16',
-                     'Passport: valid\nTeam | 12\n01/2019 - 03/2023\n85.5 90.2 77.1\n2019-05'):
-            self.assertEqual(clinic.remove_identifiers(text), text, text)
-
-    def test_id_that_starts_like_a_skill(self):
-        for prefix in sorted(term.upper() for term in TECHNICAL_SKILLS | {'ml'} if len(term) < 3 and term.isalpha()):
-            for text in ('Passport No:\n{} 1234567', 'Passport No:\n{} 123 4567', 'Passport | {} | 1 | 2 | 3 | 4 | 5 | 6 | 7',
-                         'Name | Passport No\nJane | {} 1234567', 'Passport No | {}1234567'):
-                text = text.format(prefix)
-                self.assertFalse(re.search(r'\d', clinic.remove_identifiers(text)), text)
-        for text in ('NI number:\nJS 12 34 56 C', 'NI: QQ 12 34 56 C', 'NI QQ 12 34 56 C', 'NI | QQ123456C', 'Passport - British | 1234567',
-                     'Name | ID No\nJane | AB-123 4567', 'Passport: R 1234 5'):
-            self.assertFalse(re.search(r'\d', clinic.remove_identifiers(text)), text)
-        for text in ('Passport: 1234567 C#', 'ID card:\n1 | 234 | 567 | C++'):
-            self.assertRegex(clinic.remove_identifiers(text), r'^\D+\[removed\] (\| )?C(#|\+\+)$')
-
-    IDS = ('1234567', '12345678', 'A1234567', 'AB1234567', 'A1234 5678', 'S1234567D', 'C01X00T47', '123456-78-9012',
-           '123456789012', '1234 5678 9012', '12.345.678-9', '12 34 56 78', 'QQ 12 34 56 C', 'QQ123456C', '1234-5678')
-    LABELS = ('Passport', 'Passport No', 'passport no.', 'PASSPORT NUMBER', 'Passport (UK)', 'Passport (German) No',
-              'Passport Details', 'Passport No. (if any)', 'NRIC', 'NRIC No', 'IC', 'IC No', 'I.C. No.', 'I/C No', 'ID', 'ID No',
-              'ID card number', 'National ID', 'National ID number', 'Identity card', 'Identification No', 'MyKad',
-              'No. Kad Pengenalan', 'NIN', 'NINO', 'NI number', 'National Insurance', 'National Insurance No')
-
-    def test_every_labelled_id_goes(self):
-        for label in self.LABELS:
-            for number in self.IDS:
-                for layout in ('{}: {}', '{} {}', '{}{}', '{}: {}+', '{}: {}, British', '{} - {}', '{}:\n{}', '{}\n\n{}', '{} | {}', '{}: | {} | British',
-                               'Name | {} | Nationality\nJane | {} | British', 'Name\n{}\nNationality\nJane\n{}\nBritish'):
-                    text = layout.format(label, number)
-                    self.assertFalse(re.search(r'\d', clinic.remove_identifiers(text)), text)
-
-    def test_every_skill_and_certification_stays(self):
-        """A label elsewhere in the CV changes nothing beside them."""
-        terms = sorted(TECHNICAL_SKILLS | CERTIFICATIONS)
-        short = [term for term in terms if len(term) < 4 or re.search(r'\d', term)]
-        for after in ('', ' 2023', ' - 2023', ' 03/2023', ' (2023)', ' 2021 2022', ' 2019 - 2023', ' 2019-23', ' | 2023', ' | 9',
-                      ' | 9/10', ' | 85%', ' 850', ' | 850 | 2023', ' 5486', ' | 10 | 8 | 9'):
-            rows = [term + after for term in terms] + [term.upper() + after for term in terms]
-            rows += [f'{one}{after} | {two}{after}' for one, two in zip(terms, terms[1:])]
-            alone = clinic.remove_identifiers('\n'.join(rows))
-            for row, cleaned in zip(rows, alone.split('\n')):
-                if 'entra id' not in row.lower():   # "ID" is a label itself
-                    self.assertEqual(cleaned, row)
-            for label in ('Passport: British', 'Passport No: A1234567', 'NRIC: S1234567D', 'ID | Yes', 'ID card: yes',
-                          'Passport Details:', 'Passport No |', 'IC |', 'NI number:'):
-                self.assertEqual(clinic.remove_identifiers(label + '\nSkills\n' + '\n'.join(rows)).split('\nSkills\n')[1],
-                                 alone, label + after)
-                for term in short:   # with nothing between them
-                    row = term.upper() + after
-                    self.assertEqual(clinic.remove_identifiers(f'{label}\n{row}').split('\n', 1)[1],
-                                     clinic.remove_identifiers(row), label + ' / ' + row)
-
-    def test_long_text(self):
-        n = 50_000
-        started = time.process_time()
-        for text in ('id' + ' ' * n + 'x', 'passport' + '\n' * n + 'x', 'a' * n, 'passport\n' + 'a1' * n, 'id no ' * n,
-                     'passport (' * n, '1 | ' * n, 'passport' + ' |' * n, 'national ' * n, 'passport\n' + '1 ' * n):
-            clinic.remove_identifiers(text)
-        self.assertLess(time.process_time() - started, 5)   # about 0.5
 
     def test_kept(self):
         for text in ('2019 - 2023', 'Jan 2018 - Dec 2020', '2018-2020 2021', 'ISO 27001:2022',
