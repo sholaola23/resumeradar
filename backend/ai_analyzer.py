@@ -80,7 +80,7 @@ _PART_NAMES = {
     "critical_improvements": "key improvements",
     "keyword_suggestions": "how to add keywords",
     "rewrite_suggestions": "section rewrites",
-    "quick_wins": "improvements to start with",
+    "quick_wins": "quick wins",
     "cover_letter_points": "cover letter points",
 }
 # The same when some of a list was kept. Any other is "some of the" and its name.
