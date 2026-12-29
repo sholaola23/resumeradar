@@ -248,6 +248,21 @@ class ReportRoutesTest(unittest.TestCase):
         self.assertEqual(send.call_count, 3)
         self.assertNotIn('bad.example', send.call_args[0][0]['html'])
 
+    def test_email_says_when_ai_advice_is_missing(self):
+        note = 'Some of the AI advice for this scan did not come through: strengths & <b>more</b>.'
+        for ai, says in (({'summary': 'Looks good.', 'partial_note': note}, True), ({'summary': 'Looks good.'}, False)):
+            with patch.object(app_module, 'get_ai_suggestions', return_value=ai):
+                scan = browser_round_trip(app_module.app.test_client().post(
+                    '/api/scan', data={'job_description': JOB, 'resume_text': CV}).get_json())
+            with patch.dict(os.environ, {'RESEND_API_KEY': 'test'}), \
+                    patch('resend.Emails.send') as send, \
+                    patch.object(app_module, '_redis_client', FakeRedis()):
+                confirm_address(self.client, 'u@example.com', scan, send)
+                self.client.post('/api/email-report', json={'email': 'u@example.com', 'scan_data': scan})
+            html = send.call_args[0][0]['html']
+            self.assertEqual('did not come through: strengths &amp; &lt;b&gt;more' in html, says)
+            self.assertNotIn('<b>more', html)
+
     def test_unconfigured_email_does_not_use_a_send(self):
         redis = FakeRedis()
         env = {k: v for k, v in os.environ.items() if k != 'RESEND_API_KEY'}

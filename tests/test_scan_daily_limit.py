@@ -196,8 +196,8 @@ class ScanDailyLimitTest(unittest.TestCase):
         self.assertEqual(self._used(), LIMIT)
 
     def test_a_repeat_from_the_cache_is_free_even_past_the_limit(self):
-        full = {k: 'x' for k in ai_analyzer._SCAN_KEYS}
-        with patch.object(ai_analyzer, 'first_text', return_value=json.dumps(full)):
+        full = {**dict.fromkeys(ai_analyzer._SCAN_KEYS, []), 'summary': 'x', 'strengths': ['x']}
+        with patch.object(ai_analyzer.ai_reply, '_reply_text', return_value=json.dumps(full)):
             self._set_used(LIMIT)
             for _ in range(3):
                 self.assertTrue(self._scan(9999)['ai_suggestions']['ai_powered'])

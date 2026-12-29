@@ -1869,7 +1869,7 @@ def analyze_ats_formatting(resume_text):
         issues.append({
             "type": "warning",
             "message": f"Missing standard section headers: {', '.join(missing_sections).title()}",
-            "detail": "ATS systems look for standard section headers to categorise your information. Make sure you have clearly labelled sections."
+            "detail": "Label each section clearly, with standard headings such as Experience, Education and Skills."
         })
 
     sections_found_ratio = (len(required_sections) - len(missing_sections)) / len(required_sections)
@@ -1882,21 +1882,21 @@ def analyze_ats_formatting(resume_text):
         issues.append({
             "type": "warning",
             "message": "Your CV seems very short",
-            "detail": f"Your CV is about {word_count} words. Most effective CVs are 400-800 words. Consider adding more detail about your accomplishments."
+            "detail": f"Your CV is about {word_count} words. Add detail about what you did in each role and what came of it."
         })
         wc_points = 5
     elif word_count > 1200:
         issues.append({
             "type": "info",
             "message": "Your CV is quite long",
-            "detail": f"Your CV is about {word_count} words. For most roles, 1-2 pages (400-800 words) is ideal. Consider trimming less relevant details."
+            "detail": f"Your CV is about {word_count} words. Cut details that don't relate to the job you're applying for."
         })
         wc_points = 10
     elif 400 <= word_count <= 800:
         wc_points = 20
     else:
         wc_points = 15
-    checklist.append({"label": "Word count (400-800 ideal)", "passed": 400 <= word_count <= 800, "points": wc_points, "detail": f"{word_count} words"})
+    checklist.append({"label": "Word count", "passed": 400 <= word_count <= 800, "points": wc_points, "detail": f"{word_count} words. This check passes at 400 to 800"})
 
     # --- Check 4: Contact info (20 pts) ---
     has_email = bool(re.search(r'[\w.-]+@[\w.-]+\.\w+', resume_text))
@@ -2088,7 +2088,7 @@ def calculate_recruiter_tips_score(resume_text, job_description=""):
         "label": "CV length",
         "passed": length_ok,
         "points": rl_points,
-        "detail": f"{word_count} words (400-800 ideal)",
+        "detail": f"{word_count} words. This check passes at 300 to 1,000",
     })
 
     # --- Job title alignment (25 pts) ---

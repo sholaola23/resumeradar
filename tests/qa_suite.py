@@ -1956,8 +1956,9 @@ Created a developer productivity tool with 500 GitHub stars
           'id="deepResults"' in html)
     check("HTML: top missing keywords container present",
           'id="topMissingKeywords"' in html)
-    check("HTML: quick wins container present",
-          'id="quickWins"' in html)
+    # One list of what to do first: the quick wins sit in the AI suggestions card.
+    check("HTML: no second start-here list",
+          'id="quickWins"' not in html)
     check("HTML: sticky CTA bar present",
           'id="stickyCta"' in html)
     check("HTML: free rescan button present",
@@ -1977,8 +1978,8 @@ Created a developer productivity tool with 500 GitHub stars
               'function renderDeepResults(' in app_js)
         check("JS: renderTopMissingKeywords function exists",
               'function renderTopMissingKeywords(' in app_js)
-        check("JS: renderQuickWins function exists",
-              'function renderQuickWins(' in app_js)
+        check("JS: renderAiNotes function exists",
+              'function renderAiNotes(' in app_js)
         check("JS: showInlineGate function exists",
               'function showInlineGate(' in app_js)
         check("JS: isSubscribed function exists",
@@ -1988,7 +1989,7 @@ Created a developer productivity tool with 500 GitHub stars
         check("JS: trackOncePerScan function exists",
               'function trackOncePerScan(' in app_js)
     except Exception as e:
-        for fn in ['renderDeepResults', 'renderTopMissingKeywords', 'renderQuickWins',
+        for fn in ['renderDeepResults', 'renderTopMissingKeywords', 'renderAiNotes',
                    'showInlineGate', 'isSubscribed', 'markSubscribed', 'trackOncePerScan']:
             check(f"JS: {fn} function exists", False, str(e))
 

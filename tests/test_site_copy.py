@@ -44,7 +44,7 @@ SALES = re.compile(r'ai[- ]powered|smart suggestions|join the movement|are you n
 # nobody here has a source for. Role pages give advice instead.
 UNSOURCED = re.compile(
     r'\d+\+? (applicants|candidates|applications)|\d+(\.\d+)?%|most[- ](searched|screened|common(ly)?|requested|cited)'
-    r'|\b(routinely|increasingly|almost always|nearly every|almost every)\b|by a wide margin|highest[- ](volume|weight|signal)'
+    r'|\b(routinely|increasingly|almost always|nearly every|almost every)\b|by a wide margin|\bmost effective\b|\bideal\b|highest[- ](volume|weight|signal)'
     r'|\b(recruiters?|screeners?|hiring managers?|ats(es)?( systems)?|employers)\b (often |usually |typically |now |also )?'
     r'(search|filter|query|screen|scan|look|check|expect|reject|want|weight|skim|treat|read)', re.I)
 
@@ -193,6 +193,15 @@ class SiteCopyTest(unittest.TestCase):
                   for text in strings(source) if (m := UNSOURCED.search(re.sub(r'"[^"]*"', '', text)))]
         self.assertEqual(claims, [])
 
+    def test_cv_checks_make_no_claim_without_a_source(self):
+        # Shown on the results page, in the copied report and in the PDF.
+        from backend.keyword_engine import analyze_ats_formatting, calculate_recruiter_tips_score
+        for words in (20, 160, 500, 1300):
+            for extra in ('', '\n\u2605 Experience\nEducation\nSkills\njo@example.com 07700 900123 linkedin\n- Led work'):
+                cv = 'word ' * words + extra
+                report = json.dumps([analyze_ats_formatting(cv), calculate_recruiter_tips_score(cv, 'Data analyst')])
+                self.assertIsNone(UNSOURCED.search(re.sub(r'\\"', '', report)), (words, UNSOURCED.search(report)))
+
     def test_dates_are_written_one_way(self):
         # "28 Dec 2026", with ", 10:47" where the time helps. The browser's own
         # formats change with its language, so they are not used for dates.
@@ -203,6 +212,14 @@ class SiteCopyTest(unittest.TestCase):
         self.assertEqual(report_date(datetime(2026, 12, 28, 10, 47)), '28 Dec 2026')
         self.assertEqual(report_date(datetime(2026, 9, 4)), '4 Sep 2026')
         self.assertNotIn('%B %d', read('backend', 'report_generator.py'))
+
+    def test_role_guides_point_up_to_the_scan_form(self):
+        from app import ROLE_PAGES
+        for slug in ROLE_PAGES:
+            body = self.page(f'/ats-resume-checker/{slug}')
+            self.assertLess(body.index('id="scanForm"'), body.index('id="role-guide"'), slug)
+            guide = body[body.index('id="role-guide"'):].split('</section>')[0]
+            self.assertNotRegex(guide.lower(), r'(posting|scanner|form|checker)\s+below', slug)
 
     def test_static_text_carries_no_stale_promises(self):
         for parts in [('static', 'llms.txt'), ('static', 'js', 'app.js'),
