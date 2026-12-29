@@ -318,9 +318,17 @@ def _is_dates_or_scores(text):
     return all(len(g) <= 2 or _YEAR_RE.fullmatch(g) for g in re.findall(r"\d+", text))
 
 
-def _is_round_figures(text):
-    """Two or more round figures of five to seven digits, such as "45000-60000"."""
-    return bool(re.fullmatch(r"[1-9]\d{2,4}00(?:[ \-]{1,3}[1-9]\d{2,4}00)+", text))
+_CONTACT_RE = re.compile(r"(?i)[@" + _CUT + r"]|(?<![a-z])(?:(?:tele|hand|smart)?phones?|ph|tel|t|mobile|mob|m|cell|hp|h/p|whatsapp|wa|fax|call|contact|text|sms)(?![a-z])")
+
+
+def _is_round_figures(match):
+    """Two or more round figures in rising order, such as "45000-60000", with
+    nothing about contact details in the same line or just above."""
+    if not re.fullmatch(r"[1-9]\d{1,3}[05]00(?:[ \-]{1,3}[1-9]\d{1,3}[05]00)+", match[0]):
+        return False
+    figures = [int(g) for g in re.findall(r"\d+", match[0])]
+    line = _before(match, 120).rstrip().rpartition("\n")[2] + " " + _after(match, 120).partition("\n")[0]
+    return all(a < b for a, b in zip(figures, figures[1:])) and not _CONTACT_RE.search(line)
 
 
 def _cut_labelled(match):
@@ -333,8 +341,7 @@ def _cut_labelled(match):
 
 def _cut_phone(match):
     text = match.group(0)
-    if not 9 <= len(_digits(text)) <= 15 or _is_dates_or_scores(text) or (
-            _is_round_figures(text) and not re.search(r"(?i)(?:phone|tel|mobile|mob|cell|hp|whatsapp|fax)\W*$", _before(match, 20))):   # phone numbers have a longer group
+    if not 9 <= len(_digits(text)) <= 15 or _is_dates_or_scores(text) or _is_round_figures(match):   # phone numbers have a longer group
         return text
     return _CUT * len(text)
 
@@ -391,6 +398,8 @@ _SPELT_EMAIL_RE = re.compile(
 
 _MAILBOX_RE = re.compile(r"(?i)[\s)\]}](?:g(?:oogle)?mail|outlook|hotmail|live|msn|yahoo|ymail|icloud|me|aol|proton(?:mail)?|gmx)\.[a-z.]{2,6}$")
 
+_MAIL_ONLY_RE = re.compile(r"(?i)(?:g(?:oogle)?mail|outlook|hotmail|ymail|icloud|protonmail|gmx)\.")   # nobody means the employer
+
 # Phone numbers: "+" and 9 to 15 digits, or 0 and 9 to 11 digits in all.
 _PLUS_PHONE_RE = re.compile(r"(?<!\+)(?P<n>\+\(?\d(?:" + _GAP + _NOT_YEARS + r"\d){8}(?:" + _NEXT_PHONE + _GAP + _NOT_YEARS + r"\d){0,6})" + _END_OF_GROUP)
 _ZERO_PHONE_RE = re.compile(r"(?<!\d)(?<!\d[.,])(?P<n>\(?0(?!00)\d(?:" + _GAP + r"\d){7,9})" + _END_OF_GROUP)
@@ -408,8 +417,11 @@ _PHONE_LABEL = (r"(?P<label>(?i:(?<![a-z])(?:(?:telephone|tel|(?:hand)?phone|wha
                 r"|(?:mobile|mob|cell|hp|h/p)(?:[ \t]{0,3}(?:phone|" + _NO + r"|number)|(?=[ \t]{0,3}[.:#(])))(?:[ \t]{0,3}\([^()|\d\n]{1,20}\))?+)"
                 + _MARKS.replace("]|_", "(]|_") + r"\n{0,2}[ \t|]{0,3})")
 _LABELLED_PHONE_RE = re.compile(_PHONE_LABEL + r"(?P<n>\+?\(?\d(?:" + _GAP + _NOT_YEARS + r"\d){6}(?:" + _NEXT_PHONE + _GAP + _NOT_YEARS + r"\d){0,8})" + _END_OF_GROUP)
-# A second one after it: "9123 4567 / 8123 4567".
-_SECOND_PHONE_RE = re.compile("(?<=" + _CUT + r")[ \t]{0,3}(?:[/,;&]|or|and)[ \t]{0,3}(?P<n>\d{4}[ \-]?\d{4})(?![\d/%]|[ \t][a-z]{3}|[.,]\d)")
+# More after it: "9123 4567 / 8123 4567".
+_AND = r"[ \t]{0,3}(?:[/,;&]|or|and)[ \t]{0,3}"
+_NEXT_NUMBER = r"(?!(?:19|20)\d\d[ \-]?(?:19|20)\d\d)\d{4}[ \-]?\d{4}(?!\d)"
+_SECOND_PHONE_RE = re.compile("(?<=" + _CUT + ")" + _AND + "(?P<n>" + _NEXT_NUMBER + "(?:" + _AND + _NEXT_NUMBER + "){0,4})"
+                              r"(?![/%]|[ \t](?!(?:mobile|mob|cell|home|work|office|whatsapp|fax)(?![a-z]))[a-z]{3}|[.,]\d)")
 _BOXED_PHONE_RE = re.compile(_PHONE_LABEL + r"(?P<n>\+?\d(?:[ \t]{0,3}\|[ \t]{0,3}\d(?!\d)){7,14})")
 # In pairs: "06 12 34 56 78".
 _PAIRS_PHONE_RE = re.compile(
@@ -484,6 +496,15 @@ def _is_name(match):
     return not (label and re.match(more, _after(match, 7)))
 
 
+# "React.js" and "B.Sc" are not part of an email address.
+_WORK_WORD_RE = re.compile(r"(?i).+\.js|q[1-4][.\-]?(?:19|20)\d\d|(?:b|m)\.(?:sc|a|tech|eng?|com|ed|phil|b\.a|res)|ph\.d|ll\.[bm]")
+
+
+def _is_work_word(word):
+    word = word.lower()
+    return word.removesuffix(".net") in _SKILLS or word in _SKILLS or bool(_WORK_WORD_RE.fullmatch(word))
+
+
 def _has_domain(match):
     return bool(match["at"])
 
@@ -496,14 +517,14 @@ def _is_broken_email(match):
     has a full domain, unless a skill or a plain word starts there."""
     if not match["at"]:
         return False
-    if match["line"] and (re.fullmatch("[A-Z][a-z]+", match["local"]) or match["local"].lower() in _SKILLS):
+    if match["line"] and (re.fullmatch("[A-Z][a-z]+", match["local"]) or _is_work_word(match["local"])):
         return False   # "Engineer", then "@acme.com"
     domain, last = match["domain"], "at"
     for line in ("one", "two"):
         if re.search(r"[^.]\.[" + _LETTER + "]{2,}$", domain):
             break
         part = (match[line] or "").strip()
-        if not part or part.lower() in _SKILLS and (part != part.lower() or "." in part):   # "Engineer@acme", then "Node.js"
+        if not part or _is_work_word(part) and (part != part.lower() or "." in part):   # "Engineer@acme", then "Node.js"
             return False
         if domain.endswith(".") and "." not in part and (
                 line == "one" and not domain[0].isupper() and re.fullmatch("[A-Z][a-z]+", part)
@@ -514,11 +535,15 @@ def _is_broken_email(match):
 
 
 def _is_spelt_email(match):
-    domain = match["n"][len(match["local"]) + len(match["at"]):]
-    if match["local"].isdigit() or match["local"].lower() in _SKILLS or match["local"].isalpha() and domain[0].isupper():   # "Node.js (at) Booking.com"
+    local, domain = match["local"], match["n"][len(match["local"]) + len(match["at"]):]
+    if _is_work_word(local) or local.endswith(".") or not re.search(r"[^\W\d_]", local):   # "Node.js (at) Booking.com", "2019-2021 @ example.com"
+        return False
+    if match["dot"] != "." or _MAIL_ONLY_RE.match(domain):
+        return True
+    if local.isalpha() and domain[0].isupper():   # "Engineer (at) Booking.com"
         return False
     joined = match["at"] in ("(at)", "[at]", "{at}")
-    return joined or match["dot"] != "." or bool(re.search(r"[.\d_]", match["local"]) or _MAILBOX_RE.search(match["n"]))
+    return joined or bool(re.search(r"[.\d_]", local) or _MAILBOX_RE.search(match["n"]))
 
 
 def _is_phone(match):
@@ -612,7 +637,12 @@ def _is_boxed_phone(match):
     return match["n"][0] in "0+" or bool(re.search(r"(?i)no|num|:", match["label"]))
 
 
+_MARKS_BEFORE_RE = re.compile(r"(?i)\b(?:marks|grades?|results|scores?|modules?)[\W\d]*$")
+
+
 def _is_pairs_phone(match):
+    if match["n"][0] != "+" and _MARKS_BEFORE_RE.search(_before(match, 40)):   # "Scores 07 85 90 78 92"
+        return False
     # Days, months, short scores and ages are mostly 31 or less.
     return match["n"].startswith("+") or any(int(g) > 31 for g in re.findall(r"\d+", match["n"]))
 
@@ -726,7 +756,7 @@ def _is_ni(match):
     before, after = _before(match, 40), _after(match, 40)
     row = r"[A-Z]{2}(?:[ \t]{1,3}\d\d){3}[ \t]{1,3}[A-Z](?![A-Za-z0-9])"
     rows = re.findall(row + r"(?=[\s,;|]*$)", before) + re.findall(r"^[\s,;|]*(" + row + ")", after)
-    return not (any(other != number for other in rows) or re.search(r"(?i)\b(?:marks|grades?|results|scores?|modules?)[\W\d]*$", before) or number[:2].lower() in _SKILLS and re.match(r"[ \t|]{1,4}\d{1,2}(?!\w)", after))
+    return not (any(other != number for other in rows) or _MARKS_BEFORE_RE.search(before) or number[:2].lower() in _SKILLS and re.match(r"[ \t|]{1,4}\d{1,2}(?!\w)", after))
 
 
 def _is_touching_passport(match):

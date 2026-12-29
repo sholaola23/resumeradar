@@ -395,14 +395,15 @@ class BudgetPoolTests(ClinicTestCase):
 
 def first_rules(text):
     """The clean-up as it was first written, which is slow on long runs. The
-    one change: two or more round figures ("45000-60000") aren't a phone number."""
+    one change: two or more rising round figures ("45000-60000") aren't a phone number."""
     def labelled(match):
         return match[0] if len(re.sub(r'\D', '', match[2])) < 5 else match[1] + clinic.REMOVED
 
     def phone(match):
         groups = re.findall(r'\d+', match[0])
+        rising = all(int(a) < int(b) for a, b in zip(groups, groups[1:]))
         if not 9 <= len(''.join(groups)) <= 15 or all(len(g) <= 2 or re.fullmatch(r'(?:19|20)\d\d', g) for g in groups) \
-                or re.fullmatch(r'[1-9]\d{2,4}00(?:[ \-]{1,3}[1-9]\d{2,4}00)+', match[0]):
+                or rising and re.fullmatch(r'[1-9]\d{1,3}[05]00(?:[ \-]{1,3}[1-9]\d{1,3}[05]00)+', match[0]):
             return match[0]
         return clinic.REMOVED
 
@@ -673,6 +674,27 @@ class IdentifierTests(unittest.TestCase):
     def test_national_number_after_an_ordinary_word(self):
         for word in ('Key results: cut costs by a third', 'Module lead', 'Credit score work', 'Top marks at school', 'Grade seven piano'):
             self.assertAllGone(f'{word}\nAB 12 34 56 C')
+
+    def test_figures_that_end_in_00_beside_contact_words(self):
+        for text in ('Ph: {}', 'M: {}', 'Contact: {}', 'Call {}', 'WhatsApp/Call: {}', 'Emergency contact {}', 'Mobile number is {}',
+                     'Phone - India: {}', 'Mobile India {}', 'Jane | {} | jane@example.com', '{} (mobile)', 'Mobile:\n{}', 'Mobile: 98100-45601, {}', '{}'):
+            for number in ('98100-45600', '95000-98500'):
+                if text != '{}' or number == '98100-45600':
+                    self.assertNotIn(number, clinic.remove_identifiers(text.format(number)), text)
+        self.assertNotRegex(clinic.remove_identifiers('Tel: 98100-45600 / 98200-45700'), r'\d')
+
+    def test_work_words_around_an_at_sign_kept(self):
+        for text in ('Frontend developer, React.js @ shopify.com', 'Vue.js @ example.com', 'ASP.NET @ example.com', '2019-2021 @ example.com',
+                     '2016-19 @ example.com', 'Q3.2024 @ example.com', 'B.Sc @ example.ac.uk', 'Sr. @ example.com',
+                     'Software Intern@Google\nReact.js work', 'Intern@Google\nB.Sc Computing', 'Intern@Google\nLondon\nB.Tech Computing',
+                     'React.js\n@example.com', 'Engineer @ Yahoo.com', 'Scores 07 85 90 78 92', 'Scores: 07 85 90 78 92'):
+            self.assertEqual(clinic.remove_identifiers(text), text)
+
+    def test_mailboxes_with_capitals_and_a_third_phone(self):
+        for text in ('jane (at) Gmail.com', 'JANE (AT) GMAIL.COM', 'jane [at] Outlook [dot] com', 'jane @ Hotmail.com', 'Jane (at) Gmail.com', 'jane [at] Example [dot] com'):
+            self.assertEqual(clinic.remove_identifiers(text), clinic.REMOVED, text)
+        for text in ('Tel: 9123 4567 / 8123 4567 / 9234 5678', 'Tel: 9123 4567 / 8123 4567 mobile'):
+            self.assertNotRegex(clinic.remove_identifiers(text), r'\d', text)
 
     def test_round_figures_side_by_side_kept(self):
         for text in ('45000-60000', '\u00a345000 - 60000', '12000 15000 18000', 'Salary 45000 60000', 'CVE-2021-44228', 'CVE-2021-44228 CVE-2014-0160'):
