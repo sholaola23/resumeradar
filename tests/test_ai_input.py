@@ -161,7 +161,7 @@ class LongTextTests(Base):
         del scan['quick_wins']
         self.reply = message(json.dumps(scan))
         note = CALLS['get_ai_suggestions'][0]()['partial_note']
-        self.assertIn('did not come through: improvements to start with. Your CV is long, so the AI', note)
+        self.assertIn('did not come through: quick wins. Your CV is long, so the AI', note)
         self.assertNotIn('Everything else in this report is complete', note)
         note = self.answer('generate_cover_letter', CALLS['generate_cover_letter'][0], 'max_tokens')['note']
         self.assertIn('cut short', note)
