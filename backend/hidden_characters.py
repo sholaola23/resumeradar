@@ -3,7 +3,7 @@ programs and web pages leave inside words. "Kuber\\u200bnetes" looks like
 Kubernetes, but the matcher read two words and reported the skill as missing."""
 import re
 
-from backend.keyword_engine import (_WRAPPED_PHRASES, CERTIFICATIONS, EDUCATION_KEYWORDS, SOFT_SKILLS,
+from backend.keyword_engine import (_WRAPPED_PHRASES, ACTION_VERBS, CERTIFICATIONS, EDUCATION_KEYWORDS, SOFT_SKILLS,
                                     TECHNICAL_SKILLS, TERM_ALIASES)
 
 _SOFT_HYPHEN = "\u00ad"
@@ -17,13 +17,17 @@ _LOOSE_RUN = re.compile(rf"(?<=\s){_RUN}[ \t]*|{_RUN}")
 # Some PDFs and web pages use the soft hyphen for a dash people can see.
 _LONE_DASH = re.compile(rf"(?<!\S){_SOFT_HYPHEN}(?=[ \t])")
 _YEAR = re.compile(r"(?<!\d)(?:19|20)\d\d(?!\d)")
-_IN_WORD = r"[A-Za-z0-9\u00c0-\u024f_+#.]"
+_IN_WORD = r"[A-Za-z0-9\u00c0-\u024f\u0370-\u052f\u1e00-\u1fff_+#.]"
 _BROKEN_WORD = re.compile(f"(?<!{_IN_WORD}){_IN_WORD}++(?:{_RUN}{_IN_WORD}++)+")
 
 _VOCABULARY = TECHNICAL_SKILLS | SOFT_SKILLS | CERTIFICATIONS | EDUCATION_KEYWORDS
 _PLAIN_ALIASES = {alias for aliases in TERM_ALIASES.values() for alias in aliases if re.fullmatch(r"[\w.+#]+", alias)}
 _SKILLS = {term for term in _VOCABULARY if len(term) > 1} | _PLAIN_ALIASES | {"ml"}
-_WORDS = {word for term in _SKILLS for word in term.split()}
+# Ordinary words that start with a skill, so "Excel|lent" is not Excel.
+_ORDINARY = set("excellent excellence excelled excelling expressed expression restaurant restaurants restore restored "
+                "restoration restructure restructured restructuring reaction reactions reactive leaning swiftly wording "
+                "accessible accessibility accessed accessing".split())
+_WORDS = {word for term in _SKILLS | ACTION_VERBS | _ORDINARY for word in re.split("[ /&-]", term)}
 _LONGEST_WORD = max(map(len, _WORDS)) + 1   # and a full stop
 _MOST_WORDS = max(term.count(" ") for term in _SKILLS) + 1
 _NEARBY = 80   # characters: more than the longest skill
@@ -68,28 +72,43 @@ def _mend(match):
     mended = words[0]
     for index, run in enumerate(gaps):
         left, right = words[index], words[index + 1]
-        ends_skill = _ends_skill(line_before + left if index == 0 else left)
-        starts_skill = _starts_skill(right + line_after if index == len(gaps) - 1 else right)
-        mended += _between(left, right, run, ends_skill, starts_skill) + right
+        before = line_before + left if index == 0 else left
+        after = right + line_after if index == len(gaps) - 1 else right
+        mended += _between(left, right, before, after, "-" if _SOFT_HYPHEN in run else " ") + right
     return mended
 
 
 def _ends_skill(text):
+    """The longest skill at the end of `text`, or ""."""
     words = text.split()[-_MOST_WORDS:]
-    return any(_known(" ".join(words[at:]), _SKILLS) for at in range(len(words)))
+    endings = (" ".join(words[at:]) for at in range(len(words)))
+    return next((ending for ending in endings if _known(ending, _SKILLS)), "")
 
 
 def _starts_skill(text):
     words = text.split()[:_MOST_WORDS]
-    return any(_known(" ".join(words[:at + 1]).rstrip(",;:|/)"), _SKILLS) for at in range(len(words)))
+    starts = (" ".join(words[:count]).rstrip(",;:|/)") for count in range(len(words), 0, -1))
+    return next((start for start in starts if _known(start, _SKILLS)), "")
 
 
-def _between(left, right, run, ends_skill, starts_skill):
-    gap = "-" if _SOFT_HYPHEN in run else " "
-    if gap == "-" and _YEAR.search(left) and _YEAR.match(right):
-        return gap   # "2019-2023"
+def _between(left, right, before, after, gap):
+    """What goes between two words: nothing, or `gap`. `before` and `after` are
+    the same words with the rest of the line."""
     if (left.lower(), right.lower().rstrip(".")) in _WRAPPED_PHRASES:
         return gap   # "problem-solving"
-    # "Excel|lent" is one word, "Python|Experience" is two.
-    new_word = right[0].isupper() and (not left[-1].isupper() or right[1:2].islower()) or right[0].isdigit() and left[-1].isalpha()
-    return gap if ends_skill and starts_skill or (ends_skill or starts_skill) and new_word else ""
+    if left[-1].isdigit() and right[0].isdigit():
+        return gap if _YEAR.search(left) and _YEAR.match(right) else ""
+    if left[-1].isalpha() and right[0].isdigit() or left[-1].isdigit() and right[0].isalpha():
+        return gap   # "Mathematics|2019"
+    ends_skill, starts_skill = _ends_skill(before), _starts_skill(after)
+    if ends_skill and starts_skill:
+        return gap
+    # One skill and a word nobody listed: "Python|developer". A single letter
+    # is part of the word, as in "API|s", and so is a short piece in lower case.
+    alone = _stands_alone(ends_skill) and len(right) > 1 or _stands_alone(starts_skill) and len(left) > 1
+    new_word = (ends_skill or starts_skill) and left[-1].islower() and right[0].isupper()
+    return gap if alone or new_word else ""
+
+
+def _stands_alone(skill):
+    return skill not in ("R", "Go") and (len(skill) > 3 or bool(skill) and not (skill.isalpha() and skill.islower()))

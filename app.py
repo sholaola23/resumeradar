@@ -398,6 +398,12 @@ def _visible(text, limit):
     return text if _too_long(text, limit) else without_hidden(text).strip()
 
 
+def _visible_cv(text):
+    """The same for the text of a CV that has been read. This runs here, not in
+    the process that reads an upload, which has no memory to spare."""
+    return clean_text(_visible(text, MAX_RESUME_CHARS))
+
+
 def allowed_file(filename):
     return '.' in filename and filename.rsplit('.', 1)[1].lower() in ALLOWED_EXTENSIONS
 
@@ -438,10 +444,6 @@ def _parse_upload(resume_file, visitor, **options):
     try:
         result = read_upload(resume_file.stream.getvalue(), file_type, paused=paused, **options)
         _count_reading_time(visitor, result.get('seconds', 0))
-        if result["text"]:
-            # Here, not in the reading process, which has no memory to spare.
-            text = clean_text(_visible(result["text"], MAX_RESUME_CHARS))
-            result = {**result, "text": text, "word_count": count_words(text)}
         return result
     finally:
         resume_file.close()
@@ -746,7 +748,7 @@ def scan_resume():
             return jsonify({"error": JOB_DESCRIPTION_TOO_LONG_MESSAGE}), 400
 
         # 2. Get the resume (file upload or pasted text)
-        resume_text = _visible(request.form.get('resume_text', ''), MAX_RESUME_CHARS)
+        resume_text = request.form.get('resume_text', '').strip()
         resume_file = request.files.get('resume_file')
 
         if not (resume_file and resume_file.filename) and _too_long(resume_text, MAX_RESUME_CHARS):
@@ -765,7 +767,7 @@ def scan_resume():
         if parse_result["error"]:
             return jsonify({"error": parse_result["error"]}), parse_result.get("status", 400)
 
-        extracted_resume_text = parse_result["text"]
+        extracted_resume_text = _visible_cv(parse_result["text"])
 
         # A file passes the 5MB and page limits but can still hold far more
         # text than a CV (for example 50 dense pages), so check what came out.
@@ -840,7 +842,7 @@ def scan_resume():
             "ats_formatting": ats_check,
             "recruiter_tips": recruiter_tips,
             "ai_suggestions": ai_suggestions,
-            "resume_word_count": parse_result["word_count"],
+            "resume_word_count": count_words(extracted_resume_text),
             "resume_text": extracted_resume_text,
         }
         # Lets /api/email-report and /api/download-report prove this result
@@ -3747,7 +3749,7 @@ def clinic_scan():
             return _clinic_json({"error": f"The job advert is too long (up to {MAX_JOB_DESCRIPTION_CHARS:,} characters)."}, 400)
         role = clinic.ROLES.get(request.form.get('role', ''))
 
-        resume_text = _visible(request.form.get('resume_text', ''), MAX_RESUME_CHARS)
+        resume_text = request.form.get('resume_text', '').strip()
         resume_file = request.files.get('resume_file')
         if resume_file and resume_file.filename:
             if not allowed_file(resume_file.filename):
@@ -3770,7 +3772,12 @@ def clinic_scan():
         # Contact details are removed before anything else sees the text, but
         # the formatting check (local, rule-based) reads the original, so it
         # doesn't tell people to add details they had.
+        # Once on the text as it came, then again: joining a broken word can
+        # hide a number from the removal, or show it one.
         cv_text = clinic.remove_identifiers(parse_result["text"])
+        visible = _visible_cv(cv_text)
+        if visible != cv_text:
+            cv_text = clinic.remove_identifiers(visible)
         if _too_long(cv_text, MAX_RESUME_CHARS):
             return _clinic_json({"error": "That file holds more text than a CV usually does. Please paste just your CV.",
                                  "bad_file": bool(resume_file)}, 400)
@@ -3783,7 +3790,7 @@ def clinic_scan():
         job_keywords = extract_keywords_from_text(job_description, strict=True)
         match_results = calculate_match(resume_keywords, job_keywords)
         match_results['priority_recommendations'] = analyze_requirements(cv_text, job_description, match_results)
-        ats_check = analyze_ats_formatting(parse_result["text"])
+        ats_check = analyze_ats_formatting(_visible_cv(parse_result["text"]))
         recruiter_tips = calculate_recruiter_tips_score(cv_text, job_description)
         bridges = find_bridges(cv_text, match_results, match_results['priority_recommendations'])
         ranked_fixes = rank_fixes(match_results['priority_recommendations'], resume_keywords, job_keywords,

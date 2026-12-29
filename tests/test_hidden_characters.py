@@ -57,12 +57,14 @@ class WithoutHiddenTests(unittest.TestCase):
 
     def test_two_skills_with_only_a_hidden_character_between_them_both_count(self):
         names = ['Python', 'SQL', 'TypeScript', 'JavaScript', 'Kubernetes', 'Docker', 'C++', 'C#', 'Node.js', '.NET', 'AWS']
+        words = ['developer', 'Developer', 'DEVELOPER', 'and', 'Experience', '2019', 'разработчик', 'έμπειρος']
         for char in HIDDEN:
             for left in names:
-                for right in names:
+                for right in names + words:
                     if left != right:
                         with self.subTest(left=left, right=right, char=ascii(char)):
                             self.assertLessEqual(skills(f'{left} {right}'), skills(without_hidden(left + char + right)))
+                            self.assertLessEqual(skills(f'{right} {left}'), skills(without_hidden(right + char + left)))
 
     def test_what_comes_out(self):
         for text, expected in {
@@ -72,6 +74,17 @@ class WithoutHiddenTests(unittest.TestCase):
             'Power BI\u200bMachine Learning\u200bExcel, SQL': 'Power BI Machine Learning Excel, SQL',
             'Python\u200bR\u200bSQL': 'Python R SQL',
             'R\u200bunning R\u200be\u200bact': 'Running React',
+            'Python\u200bdeveloper with python\u200bexperience': 'Python developer with python experience',
+            'SQL\u200bDEVELOPER': 'SQL DEVELOPER',
+            'Python\u00adbased': 'Python-based',
+            'API\u200bs for cli\u00aden\u00adts': 'APIs for clients',
+            'Go\u200bals and re\u00adstored': 'Goals and restored',
+            'Python\u200bразработчик': 'Python разработчик',
+            'разра\u200bботчик': 'разработчик',
+            '2019\u200b2023': '2019 2023',
+            'BSc Mathematics\u200b2019': 'BSc Mathematics 2019',
+            '1\u200b200 users': '1200 users',
+            'google ads\u200band gcp\u200bExperience with\u200baz-104': 'google ads and gcp Experience with az-104',
             'Python\u200b3': 'Python 3',
             'Project\u200bManagement': 'Project Management',
             'problem\u00adsolving': 'problem-solving',
