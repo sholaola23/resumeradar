@@ -273,6 +273,22 @@ class LongCVTests(Base):
         self.assertIn('the part it had not read: improvements to start with.', result['partial_note'])
         self.assertNotIn('We left', self.scan(SCAN)['partial_note'])
 
+    def test_a_mixed_up_field_name_is_read_before_the_check(self):
+        """#198 and #192 together: an entry with the other list's names is
+        kept, and is still checked against the unread part."""
+        good = {'section': 'Experience', 'issue': 'No numbers.', 'suggestion': 'Add one.'}
+        wrong = {'section': 'Skills', 'issue': 'Tableau is not mentioned.', 'suggestion': 'Say where you used it.'}
+        kept = {'section': 'Experience', 'current_issue': 'No numbers.', 'suggested_approach': 'Add one.'}
+        result = self.scan({**SCAN, 'rewrite_suggestions': [wrong, good]})
+        self.assertEqual(result['rewrite_suggestions'], [kept])
+        self.assertNotIn('did not come through', result['partial_note'])
+        self.assertEqual(len(self.cached), 1)
+        # "Some of" counts what is left on the page after the check.
+        broken = {'section': 'Profile'}
+        self.assertIn('some of the section rewrites', self.scan({**SCAN, 'rewrite_suggestions': [good, broken]})['partial_note'])
+        note = self.scan({**SCAN, 'rewrite_suggestions': [wrong, broken]})['partial_note']
+        self.assertIn('did not come through: section rewrites.', note)
+
     def test_a_cv_of_normal_length_keeps_every_word(self):
         reply = self.untrue_scan()
         result = self.scan(reply, cv='Wrote SQL.')

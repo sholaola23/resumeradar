@@ -410,6 +410,7 @@ test.describe('Broken AI replies', () => {
       ['strengths', 'Good with data', 'strengths'],
       ['keyword_suggestions', [null], 'how to add keywords'],
       ['cover_letter_points', 'Knows SQL', 'cover letter points'],
+      ['rewrite_suggestions', [...scan.rewrite_suggestions, { section: 'Skills' }], 'some of the section rewrites'],
       ['quick_wins', [null], 'improvements to start with'],
     ] as const) {
       await page.request.post('/__user-check/reset');
@@ -422,6 +423,17 @@ test.describe('Broken AI replies', () => {
       await expect(page.locator('#aiSuggestions')).toContainText('Add a real figure to each bullet');
       await expect(page.locator('#coverLetterAiNote')).toBeHidden();
     }
+  });
+
+  test("a section rewrite sent under the other list's field names is shown", async ({ page }) => {
+    const odd = { section: 'Skills', issue: 'A long list of tools', suggestion: 'Put the tools this job names first' };
+    await reply(page, JSON.stringify({ ...scan, rewrite_suggestions: [...scan.rewrite_suggestions, odd] }));
+    await scanPasted(page);
+    await wholeReport(page);
+    await expect(page.locator('#aiSuggestions')).toContainText(scan.rewrite_suggestions[0].suggested_approach);
+    await expect(page.locator('#aiSuggestions')).toContainText(odd.issue);
+    await expect(page.locator('#aiSuggestions')).toContainText(odd.suggestion);
+    await expect(page.locator('#aiRestNote')).not.toContainText('did not come through');
   });
 
   test('a cut-off reply keeps the finished advice and says what is missing', async ({ page }) => {
@@ -824,10 +836,10 @@ test.describe('Newsletter sign-up', () => {
     const call = page.waitForResponse(isApi('/api/subscribe'));
     await card.locator('.inline-gate-btn').click();
     expect((await call).status()).toBe(200);
-    await expect(page.locator('#toastMessage')).toContainText('Subscribed');
-    await expect
-      .poll(async () => (await (await page.request.get('/__user-check/beehiiv')).json()).map((c: any) => c.email))
-      .toContain(address);
+    await expect(page.locator('#toastMessage')).toHaveText('Sign-up received. If you’re new to Shola’s Tech Notes, check your inbox for an email.');
+    await expect(card).toBeHidden();
+    expect((await (await page.request.get('/__user-check/beehiiv')).json()).map((c: any) => c.email)).toEqual([address]);
+    expect(await page.evaluate(() => localStorage.getItem('resumeradar_subscribed'))).toBe('true');
   });
 });
 
@@ -1104,7 +1116,7 @@ test.describe('Clinic mode', () => {
     await cutOff(fixtures.fake_ai.scan, 'Mention stakeholders');
     await page.locator('#scanBtn').click();
     await expect(page.locator('#winsList')).toHaveText('Add Tableau if you have used it');
-    await expect(page.locator('#aiNote')).toContainText('did not come through: quick wins.');
+    await expect(page.locator('#aiNote')).toContainText('did not come through: some of the quick wins.');
     await cutOff(fixtures.fake_ai.clinic_rewrite, 'Wrote SQL');
     await page.locator('#rewriteBtn').click();
     await expect(page.locator('#rewrite')).toContainText('Built Power BI dashboards');
@@ -1212,7 +1224,7 @@ test.describe('Private when the browser blocks things', () => {
     await page.locator('#inlineGateFirstName').fill('Sam');
     await page.locator('#inlineGateEmail').fill('blocked.storage@example.com');
     await page.locator('.inline-gate-btn').click();
-    await expect(page.locator('#toastMessage')).toContainText('Subscribed');
+    await expect(page.locator('#toastMessage')).toContainText('Sign-up received');
     // A second scan: still nothing saved, so no history card.
     await page.locator('#rescanUpdatedBtn').click();
     await page.locator('#scanBtn').click();

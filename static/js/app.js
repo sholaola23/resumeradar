@@ -203,6 +203,9 @@ document.addEventListener('DOMContentLoaded', () => {
     if (inlineGateForm) {
         inlineGateForm.addEventListener('submit', async (e) => {
             e.preventDefault();
+            // Not the disabled property: that would drop keyboard focus from the button.
+            const submitBtn = inlineGateForm.querySelector('.inline-gate-btn');
+            if (submitBtn.getAttribute('aria-disabled') === 'true') return; // one sign-up at a time
 
             const firstName = document.getElementById('inlineGateFirstName').value.trim();
             const email = document.getElementById('inlineGateEmail').value.trim();
@@ -222,14 +225,20 @@ document.addEventListener('DOMContentLoaded', () => {
             document.getElementById('inlineGateFirstName').style.borderColor = '';
             document.getElementById('inlineGateEmail').style.borderColor = '';
 
-            const submitBtn = inlineGateForm.querySelector('.inline-gate-btn');
-            const btnText = submitBtn ? submitBtn.querySelector('.gate-btn-text') : null;
-            const btnLoading = submitBtn ? submitBtn.querySelector('.gate-btn-loading') : null;
+            const btnText = submitBtn.querySelector('.gate-btn-text');
+            const btnLoading = submitBtn.querySelector('.gate-btn-loading');
+            const signUpError = document.getElementById('inlineGateError');
+            const skipBtn = document.getElementById('inlineGateSkip');
+            signUpError.textContent = '';
+            btnText.style.display = 'none';
+            btnLoading.style.display = 'inline';
+            submitBtn.setAttribute('aria-disabled', 'true');
+            skipBtn.disabled = true; // or the card could go before a failure is said
+            // The button's new name is not read out, and the wait can be about 7 seconds.
+            announce(document.getElementById('toastLive'), 'Subscribing...');
 
-            if (btnText) btnText.style.display = 'none';
-            if (btnLoading) btnLoading.style.display = 'inline';
-            if (submitBtn) submitBtn.disabled = true;
-
+            let failure = '';
+            let accepted = false;
             try {
                 const incomingUtm = new URLSearchParams(window.location.search).get('utm_source') || 'resumeradar';
                 const response = await fetch('/api/subscribe', {
@@ -239,24 +248,32 @@ document.addEventListener('DOMContentLoaded', () => {
                 });
 
                 const result = await response.json();
-                if (!response.ok || result.error) {
-                    throw new Error(result.error || 'Subscription failed');
+                // The server answers only once Beehiiv has (#159), and records subscribe_completed.
+                if (!response.ok || result.success !== true) {
+                    failure = result.error;
+                    throw new Error(failure || 'Unexpected reply');
                 }
-
                 markSubscribed();
-                // subscribe_completed is recorded server-side in /api/subscribe
-                showToast('Subscribed! Your free report is ready below.');
-
-                if (lastScanData) renderDeepResults(lastScanData);
-
+                // The same words for a new address and one already on the list.
+                showToast('Sign-up received. If you’re new to Shola’s Tech Notes, check your inbox for an email.');
+                accepted = true;
             } catch (err) {
                 console.error('Inline gate signup error:', err);
-                showToast('Signup did not complete. You can retry; your full report is still available.', true);
+                announce(document.getElementById('toastLive'), '');
+                const message = failure || 'We could not confirm your sign-up. Please try again in a few minutes.';
+                signUpError.textContent = message;
+                // Not in sight: scrolled away, back at the form, or under the bar on phones.
+                const box = signUpError.getBoundingClientRect();
+                const inSight = [box.top + 2, box.bottom - 2].every(
+                    (y) => document.elementFromPoint(box.left + box.width / 2, y) === signUpError);
+                if (!inSight) showToast(message, true);
             } finally {
-                if (btnText) btnText.style.display = 'inline';
-                if (btnLoading) btnLoading.style.display = 'none';
-                if (submitBtn) submitBtn.disabled = false;
+                skipBtn.disabled = false;
+                btnText.style.display = 'inline';
+                btnLoading.style.display = 'none';
+                submitBtn.removeAttribute('aria-disabled');
             }
+            if (accepted && lastScanData) renderDeepResults(lastScanData);
         });
     }
 

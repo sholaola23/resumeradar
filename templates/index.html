@@ -325,12 +325,6 @@ Include the job title, requirements, responsibilities, qualifications and everyt
                     <p class="share-status" data-share-status role="status"></p>
                 </div>
 
-                <!-- Toast notification -->
-                <div class="toast" id="toast" style="display: none;">
-                    <span class="toast-icon" aria-hidden="true">✓</span>
-                    <span class="toast-message" id="toastMessage"></span>
-                </div>
-
                 <!-- Jump menu (links to hidden sections are hidden by JS) -->
                 <nav class="results-jump" id="resultsJump" aria-label="Report sections">
                     <a href="#scoreCard">Score</a>
@@ -420,7 +414,7 @@ Include the job title, requirements, responsibilities, qualifications and everyt
                     <form class="inline-gate-form" id="inlineGateForm">
                         <div class="inline-gate-fields">
                             <input type="text" id="inlineGateFirstName" placeholder="First name" required autocomplete="given-name">
-                            <input type="email" id="inlineGateEmail" placeholder="Email address" required autocomplete="email">
+                            <input type="email" id="inlineGateEmail" aria-describedby="inlineGateError" placeholder="Email address" required autocomplete="email">
                         </div>
                         <button type="submit" class="inline-gate-btn">
                             <span class="gate-btn-text">Subscribe to free tips</span>
@@ -428,6 +422,7 @@ Include the job title, requirements, responsibilities, qualifications and everyt
                                 <span class="spinner spinner-sm"></span> Subscribing...
                             </span>
                         </button>
+                        <p class="field-error" id="inlineGateError" role="alert"></p>
                     </form>
                     <p class="inline-gate-trust">Join Shola's Tech Notes: free, 3 min a week. Unsubscribe anytime.</p>
                     <button type="button" class="inline-gate-skip" id="inlineGateSkip">No thanks</button>
@@ -688,6 +683,11 @@ Include the job title, requirements, responsibilities, qualifications and everyt
         </div>
     </section>
 
+    <!-- Pop-up message: outside the results, so it still shows once they are hidden -->
+    <div class="toast" id="toast" style="display: none;">
+        <span class="toast-icon" aria-hidden="true">✓</span>
+        <span class="toast-message" id="toastMessage"></span>
+    </div>
     <!-- Screen readers hear each toast through this; the toast itself is visual only. -->
     <div class="sr-only" id="toastLive" role="status" aria-live="polite"></div>
 
@@ -851,7 +851,7 @@ Include the job title, requirements, responsibilities, qualifications and everyt
     </div>
 
     <script src="/static/js/scan-utils.js?v=7"></script>
-    <script src="/static/js/app.js?v=39"></script>
+    <script src="/static/js/app.js?v=41"></script>
     <script src="/static/js/share.js?v=3"></script>
     <script src="/static/js/feedback.js?v=2"></script>
 </body>

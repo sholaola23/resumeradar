@@ -371,6 +371,40 @@ class ScanTests(Base):
                 if other != field:
                     self.assertEqual(result[other], SCAN[other], (field, other))
 
+    def test_a_rewrite_that_uses_the_other_lists_field_names_is_kept(self):
+        """Two of six real scans lost a finished section rewrite (#198)."""
+        swaps = {'critical_improvements': {'issue': 'current_issue', 'suggestion': 'suggested_approach'},
+                 'rewrite_suggestions': {'current_issue': 'issue', 'suggested_approach': 'suggestion'}}
+        for field, names in swaps.items():
+            item = SCAN[field][0]
+            for swapped in ([a] for a in names), [list(names)]:
+                for keys in swapped:
+                    odd = {names[k] if k in keys else k: v for k, v in item.items()}
+                    before = len(self.cached)
+                    result = self.scan({**SCAN, field: [item, odd]})
+                    self.assertEqual(result[field], [item, item], (field, keys))
+                    self.assertNotIn('partial_note', result)
+                    self.assertEqual(len(self.cached), before + 1)
+                    self.assertIn(f'{field}.{keys[0]} sent as {names[keys[0]]}', self.log.getvalue())
+            # Its own name wins when an entry has both.
+            both = {**item, **{other: 'Something else' for other in names.values()}}
+            self.assertEqual(self.scan({**SCAN, field: [both]})[field], [item])
+
+    def test_the_log_says_which_field_lost_an_entry_and_why(self):
+        item = SCAN['rewrite_suggestions'][0]
+        for wrong, why in ((None, 'is absent'), (7, 'is not text'), (' ', 'is empty'), ('{"Secret": "x"}', 'looks like code')):
+            self.scan({**SCAN, 'rewrite_suggestions': [item, {**item, 'suggested_approach': wrong, 'Secret': 'Secret'}]})
+            self.assertIn(f'rewrite_suggestions.suggested_approach {why}\n', self.log.getvalue())
+        self.assertNotIn('Secret', self.log.getvalue())
+
+    def test_the_note_says_some_when_some_of_a_list_is_shown(self):
+        for field, name in ai_analyzer._PART_NAMES.items():
+            if field == 'summary':
+                continue
+            note = self.scan({**SCAN, field: [SCAN[field][0], 7]})['partial_note']
+            some = 'advice on how to add keywords' if field == 'keyword_suggestions' else name
+            self.assertIn(f'did not come through: some of the {some}. ', note)
+
     def test_a_cut_off_reply_keeps_every_finished_item(self):
         """At every point, whatever Claude finished writing is still shown."""
         text = json.dumps(SCAN)

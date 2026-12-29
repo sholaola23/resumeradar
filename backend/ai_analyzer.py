@@ -68,6 +68,10 @@ _SCAN_SCHEMA = {
     "quick_wins": [REQUIRED],
     "cover_letter_points": [REQUIRED],
 }
+# critical_improvements and rewrite_suggestions hold the same two things under
+# different names, so an entry that uses the other list's name still counts (#198).
+_SCAN_ALSO = {"issue": "current_issue", "current_issue": "issue",
+              "suggestion": "suggested_approach", "suggested_approach": "suggestion"}
 _SCAN_KEYS = set(_SCAN_SCHEMA)
 # The lists shown as AI advice. The summary and cover letter points also have
 # rule-based versions, which carry no AI label.
@@ -82,6 +86,8 @@ _PART_NAMES = {
     "quick_wins": "improvements to start with",
     "cover_letter_points": "cover letter points",
 }
+# The same when some of a list was kept. Any other is "some of the" and its name.
+_SOME_OF = {"keyword_suggestions": "some of the advice on how to add keywords"}
 # The clinic page shows only these.
 _CLINIC_PART_NAMES = {"summary": "summary", "critical_improvements": "key improvements", "quick_wins": "quick wins"}
 
@@ -215,11 +221,12 @@ def _scan_limit_note():
             "Scan again tomorrow if you want AI advice too.")
 
 
-def _partial_note(missing, part_names, unread):
+def _partial_note(missing, part_names, unread, found):
     """Shown on the results page when part of the AI reply could not be used,
     or Claude was not sent all of the text (unread says what). Empty when the
-    page never shows the parts that are missing."""
-    names = [part_names[field] for field in missing if field in part_names]
+    page never shows the parts that are missing. found: what was kept."""
+    names = [_SOME_OF.get(field, f"some of the {part_names[field]}") if isinstance(found[field], list) and found[field]
+             else part_names[field] for field in missing if field in part_names]
     if not names:
         return unread
     parts = names[0] if len(names) == 1 else f"{', '.join(names[:-1])} and {names[-1]}"
@@ -232,7 +239,8 @@ def _scan_suggestions(message, keyword_results, clinic, sent, unread_cv):
     of fields in the right shape. Without any usable advice list the visitor
     gets the rule-based suggestions, and whole is False. sent: the
     ai_input.PromptText Claude was given. unread_cv: what it was not."""
-    found, missing = ai_reply.read_json(message, _SCAN_SCHEMA)
+    problems = []
+    found, missing = ai_reply.read_json(message, _SCAN_SCHEMA, also=_SCAN_ALSO, problems=problems)
     found = _no_em_dashes(found)
     had_advice = any(found[field] for field in _ADVICE_LISTS)
     emptied = _drop_untrue_advice(found, unread_cv)
@@ -243,10 +251,14 @@ def _scan_suggestions(message, keyword_results, clinic, sent, unread_cv):
         # The rule-based report has no place for the note on what was not read.
         if found[field] and (has_advice or not unread):
             suggestions[field] = found[field]
+    # Field names are ours. The reply is written from the user's CV, so
+    # its text must never reach the logs.
+    details = ", ".join(dict.fromkeys(problems))
     if missing:
-        # Field names are ours. The reply is written from the user's CV, so
-        # its text must never reach the logs.
-        print(f"AI reply could not be parsed in full (missing or cut short: {', '.join(missing)})")
+        print(f"AI reply could not be parsed in full (missing or cut short: {', '.join(missing)})"
+              + (f". Details: {details}" if details else ""))
+    elif details:
+        print(f"AI reply was read in full. Details: {details}")
     if had_advice and not has_advice:
         # Claude answered, so this is not an outage, and asking again would cost the same.
         suggestions["partial_note"] = ("Your CV is long and the AI did not read all of it. Its advice was about things in "
@@ -256,7 +268,7 @@ def _scan_suggestions(message, keyword_results, clinic, sent, unread_cv):
         suggestions["api_error"] = "AI analysis temporarily unavailable. Showing rule-based suggestions."
         return suggestions, False
     part_names = _CLINIC_PART_NAMES if clinic else _PART_NAMES
-    note = _partial_note(missing, part_names, unread)
+    note = _partial_note(missing, part_names, unread, found)
     emptied = [part_names[field] for field in emptied if field in part_names and field in _ADVICE_LISTS]
     if emptied:
         note += f" We left this out because it was about things in the part it had not read: {', '.join(emptied)}."
