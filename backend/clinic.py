@@ -379,13 +379,12 @@ _LETTER = "A-Za-z\u00aa\u00ba\u00c0-\u00d6\u00d8-\u00f6\u00f8-\u024f\u0300-\u036
 _LOCAL = "[" + _LETTER + _NO_WIDTH + r"0-9._%+'" + "\u2019\\-]"
 _WORD = "[" + _LETTER + _NO_WIDTH + "0-9\\-]{1,60}+"
 _WIDE_EMAIL_RE = re.compile("(?P<n>" + _LOCAL + "++(?P<at>@(?:" + _WORD + r"\.)+[" + _LETTER + "]{2,})?)")
-# Broken by the end of a line, at any point after the name. A narrow column can
-# break one twice.
+# Broken by the end of a line at any point after the name, once or twice.
 _NEW_LINE = r"[ \t]{0,3}\n[ \t]{0,3}"
+_DOMAIN_PART = r"(?:\.?" + _WORD + r"){0,5}+\.?+"
 _BROKEN_EMAIL_RE = re.compile(
-    "(?P<n>(?P<local>" + _LOCAL + r"++)(?P<at>[ \t]{0,3}\n[ \t]{0,3}@(?=[a-z0-9])(?:" + _WORD + r"\.)+[a-z]{2,}"
-    "|@(?P<twice>(?:" + _WORD + ")?+" + _NEW_LINE + _WORD + r"(?:\." + _NEW_LINE + r"[a-z]{2,6}(?:\.[a-z]{2,3})?(?!\w)|(?<=-)" + _NEW_LINE + _WORD + r"(?:\." + _WORD + ")+))"
-    "|@(?P<first>(?:" + _WORD + r"\.){0,3}(?:" + _WORD + r")?+)[ \t]{0,3}\n[ \t]{0,3}(?P<second>(?:" + _WORD + r")?+(?:\." + _WORD + "){0,3}+))?)")
+    "(?P<n>(?P<local>" + _LOCAL + "++)(?P<at>(?P<line>" + _NEW_LINE + ")?@(?P<domain>" + _DOMAIN_PART + "))?)"
+    "(?(at)(?=(?P<one>" + _NEW_LINE + _DOMAIN_PART + ")(?P<two>" + _NEW_LINE + _DOMAIN_PART + ")?)?)")
 _SPELT_EMAIL_RE = re.compile(
     "(?i)(?<!" + _LOCAL + ")(?P<n>(?P<local>" + _LOCAL + r"++)(?P<at>[ \t]{0,2}[(\[{][ \t]?at[ \t]?[)\]}][ \t]{0,2}|[ \t]{0,2}@[ \t]{0,2}\n?[ \t]{0,3})"
     + _WORD + r"(?P<dot>\.|[ \t]{0,2}[(\[{][ \t]?dot[ \t]?[)\]}][ \t]{0,2})" + _WORD + r"(?:(?P=dot)" + _WORD + "){0,3})")
@@ -418,8 +417,11 @@ _PAIRS_PHONE_RE = re.compile(
 # Running on to the next line.
 _WRAPPED_PHONE_RE = re.compile(
     r"(?m)(?P<n>(?:(?<![\w+])\+\d{2}" + _GAP + r"\d{2,4}|(?<!\d)07\d{3})[ \t]{0,3}\n[ \t]{0,3}\d{3}[ \-]?\d{3})(?=[ \t]{0,8}$)")
-# Broken by the end of a line after a hyphen.
-_BROKEN_PHONE_RE = re.compile(r"(?<![\w+])(?P<n>(?:\+|\(?0)\d(?:" + _GAP + r"\d){1,11} ?-[ \t]{0,3}\n[ \t]{0,3}\d{3,4}(?:" + _GAP + r"\d){0,6})" + _END)
+# Broken by the end of a line at a space or after a hyphen.
+_BROKEN_PHONE_RE = re.compile(
+    r"(?<![\w+])(?<!\d[.,/])(?P<n>(?P<start>(?:\+\(?|\(?0)\d(?:" + _GAP + r"\d){1,8}\)?)(?P<dash> ?-)?[ \t]{0,3}\n[ \t]{0,3}" + _NOT_YEARS
+    + r"(?P<rest>\d{2,4}(?:" + _GAP + _NOT_YEARS + r"\d){0,6}))" + _END
+    + r"(?(dash)|(?![ \t]{1,3}(?!(?:mobile|mob|cell|home|work|office|or|and)(?![a-z]))[a-z0-9]|[%/]|[.,]\d))")
 _TIMES_RE = re.compile(r"(?:[01]\d|2[0-4])[0-5]\d ?[" + _DASH + r"/] ?(?:[01]\d|2[0-4])[0-5]\d(?!\d)")
 
 # ID numbers.
@@ -479,25 +481,37 @@ def _after(match, length):
 def _is_name(match):
     """Not the start of an ID number: "Passport No: S3 1234567"."""
     label = _ENDS_WITH_ID_LABEL_RE.search(_before(match, 60))
-    return not label or bool(re.search(r"[\n|,;]", label["gap"])) and not re.match(r"[ \-]?\d{6}", _after(match, 7))
+    more = r"[ \-]?\d{6}" if label and re.search(r"[\n|,;]", label["gap"]) else r"(?![ \-]?(?:19|20)\d\d(?!\d))(?:[ \-]?\d){3}"
+    return not (label and re.match(more, _after(match, 7)))
 
 
 def _has_domain(match):
     return bool(match["at"])
 
 
+_MORE_WORDS_RE = re.compile(r"[ \t]{1,3}[a-z]")
+
+
 def _is_broken_email(match):
-    first, second = match["first"], match["second"]
-    if match["twice"]:
-        return True
-    if first is None:
-        # "Engineer", then "@acme.com", reads as a word and a handle.
-        return bool(match["at"]) and not (re.fullmatch("[A-Z][a-z]+", match["local"]) or match["local"].lower() in _SKILLS)
-    if second.lower() in _SKILLS:   # "Engineer@acme", then "Node.js"
+    """The group the address ends with. It goes on to the next line until it
+    has a full domain, unless a skill or a plain word starts there."""
+    if not match["at"]:
         return False
-    if re.search(r"\.[^.]?$", first):   # only the ending is on the next line
-        return bool(re.fullmatch(r"[a-z]{1,6}(?:\.[a-z]{2,3})?", second))
-    return "." not in first and bool(re.search(r"\.[" + _LETTER + r"]{2,}$", second))
+    if match["line"] and (re.fullmatch("[A-Z][a-z]+", match["local"]) or match["local"].lower() in _SKILLS):
+        return False   # "Engineer", then "@acme.com"
+    domain, last = match["domain"], "at"
+    for line in ("one", "two"):
+        if re.search(r"[^.]\.[" + _LETTER + "]{2,}$", domain):
+            break
+        part = (match[line] or "").strip()
+        if not part or part.lower() in _SKILLS and (part != part.lower() or "." in part):   # "Engineer@acme", then "Node.js"
+            return False
+        if domain.endswith(".") and "." not in part and (
+                line == "one" and not domain[0].isupper() and re.fullmatch("[A-Z][a-z]+", part)
+                or len(part) > 6 and _MORE_WORDS_RE.match(match.string, match.end(line))):   # "at acme.", then "Maintained the site"
+            return False
+        domain, last = domain + part, line
+    return last if re.search(r"[^.]\.[" + _LETTER + "]{2,}$", domain) else False
 
 
 def _is_spelt_email(match):
@@ -517,7 +531,14 @@ def _is_phone(match):
 
 
 def _is_broken_phone(match):
-    return 9 <= len(_digits(match["n"])) <= 15 and _is_phone(match)
+    start = match["start"]
+    if start[0] != "+" and (_is_dates_or_scores(start) or re.search(r"\d" + _GAP + "$", _before(match, 6))):   # the end of a number or a date
+        return False
+    size = len(_digits(start.replace("(0)", "")))
+    if size > 9 or size == 9 and len(match["rest"]) != 3:   # it may be all there
+        return False
+    return 9 <= len(_digits(match["n"])) <= 13 and _is_phone(match) and not (
+        _is_dates_or_scores(start) and _is_dates_or_scores(match["rest"]) or _TIMES_RE.match(start) or re.match(r"\+\d{1,3} 000", start))
 
 
 def _is_touching_phone(match):
@@ -595,12 +616,17 @@ def _is_mixed(number):
     return number.isalnum() and not re.fullmatch(r"[A-Za-z]{0,2}\d+[A-Za-z]?", number)
 
 
+_ENDS_WITH_NO = r"(?i)(?:" + _NO + r"|number|num|[#\u2116:])[\W_]*$"
+
+
 def _is_labelled_id(match):
     number, after = match["n"], _after(match, 3)
     if "," in match["gap"] and re.match(r"[ \t](?!exp|valid|iss|and |until)[a-z]{3}", _after(match, 7)):   # "Issued ID, 1250450 cards"
         return False
     if _is_mixed(number):   # "Passport C4VKLFTK9", but not "IC design" words such as "IC STM32F4"
-        if "\n" in match["gap"] and not re.search(r"(?i)(?:" + _NO + r"|number|num|[#\u2116:])\W*$", match["label"] + match["gap"]):
+        if match["gap"].strip(" \t:") and "\n" not in match["gap"] and re.fullmatch(r"[A-Za-z]{3,}\d{1,4}", number) and not re.search(_ENDS_WITH_NO, match["label"] + match["gap"]):
+            return False   # "UK passport / Windows10"
+        if "\n" in match["gap"] and not re.search(_ENDS_WITH_NO, match["label"] + match["gap"]):
             return _is_lone_id(match)   # "British passport", then "Windows10"
         return len(_digits(number)) >= 5 or ":" in match["gap"] or not re.fullmatch("(?i)" + _SHORT_ID_WORD + "|ni", match["label"].strip())
     if len(_digits(number)) < 5 or _is_dates_or_scores(number) and _YEAR_RE.search(number) or _is_date_time_or_mark(number):
@@ -702,9 +728,15 @@ def _masked(text, spans, char):
 
 
 def _spans(pattern, is_one, text):
-    groups = pattern.groupindex
-    return [match.span("m" if "m" in groups and match["m"] else "n" if "n" in groups else 0)
-            for match in pattern.finditer(text) if is_one(match)]
+    groups, found = pattern.groupindex, []
+    for match in pattern.finditer(text):
+        last = is_one(match)   # a check can name the group that the run ends with
+        if last:
+            start, end = match.span("m" if "m" in groups and match["m"] else "n" if "n" in groups else 0)
+            start, end = max(start, found[-1][1] if found else 0), match.end(last) if isinstance(last, str) else end
+            if start < end:
+                found.append((start, end))
+    return found
 
 
 def remove_identifiers(text):

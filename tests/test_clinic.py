@@ -648,7 +648,7 @@ class IdentifierTests(unittest.TestCase):
                     left = clinic.remove_identifiers(layout.format(number))
                     self.assertNotIn(number[-4:], left, layout.format(number))
                     self.assertIn(clinic.REMOVED, left)
-        for text in ('Passport No: ABCDE1234F', 'Passport No: c4vklftk9', 'Passport No | Nationality\nC4VKLFTK9 | German'):
+        for text in ('Passport No: ABCDE1234F', 'Passport No ____ ABCDE1234F', 'Passport No: c4vklftk9', 'Passport No | Nationality\nC4VKLFTK9 | German'):
             self.assertNotRegex(clinic.remove_identifiers(text), r'\d', text)
 
     def test_any_mark_after_a_label(self):
@@ -685,6 +685,51 @@ class IdentifierTests(unittest.TestCase):
     def test_email_broken_twice(self):
         for text in ('jane.sample@\nexample-mail.\ncom', 'jane.sample@exam\nple-mail.\ncom', 'jane.sample@\nlong-\nname.co.uk'):
             self.assertEqual(clinic.remove_identifiers(text + '\nPython'), clinic.REMOVED + '\nPython', text)
+
+    def test_email_broken_anywhere(self):
+        """Once or twice, whatever the number of parts, the ending or the capitals."""
+        for address in ('j_sample@students.long-university.ac.uk', 'jane@mail.example.com', 'jane.sample@dept.example.co.uk', 'jane@a.b.example.org',
+                        'jane@example.technology', 'jane@EXAMPLE.COM', 'JANE.SAMPLE@Mail.Example.Com', 'jane@example.com'):
+            local, start = address.split('@')[0], address.index('@')
+            for first in range(start, len(address)):
+                for second in [None, *range(first + 1, len(address))]:
+                    broken = address[:first] + '\n' + (address[first:] if second is None else address[first:second] + '\n' + address[second:])
+                    left = clinic.remove_identifiers(f'Python\n{broken}\nSQL')
+                    self.assertNotIn(local, left, broken)
+                    self.assertNotIn('@', left, broken)
+                    self.assertTrue(left.startswith('Python\n[removed]') and left.endswith('\nSQL'), (broken, left))
+        for text in ('Engineer@acme.\nPython', 'Engineer@acme\nTeam lead', 'Engineer@acme\nPython\nNode.js', 'Engineer@acme\nnode.js and react', 'Engineer@acme.\nmaintained the site', 'Team@acme.\nThen'):
+            self.assertEqual(clinic.remove_identifiers(text), text, text)
+
+        self.assertEqual(clinic.remove_identifiers('jane@acme.\njohn@acme.\ncom\nLondon office\nTel 07700 900123 and more text'),
+                         '[removed]\nLondon office\nTel [removed] and more text')
+
+    def test_phone_broken_at_a_space(self):
+        for text in ('Tel 07700-\n900123 mobile', 'Tel 07700\n900123 mobile', '+65 9123\n4567 or email', '07700-\n900123 any time'):
+            self.assertAllGone(text)
+        for number in ('+60 12-345 6789', '+65 9123 4567', '+91 98765 43210', '+44 20 7946 0958', '+44 (0)20 7946 0958', '+1 555 123 4567',
+                       '+44 7700 900 123', '+44 7700 900123', '+60123 456 789', '012-345 6789', '020 7946 0958', '07700 900123', '07700 900 123', '(020) 7946 0958'):
+            for at in (i for i, sign in enumerate(number) if sign == ' ' and i > 3):
+                for layout in ('{}', 'Phone: {}', 'Python\n{}\nSQL', 'Leeds\n{}\njane@example.com', '{}\n2019 - 2023'):
+                    text = layout.format(number[:at] + '\n' + number[at + 1:])
+                    self.assertAllGone(text, '20192023' if '2023' in text else '')
+        for after in ('10 000 000 downloads', '2018 to 2020', '09:00 - 17:00', '12-3-4 Jalan Example', '1920x1080', '45 staff', '100', '1250'):
+            for phone in ('012-345 6789', '+65 9123 4567', '07700 900123', '03-1234 5678'):
+                self.assertEqual(clinic.remove_identifiers(f'Tel: {phone}\n{after}'), f'Tel: [removed]\n{after}')
+        for text in ('+15% 2019\n4500 users', '2019 - 2023\n1250 users', '+20\n1250 calls', '+12 000\n4500 users', '01/2019\n03/2023', '0900 - 1700\n0900 - 1700',
+                     'Grew +20 2019\n2019 - 2023', '0.95\n12345', '06.04.10\n81629'):
+            self.assertEqual(clinic.remove_identifiers(text), text, text)
+
+    def test_names_with_figures_kept_in_a_list_with_a_label(self):
+        names = ('ISO27001', 'PRINCE2', 'AZ-104', 'ISO 27001', 'EC2')
+        for mark in (' \u2022 ', ' \u00b7 ', ' / ', ' - ', ' \u2013 ', ': ', ', ', '; ', ' | ', '\n', ' '):
+            for label in ('Entra ID', 'UK passport', 'British passport', 'Digital IC'):
+                for name in names + (('Windows10',) if mark not in (': ', ' ') else ()):
+                    for after in ('', ' \u2022 SIEM', ' 2019'):
+                        text = f'Okta \u2022 {label}{mark}{name}{after}'
+                        self.assertEqual(clinic.remove_identifiers(text), text, text)
+        for text in ('Passport No: S3 1234567', 'Passport: S3 123 4567', 'UK passport \u2022 C4VKLFTK9', 'UK passport - A1234567', 'UK passport / 12345678', 'Passport - X1234AB', 'Passport \u2013 c4vklftk9', 'Passport - ABCDE1234F'):
+            self.assertAllGone(text)
 
     def test_a_label_decides_only_for_what_belongs_to_it(self):
         for text in ('British passport holder\nCOMP1010 Programming', 'Full UK passport\n\nWindows10 rollout', 'British passport, ISO27001 lead auditor',
