@@ -1,12 +1,17 @@
 """gunicorn's logger, without the part of a web address after the "?".
 
+It also writes a line when a POST starts. The usual line comes only at the end,
+so a scan that never finishes would leave no other trace of what it was.
+
 That part can hold text somebody typed. gunicorn writes the address in the
 request line and the Referer of its access log, and quotes it in its own
 messages about refused and failed requests. gunicorn.conf.py puts this class in
 gunicorn's place, however the log is switched on. Starting gunicorn with
 another config file (-c) or --logger-class would bypass it.
 """
+import itertools
 import logging
+import os
 import sys
 
 from gunicorn.glogging import Logger
@@ -22,7 +27,7 @@ class _RequestMessages(logging.Filter):
 
     def filter(self, record):
         message = str(record.msg)
-        # At debug level gunicorn also notes each request's path.
+        # Debug messages can quote a request too.
         about_request = message.startswith(_FAILED) or record.levelno == logging.DEBUG
         if isinstance(record.args, tuple):
             record.args = tuple(
@@ -42,12 +47,21 @@ class _RequestMessages(logging.Filter):
 
 
 _request_messages = _RequestMessages()
+_count = itertools.count(1)
 
 
 class RequestLogger(Logger):
     def setup(self, cfg):
         super().setup(cfg)
         self.error_log.addFilter(_request_messages)
+
+    def started(self, req):
+        """Note that a POST has started. Every scan, email and AI tool is one."""
+        if req.method == 'POST':
+            # The first half is the worker's process ID, as in "WORKER TIMEOUT (pid:12)".
+            req.log_number = f'{os.getpid()}-{next(_count)}'
+            self.access_log.info('%s "POST %s" started %s', self.now(),
+                                 log_safe.address(req.uri), req.log_number)
 
     def atoms(self, resp, req, environ, request_time):
         atoms = super().atoms(resp, req, environ, request_time)
@@ -56,4 +70,5 @@ class RequestLogger(Logger):
         # The cut takes the protocol off the request line too, so build it again.
         atoms['r'] = f"{atoms['m']} {log_safe.address(environ['RAW_URI'])} {atoms['H']}"
         atoms['q'] = atoms['{query_string}e'] = ''
+        atoms['n'] = getattr(req, 'log_number', '-')
         return atoms
