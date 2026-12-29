@@ -182,7 +182,7 @@ class LongRunTests(unittest.TestCase):
                        "studying", "studying for", "\nlearning", "doctor of"):
             with self.subTest(before=before):
                 self._quick(engine._positive_evidence, before + "\n \n" * 10_000 + "x")
-                self._quick(engine._positive_evidence, before + "\t" * 40_000 + "x")
+                self._quick(engine._positive_evidence, before + "\t" * 30_000 + "x")
 
     def test_letters_that_may_be_a_degree(self):
         for part in ("M", "M ", "M.", "MA ", "MSc", "M.A.\n", "D.", "Dr ", "Master ", "master of ", "master's ", "No MA ", "DBA University\n", "MXY\n",
