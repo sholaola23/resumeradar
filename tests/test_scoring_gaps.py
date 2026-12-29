@@ -167,7 +167,7 @@ class AtsFormattingTests(unittest.TestCase):
         for extra, expected in ((100, 5), (300, 15), (500, 20), (900, 15), (1300, 10)):
             with self.subTest(extra=extra):
                 result = engine.analyze_ats_formatting(ats_cv(extra_words=extra))
-                self.assertEqual(points(result, "Word count (400-800 ideal)"), expected)
+                self.assertEqual(points(result, "Word count"), expected)
 
     def test_word_count_band_edges(self):
         for count, expected in ((149, 5), (150, 15), (399, 15), (400, 20), (800, 20),
@@ -175,7 +175,7 @@ class AtsFormattingTests(unittest.TestCase):
             with self.subTest(count=count):
                 result = engine.analyze_ats_formatting(words(count))
                 self.assertEqual(result["word_count"], count)
-                self.assertEqual(points(result, "Word count (400-800 ideal)"), expected)
+                self.assertEqual(points(result, "Word count"), expected)
 
     def test_long_cv_is_info_not_warning(self):
         result = engine.analyze_ats_formatting(ats_cv(extra_words=1300))

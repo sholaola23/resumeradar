@@ -82,7 +82,8 @@
     // have counted the go and paid for the AI call, so the person chooses.
     // say.queued() shows that it is waiting for its next try, say.retrying() that
     // the try is under way (the page can't tell yet if it got in). say.stale() is
-    // true once nobody is waiting for the answer, so no more tries are sent. ----
+    // true once nobody is waiting for the answer, so no more tries are sent.
+    // say.beforeTry(signal) can get the body ready, or stop the try. ----
     function send(url, options, say) {
         var busyLeft = BUSY_RETRIES;
         return new Promise(function (resolve, reject) {
@@ -94,7 +95,7 @@
                 var retrying = busyLeft < BUSY_RETRIES ? setTimeout(say.retrying, 2000) : null;
                 var opts = Object.assign({ credentials: 'same-origin' }, options);
                 if (ctrl) opts.signal = ctrl.signal;
-                fetch(url, opts).then(function (r) {
+                Promise.resolve(say.beforeTry && say.beforeTry(opts.signal)).then(function () { return fetch(url, opts); }).then(function (r) {
                     clearTimeout(timer); clearTimeout(retrying);
                     return r.json().catch(function () { return null; }).then(function (d) {
                         // An answer that isn't ours (a gateway's error page) is a fault, not a result.
@@ -106,9 +107,9 @@
                         }
                         resolve({ ok: r.ok, status: r.status, d: d });
                     });
-                }).catch(function () {
+                }).catch(function (err) {
                     clearTimeout(timer); clearTimeout(retrying);
-                    reject(new Error('network'));
+                    reject(err.message === 'file unreadable' ? err : new Error('network'));
                 });
             }
             attempt();
@@ -143,6 +144,22 @@
         if (this.value.trim()) $('resumeFile').value = '';
     });
 
+    // Browsers can't send a file that was edited, moved or deleted after it was
+    // chosen. Chromium fails the request as if there were no connection, and
+    // Firefox sends a broken one. Reading the whole file first finds out, and
+    // the copy it read is what gets sent.
+    function readCV(file, signal) {
+        return new Promise(function (resolve, reject) {
+            var reader = new FileReader();
+            reader.onload = function () { resolve(new Blob([reader.result], { type: file.type })); };
+            // Offline, a file kept in the cloud can't be read either, so that is a connection problem.
+            reader.onerror = function () { reject(new Error(navigator.onLine === false ? 'offline' : 'file unreadable')); };
+            reader.onabort = function () { reject(new Error('too slow')); };
+            if (signal) signal.addEventListener('abort', function () { reader.abort(); });
+            reader.readAsArrayBuffer(file);
+        });
+    }
+
     var last = null;
     function scan() {
         var jd = $('jobDescription').value.trim();
@@ -154,13 +171,17 @@
         var form = new FormData();
         form.append('job_description', jd);
         form.append('role', role ? role.value : '');
-        if (file) form.append('resume_file', file); else form.append('resume_text', cv);
+        if (!file) form.append('resume_text', cv);
 
         show($('scanError'), false); show($('fileError'), false); show($('results'), false);
         $('scanBtn').disabled = true;
         progress(true, 'Checking your CV…');
         send('/api/clinic/scan', { method: 'POST', body: form },
-            { queued: function () { progress(true, QUEUED, true); }, retrying: function () { progress(true, RETRYING); } })
+            { queued: function () { progress(true, QUEUED, true); }, retrying: function () { progress(true, RETRYING); },
+                // Before every try, so a scan that waited in the queue can't send an old version.
+                beforeTry: file && function (signal) {
+                    return readCV(file, signal).then(function (copy) { form.set('resume_file', copy, file.name); });
+                } })
             .then(function (res) {
                 progress(false);
                 if (!res.ok) {
@@ -174,7 +195,16 @@
                 last = { cv: res.d.resume_text, jd: jd, role: role ? role.value : '' };
                 render(res.d);
             })
-            .catch(function (e) { openFallback(); fail(e.message === 'network' ? 'No connection, or the connection is too slow. Your text is still here: try again.' : 'Your CV could not be checked. Your text is still here: try again.', true); })
+            .catch(function (err) {
+                if (err.message === 'file unreadable') {
+                    // The same file can't work a second time.
+                    if ($('resumeFile').files[0] === file) $('resumeFile').value = '';
+                    fail('Your CV file could not be read. It may have been changed, moved or deleted. Please choose it again or paste your CV text.', false);
+                    return;
+                }
+                openFallback();
+                fail(err.message === 'network' ? 'No connection, or the connection is too slow. Your text is still here: try again.' : 'Your CV could not be checked. Your text is still here: try again.', true);
+            })
             .then(function () { $('scanBtn').disabled = false; });
     }
     $('scanForm').addEventListener('submit', function (e) { e.preventDefault(); scan(); });

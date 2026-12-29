@@ -145,7 +145,7 @@ _DEGREE_CUE = re.compile(
 # "/" somewhere in the list, or the list ends with "or a related field".
 _FIELD_JOIN = re.compile(r"\s*(?:,\s*)?(?:(?:and\s*/\s*)?or\s+(?:(?:an?|any)\s+)?(?:other\s+)?"
                          r"(?:(?:related|similar|equivalent|relevant)\s+)?|/\s*)?", re.IGNORECASE)
-_RELATED_FIELD = re.compile(r"\s*,?\s*or\s+(?:an?\s+|any\s+)?(?:other\s+)?(?:related|similar|equivalent|relevant)\b",
+_RELATED_FIELD = re.compile(r"\s*(?:,\s*)?or\s+(?:an?\s+|any\s+)?(?:other\s+)?(?:related|similar|equivalent|relevant)\b",
                             re.IGNORECASE)
 # On a CV the subject often sits a line or two from the degree or heading.
 _CV_EDUCATION_CUE = re.compile(r"\b(?:education|academic|school|institute|university|college)\b", re.IGNORECASE)
@@ -483,8 +483,8 @@ TERM_ALIASES = {
     "entra id": [r"azure ad", r"azure active directory", r"microsoft entra"],
     "rbac": [r"role[- ]based access control"],
     "arm templates": [r"arm template"],
-    "ecs card": [r"(?:jib\s*/?\s*)?ecs (?:gold |black |white |blue )?card",
-                 r"(?:jib\s*/?\s*)?ecs\s*(?:/|or|and|&)\s*cscs (?:gold |black |white |blue )?card"],
+    "ecs card": [r"(?:jib\s*(?:/\s*)?)?ecs (?:gold |black |white |blue )?card",
+                 r"(?:jib\s*(?:/\s*)?)?ecs\s*(?:/|or|and|&)\s*cscs (?:gold |black |white |blue )?card"],
     "psm": [r"professional scrum master"],
     "record keeping": [r"record[- ]keeping", r"(?:kept|keep|keeping|maintain\w*) (?:accurate |clear |up-to-date )?records",
                        r"(?:care|daily|clinical|visit|case|patient|medication) (?:records|notes)"],
@@ -549,7 +549,7 @@ _TITLE_LIKE_CERTS = {
     "professional cloud architect", "associate cloud engineer", "professional data engineer",
 }
 _CERT_CUE = re.compile(r"\b(?:certif\w*|accredit\w*|credentials?|exams?|qualifications?)\b", re.IGNORECASE)
-_CERT_LEVEL_AFTER = re.compile(r"\s*[-–—(,]?\s*(?:associate|professional|specialty)\b", re.IGNORECASE)
+_CERT_LEVEL_AFTER = re.compile(r"\s*(?:[-–—(,]\s*)?(?:associate|professional|specialty)\b", re.IGNORECASE)
 # Words that can sit before "AI" without making it an employer's name.
 _AI_QUALIFIERS = {"generative", "gen", "conversational", "responsible", "applied", "agentic", "ethical",
                   "enterprise", "open", "using", "with", "of", "in", "and", "or", "for", "on", "the", "about"}
@@ -636,7 +636,7 @@ _SOFTER_WORD = re.compile(r"(?:prefer\w*|desir\w*|advantag\w*|bonus|nice|optiona
                           r"welcome\w*|valued)$", re.IGNORECASE)
 # "Not required, but would be a bonus" still asks for the term, as a nice-to-have.
 _SOFTER_AFTER = re.compile(
-    r"\s*,?\s*(?:but|though|although|however)\s+(?:it\s+|this\s+|that\s+|they\s+)?"
+    r"\s*(?:,\s*)?(?:but|though|although|however)\s+(?:it\s+|this\s+|that\s+|they\s+)?"
     r"(?:(?:would|will|could|is|are)\s+(?:be\s+)?)?(?:an?\s+|very\s+|highly\s+|really\s+)?"
     r"(?:prefer\w*|desir\w*|advantag\w*|bonus|nice|plus|useful|helpful|beneficial|welcome\w*|valued)\b",
     re.IGNORECASE)
@@ -750,7 +750,7 @@ _COMPANY_HEADING = re.compile(
     r"who we are|what we (?:can )?offer|what you(?:['’]ll| will) get|what['’]?s in it for you|"
     r"(?:the |our )?benefits|perks|why (?:join|work)\b.*|our (?:offer|story|values|culture|company)|"
     r"how to apply|to apply|the package|(?:salary|pay|rewards?) (?:and|&) benefits|rewards?")
-_ABOUT_HEADING = re.compile(r"\s*(?:#+|\*\*|__)?\s*(?:about\b|who we are)", re.IGNORECASE)
+_ABOUT_HEADING = re.compile(r"\s*(?:(?:#+|\*\*|__)\s*)?(?:about\b|who we are)", re.IGNORECASE)
 _ABOUT_EMPLOYER = re.compile(r"About [A-Z][\w&'’ -]*")  # "About Halden Logistics"
 _DESIRABLE_HEADING = re.compile(
     r"(?:\w+ )?(?:desirable|nice[ -]to[ -]haves?|bonus points?|preferred)(?: \w+){0,2}"
@@ -777,9 +777,17 @@ _APPLY_LINE = re.compile(r"\s*(?:to apply|how to apply|apply (?:now|today|online
                          r"send (?:your|us your|a) cv)\b", re.IGNORECASE)
 
 
+def _heading_text(line):
+    """A line without its heading marks: "## Skills:" and "**Skills**" are "Skills"."""
+    text = re.sub(r"^\s*(?:#+|\*\*|__)\s*", "", line)
+    # The lookbehind starts at the first mark only, so a long run of spaces or
+    # marks is read once, not once from each character in it.
+    return re.sub(r"(?<![\s:*#_])[\s:*#_]+$", "", text).strip()
+
+
 def _heading_kind(line):
     """"company", "desirable" or "role" for a heading line; None for any other line."""
-    text = re.sub(r"^\s*(?:#+|\*\*|__)\s*|[\s:*#_]+$", "", line).strip()
+    text = _heading_text(line)
     if not text or len(text) > 60 or text[0] in "-•*–" or text[-1] in ".!?" or len(text.split()) > 8:
         return None
     lower = text.lower()
@@ -801,7 +809,7 @@ _JOB_TOPIC_HEADING = re.compile(
 
 
 def _looks_like_job_topic_heading(line):
-    text = re.sub(r"^\s*(?:#+|\*\*|__)\s*|[\s:*#_]+$", "", line).strip()
+    text = _heading_text(line)
     return bool(text) and len(text.split()) <= 6 and bool(_JOB_TOPIC_HEADING.fullmatch(text))
 
 
@@ -1221,10 +1229,10 @@ def _alternatives(text, terms, join):
 
 
 # "CIMA, ACCA or ACA", "PSM I or CSM", "IOSH/NEBOSH": one of them is enough.
-_CERT_JOIN = re.compile(r"(?:\s*[-–]?\s*(?:\w{1,3}|associate|professional|practitioner|foundation|administrator))?"
-                        r"\s*\)?\s*(?:,\s*(?:or\s+)?|or\s+|/\s*)", re.IGNORECASE)
+_CERT_JOIN = re.compile(r"(?:\s*(?:[-–]\s*)?(?:\w{1,3}|associate|professional|practitioner|foundation|administrator))?"
+                        r"\s*(?:\)\s*)?(?:,\s*(?:or\s+)?|or\s+|/\s*)", re.IGNORECASE)
 # "AWS Certified Solutions Architect", "Certified Kubernetes Administrator (CKA)": one certification.
-_CERT_SAME = re.compile(r"\s*(?:[-–]\s*)?(?:administrator|associate|professional|developer)?\s*\(?\s*", re.IGNORECASE)
+_CERT_SAME = re.compile(r"\s*(?:[-–]\s*)?(?:(?:administrator|associate|professional|developer)\s*)?(?:\(\s*)?", re.IGNORECASE)
 _CERT_OR_AFTER = re.compile(r"(?:\s+\w{1,3})?\s*(?:,\s*)?(?:or|/)\s*\w", re.IGNORECASE)
 
 
@@ -1499,8 +1507,8 @@ def calculate_match(resume_keywords, job_keywords):
     substantive_count -= choice_extra
     results["score_status"] = "estimated"
     results["score_explanation"] = (
-        "Custom weighted keyword-overlap estimate, not an employer ATS score or hiring prediction. "
-        "Action verbs are informational and do not contribute to this match estimate."
+        "A keyword match estimate, not an employer ATS score or hiring prediction. "
+        "Action verbs are shown for information and don't count towards it."
     )
     if substantive_count < 3 or hard_count < 2:
         results["overall_score"] = None
@@ -1516,6 +1524,68 @@ _IN_PROGRESS_CUE = re.compile(r"\b(?:in progress|due to (?:finish|complete|end)|
                               r"due (?:in )?(?:\w+ )?\d{4})\b", re.IGNORECASE)
 
 
+@functools.lru_cache(maxsize=None)
+def _whole_word(pattern):
+    """`pattern`, matching only where the word ends."""
+    return re.compile(r'(?:' + pattern + r')(?!\w)', re.I)
+
+
+@functools.lru_cache(maxsize=4096)
+def _exactly_long(pattern, length):
+    """`pattern`, matching only when it takes exactly `length` characters."""
+    return re.compile(r'(?:' + pattern + r')(?!\w)(?<=\A[\s\S]{' + str(length) + r'})', re.I)
+
+
+def _blank_denied_lists(text, words, term, join, suffix):
+    """Blank each list of terms that ends in a denial ("Excel, SQL: none").
+
+    `words` are the patterns that make up `term`, in the order they are tried.
+    Works from the last term back to the first and remembers where each
+    position leads, so nothing is read twice.
+    Every reading of a term still counts: "ECS/CSCS gold card: none" is one
+    denied card, although "ECS" and "CSCS" are terms too.
+    """
+    joined, denied = re.compile(join, re.I), re.compile(suffix, re.I)
+    words = [(word, _whole_word(word)) for word in words]
+    ends = {}  # where a denied list can start -> where its denial ends
+    leads = {}  # where a term can end -> the same, or None
+
+    def leads_to(end):
+        if end not in leads:
+            joiner = joined.match(text, end)
+            denial = denied.match(text, end)
+            leads[end] = (joiner and ends.get(joiner.end())) or (denial and denial.end())
+        return leads[end]
+
+    def denial_from(start):
+        for word, pattern in words:
+            longest = pattern.match(text, start)
+            if not longest:
+                continue
+            if leads_to(longest.end()):
+                return leads_to(longest.end())
+            # The same words can stop earlier: "inspected and tested" or "inspected".
+            # Never after a space or inside a word, so a long gap in "ci   /cd" is
+            # skipped, not read again from each space in it.
+            for end in range(longest.end() - 1, start, -1):
+                if text[end - 1].isspace() or text[end].isalnum() or not leads_to(end):
+                    continue
+                if _exactly_long(word, end - start).match(text[start:end + 100]):
+                    return leads_to(end)
+        return None
+
+    for start in reversed([match.start() for match in re.finditer(r'(?=' + term + r')', text, re.I)]):
+        end = denial_from(start)
+        if end:
+            ends[start] = end
+    pieces, cursor = [], 0
+    for start in sorted(ends):
+        if start >= cursor:
+            pieces += [text[cursor:start], ' ' * (ends[start] - start)]
+            cursor = ends[start]
+    return ''.join(pieces) + text[cursor:]
+
+
 def _positive_evidence(text):
     """Remove explicit skill denials without discarding unrelated achievements.
 
@@ -1529,7 +1599,9 @@ def _positive_evidence(text):
     words += [pattern.pattern.lower() for pattern in _CASED_ALIASES.values()]  # "No ML experience"
     term = r'(?<!\w)(?:' + '|'.join(words) + r')(?!\w)'
     # "AZ-104 (Azure Administrator)" names one thing twice, so a bracket also joins terms.
-    terms = term + r'(?:\s*(?:,\s*(?:or\s+|and\s+)?|and\s+|or\s+|/|\()\s*' + term + r')*'
+    # Each space can be read one way only.
+    join = r'\s*(?:,\s*(?:(?:or|and)\s+)?|(?:and|or)\s+|[/(]\s*)(?!\s)'
+    terms = term + r'(?:' + join + term + r')*'
     experience = r'(?:experience|expertise|knowledge|proficiency|familiarity|exposure|skills?|certification)'
     # "no hands-on Git experience", "no commercial SwiftUI yet"
     kind = r"(?:(?:hands[- ]on|commercial|professional|practical|production|direct|formal|prior|real)\s+)*"
@@ -1544,7 +1616,7 @@ def _positive_evidence(text):
               # Plans and courses are not experience yet: "keen to grow into X", "Learning: X".
               r"|\b(?:keen|eager|hoping|hope|want(?:ing)?|looking|plan(?:ning)?|beginning|starting)\s+to\s+(?:learn|grow\s+into|"
               r"get\s+into|move\s+into|pick\s+up|gain|develop|study|train\s+in)\s+" + article +
-              r"|(?<!machine\s)(?<!deep\s)\b(?:currently\s+)?(?:learning|studying)\s*:?\s+"
+              r"|(?<!machine\s)(?<!deep\s)\b(?:currently\s+)?(?:learning|studying)(?:\s*:)?\s+"
               r"|\b(?:working|work)\s+(?:towards|through)\s+" + article + r"(?:\w+\s+)?"
               r"|\b(?:route|course|programme|training)\s+leading\s+to\s+" + article +
               r"|\bbuild(?:ing)?\s+up\s+(?:my|more|some)\s+"
@@ -1567,9 +1639,9 @@ def _positive_evidence(text):
     # "2023 – present" is a date range, not presentation skills.
     text = re.sub(r"(?<=\d)\s*(?:[–—-]|to)\s*present\b", blank, text, flags=re.I)
     text = re.sub(r'(?:' + prefix + r')' + terms + r'(?:\s+' + experience + r')?', blank, text, flags=re.I)
-    suffix = (r"(?:\s*[:—-]?\s*(?:no\s+" + experience + r"|not\s+(?:known|used|learned)|not\s+yet)\b"
+    suffix = (r"(?:\s*(?:[:—-]\s*)?(?:no\s+" + experience + r"|not\s+(?:known|used|learned)|not\s+yet)\b"
               r"|\s*:\s*(?:none|limited|minimal|working\s+towards)\b)")  # "Testing: limited so far"
-    text = re.sub(terms + suffix, blank, text, flags=re.I)
+    text = _blank_denied_lists(text, words, term, join, suffix)
     # "I have not yet held a site role or managed trades": everything up to
     # the end of that clause is something the person has not done.
     return re.sub(r"\b(?:have\s+not|haven['’]t|has\s+not|hasn['’]t|(?:do|does)\s+not\s+yet|(?:don|doesn)['’]t\s+yet|"
@@ -1581,7 +1653,7 @@ def _positive_evidence(text):
 # heading is a full list, not a choice. Used by analyze_requirements.
 _EXAMPLE_LIST_LEAD = re.compile(
     r'\b(?:tools?|technologies|frameworks?|platforms?|languages?)\s*\(\s*$'
-    r'|\b(?:such as|for example|e\.g\.|like)\s*[(:]?\s*$', re.I)
+    r'|\b(?:such as|for example|e\.g\.|like)\s*(?:[(:]\s*)?$', re.I)
 
 
 # A job heading about the work itself ("Responsibilities", "The role"),
@@ -1647,7 +1719,7 @@ def analyze_requirements(resume_text, job_description, match_results):
         has_or = False
         for pos in filtered + [(len(sentence) + 1, len(sentence) + 1, '')]:
             connector = sentence[group[-1][1]:pos[0]].strip() if group else ''
-            connected = bool(pos[2] and group and re.fullmatch(r',?\s*(?:or)?\s*|/', connector, re.I))
+            connected = bool(pos[2] and group and re.fullmatch(r',?\s*(?:or\s*)?|/', connector, re.I))
             if not connected and group:
                 keys = {item[2] for item in group}
                 # "tools (A, B, C)" and "such as A, B" also list options, not a full set.
@@ -1869,7 +1941,7 @@ def analyze_ats_formatting(resume_text):
         issues.append({
             "type": "warning",
             "message": f"Missing standard section headers: {', '.join(missing_sections).title()}",
-            "detail": "ATS systems look for standard section headers to categorise your information. Make sure you have clearly labelled sections."
+            "detail": "Label each section clearly, with standard headings such as Experience, Education and Skills."
         })
 
     sections_found_ratio = (len(required_sections) - len(missing_sections)) / len(required_sections)
@@ -1882,24 +1954,25 @@ def analyze_ats_formatting(resume_text):
         issues.append({
             "type": "warning",
             "message": "Your CV seems very short",
-            "detail": f"Your CV is about {word_count} words. Most effective CVs are 400-800 words. Consider adding more detail about your accomplishments."
+            "detail": f"Your CV is about {word_count} words. Add detail about what you did in each role and what came of it."
         })
         wc_points = 5
     elif word_count > 1200:
         issues.append({
             "type": "info",
             "message": "Your CV is quite long",
-            "detail": f"Your CV is about {word_count} words. For most roles, 1-2 pages (400-800 words) is ideal. Consider trimming less relevant details."
+            "detail": f"Your CV is about {word_count} words. Cut details that don't relate to the job you're applying for."
         })
         wc_points = 10
     elif 400 <= word_count <= 800:
         wc_points = 20
     else:
         wc_points = 15
-    checklist.append({"label": "Word count (400-800 ideal)", "passed": 400 <= word_count <= 800, "points": wc_points, "detail": f"{word_count} words"})
+    checklist.append({"label": "Word count", "passed": 400 <= word_count <= 800, "points": wc_points, "detail": f"{word_count} words. This check passes at 400 to 800"})
 
     # --- Check 4: Contact info (20 pts) ---
-    has_email = bool(re.search(r'[\w.-]+@[\w.-]+\.\w+', resume_text))
+    # One character before the "@" is enough: "[\w.-]+@" reads the same word more than once.
+    has_email = bool(re.search(r'[\w.-]@[\w.-]+\.\w', resume_text))
     has_phone = bool(re.search(r'[\+]?[\d\s\-\(\)]{10,}', resume_text))
     has_linkedin = bool(re.search(r'linkedin', resume_text, re.IGNORECASE))
 
@@ -1975,9 +2048,9 @@ def check_bullet_quantification(resume_text):
 
     bullet_pattern = re.compile(r'^\s*[-*\u2022\u25e6\u25aa\u25ba]\s+|^\s*\d+[.)]\s+')
     metric_pattern = re.compile(
-        r'\d+[\s]*[%$\u00a3\u20ac\u00a5]|'
+        r'\d[\s]*[%$\u00a3\u20ac\u00a5]|'
         r'[$\u00a3\u20ac][\s]*\d|'
-        r'\d+\s*(?:percent|million|billion|thousand|users|clients|projects|'
+        r'\d\s*(?:percent|million|billion|thousand|users|clients|projects|'
         r'team|members|employees|customers|revenue|sales|hours|days|weeks|'
         r'months|years|x\b)',
         re.IGNORECASE
@@ -2088,7 +2161,7 @@ def calculate_recruiter_tips_score(resume_text, job_description=""):
         "label": "CV length",
         "passed": length_ok,
         "points": rl_points,
-        "detail": f"{word_count} words (400-800 ideal)",
+        "detail": f"{word_count} words. This check passes at 300 to 1,000",
     })
 
     # --- Job title alignment (25 pts) ---
