@@ -53,6 +53,9 @@ PORT = int(sys.argv[1]) if len(sys.argv) > 1 else int(os.getenv('USER_CHECK_PORT
 
 OUTBOX = []
 BEEHIIV = []
+# How the fake senders answer: 'ok', or a way they fail. Set through
+# /__user-check/beehiiv/<mode> and /__user-check/resend/<mode>; reset puts 'ok' back.
+SENDERS = {'beehiiv': 'ok', 'resend': 'ok'}
 BLOCKED = []
 _lock = threading.Lock()
 
@@ -187,20 +190,24 @@ SCAN_REPLY = json.dumps(FIXTURES['fake_ai']['scan'])
 
 
 class _Message:
-    def __init__(self, text):
+    def __init__(self, text, stop_reason='end_turn'):
+        self.stop_reason = stop_reason
         self.content = [types.SimpleNamespace(type='text', text=text)]
         self.usage = types.SimpleNamespace(input_tokens=1200, output_tokens=300)
 
 
 # What fake Claude does now. 'ok' answers; 'down' raises, as a timeout or
 # outage would. Set through /__user-check/ai and put back to 'ok' by reset.
-AI_STATE = {'mode': 'ok'}
+# 'reply' replaces the canned scan, clinic or letter reply with any text.
+AI_STATE = {'mode': 'ok', 'reply': None, 'stop_reason': None}
 
 
 class _Messages:
     def create(self, model=None, max_tokens=None, messages=None, **_):
         if AI_STATE['mode'] == 'down':
             raise ConnectionError('user check: fake Claude is down')
+        if AI_STATE['reply'] is not None:
+            return _Message(AI_STATE['reply'], AI_STATE['stop_reason'])
         prompt = messages[0]['content'] if messages else ''
         if 'cover_letter_points' in prompt:
             return _Message(SCAN_REPLY)
@@ -230,6 +237,8 @@ import resend  # noqa: E402
 
 
 def _fake_resend_send(params, *_, **__):
+    if SENDERS['resend'] != 'ok':
+        raise ConnectionError('user check: fake Resend is down')
     with _lock:
         OUTBOX.append({
             'to': list(params.get('to') or []),
@@ -253,9 +262,16 @@ _real_post = requests.post
 
 def _fake_post(url, *args, **kwargs):
     if 'api.beehiiv.com' in str(url):
+        mode = SENDERS['beehiiv']
+        if mode == 'down':
+            raise ConnectionError('user check: fake Beehiiv is down')
+        if mode == 'refuses':
+            return types.SimpleNamespace(status_code=400, json=lambda: {'status': 400, 'errors': []})
         with _lock:
             BEEHIIV.append({'url': url, 'email': (kwargs.get('json') or {}).get('email')})
-        return types.SimpleNamespace(status_code=201, text='{}', json=lambda: {})
+        # 'ok' adds the address; any other mode is the status Beehiiv gives it.
+        status = 'active' if mode == 'ok' else mode
+        return types.SimpleNamespace(status_code=201, json=lambda: {'data': {'status': status}})
     return _real_post(url, *args, **kwargs)
 
 
@@ -274,7 +290,7 @@ import app as resumeradar  # noqa: E402
 
 if resumeradar._redis_client is None:
     sys.exit('user check: the app could not reach the private Redis, so nothing would be tested properly')
-from flask import jsonify, send_file  # noqa: E402
+from flask import jsonify, request, send_file  # noqa: E402
 
 flask_app = resumeradar.app
 
@@ -306,9 +322,18 @@ def _reset():
         OUTBOX.clear()
         BEEHIIV.clear()
         BLOCKED.clear()
-    AI_STATE['mode'] = 'ok'
+    AI_STATE.update(mode='ok', reply=None, stop_reason=None)
     resumeradar.read_upload = _real_read_upload
+    SENDERS.update(beehiiv='ok', resend='ok')
     return jsonify({'reset': True})
+
+
+@flask_app.post('/__user-check/ai-reply')
+def _ai_reply():
+    """Make fake Claude send this exact text, however broken, until reset."""
+    data = request.get_json()
+    AI_STATE.update(reply=data['text'], stop_reason=data.get('stop_reason', 'end_turn'))
+    return jsonify({'ok': True})
 
 
 _real_read_upload = resumeradar.read_upload
@@ -327,6 +352,14 @@ def _next_upload(answer):
 
     resumeradar.read_upload = refuse
     return jsonify({'next upload': answer})
+
+
+@flask_app.post('/__user-check/<sender>/<mode>')
+def _sender_mode(sender, mode):
+    if sender not in SENDERS:
+        return jsonify({'error': 'unknown sender'}), 400
+    SENDERS[sender] = mode
+    return jsonify({sender: mode})
 
 
 @flask_app.post('/__user-check/ai/<mode>')
@@ -364,7 +397,7 @@ def _sample_docx():
 
 
 # The user check's own routes skip the app's rate limits.
-for _name in ('_outbox', '_beehiiv', '_blocked', '_reset', '_sample_docx', '_ai_mode'):
+for _name in ('_outbox', '_beehiiv', '_blocked', '_reset', '_sample_docx', '_ai_mode', '_ai_reply', '_sender_mode'):
     resumeradar.limiter.exempt(flask_app.view_functions[_name])
 
 
