@@ -1353,6 +1353,56 @@ test.describe('Was this useful?', () => {
       .toBeLessThanOrEqual(0);
   });
 
+  for (const outcome of ['empty', 'failed', 'sent'] as const) {
+    test(`small screen: the message is on screen after Send comment (${outcome})`, async ({ page, guard }) => {
+      await page.setViewportSize({ width: 320, height: 568 });
+      if (outcome === 'failed') {
+        guard.allowConsole.push(/status of 503/);
+        await page.route('**/api/feedback', (route) => route.fulfill({ status: 503, body: '{}' }));
+      }
+      await scanPasted(page);
+      // Not every browser holds its place when the form closes, as Chromium does.
+      await page.addStyleTag({ content: '* { overflow-anchor: none !important; }' });
+      await page.locator('#feedbackYes').click();
+      if (outcome !== 'empty') await page.locator('#feedbackComment').fill('Clear and quick.');
+      // Put the button just above the bar, where the message is off the top.
+      const send = page.locator('#feedbackSend');
+      // The bar shows only after the scroll event that follows the click.
+      await expect(page.locator('#stickyCta')).toBeVisible();
+      const barTop = (await page.locator('#stickyCta').boundingBox())!.y;
+      await send.evaluate((el, top) => {
+        el.focus({ preventScroll: true });
+        window.scrollBy({ top: el.getBoundingClientRect().bottom - top, behavior: 'instant' });
+      }, barTop);
+      await page.keyboard.press('Enter');
+      const status = page.locator('#feedbackStatus');
+      await expect(status).toHaveText({ empty: /Write a comment first/, failed: /could not send/, sent: /has been sent/ }[outcome]);
+      // toBeVisible() passes for text scrolled out of view, so check where it is.
+      await expect(status).toBeInViewport({ ratio: 1 });
+      if (outcome === 'empty') await expect(page.locator('#feedbackComment')).toBeInViewport({ ratio: 1 });
+    });
+  }
+
+  test('a slow reply does not move the page once the visitor has scrolled away', async ({ page, guard }) => {
+    guard.allowConsole.push(/status of 503/);
+    await page.setViewportSize({ width: 320, height: 568 });
+    let reply = () => {};
+    const held = new Promise<void>((resolve) => (reply = resolve));
+    await page.route('**/api/feedback', async (route) => {
+      await held;
+      await route.fulfill({ status: 503, body: '{}' });
+    });
+    await scanPasted(page);
+    await page.locator('#feedbackYes').click();
+    await page.locator('#feedbackComment').fill('Clear and quick.');
+    await page.locator('#feedbackSend').click();
+    await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
+    reply();
+    await expect(page.locator('#feedbackStatus')).toHaveText(/could not send/);
+    await page.waitForTimeout(500); // long enough for a smooth scroll to have started
+    expect(await page.evaluate(() => window.scrollY)).toBe(0);
+  });
+
   test('vote yes and send a comment', async ({ page }) => {
     await scanPasted(page);
     await page.locator('#feedbackYes').scrollIntoViewIfNeeded();
