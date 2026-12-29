@@ -152,37 +152,21 @@ def _prompt_priorities(priorities):
             for item in priorities[:8]]
 
 
-# After a year an em dash may be a range ("2021 (dash) 2023") or a pause ("in 2021
-# (dash) today I lead"). An en dash is right for both, so nothing has to be guessed.
-_YEAR_DASH = re.compile(r"(?<=\b(?:19|20)\d\d)([ \t]*)\u2014(?=[ \t]*[^\s,.;:!?])")
-
-
-def _no_em_dashes(value):
-    """An AI reply with each em dash made a comma, or an en dash after a year."""
-    if isinstance(value, dict):
-        return {key: _no_em_dashes(item) for key, item in value.items()}
-    if isinstance(value, list):
-        return [_no_em_dashes(item) for item in value]
-    if not isinstance(value, str):
-        return value
-    value = _YEAR_DASH.sub("\\1\u2013", value)
-    value = re.sub(r"^[ \t]*\u2014[ \t]*|[ \t]*\u2014[ \t]*$", "", value, flags=re.MULTILINE)
-    value = re.sub(r"(?<=[,.;:!?])[ \t]*\u2014[ \t]*", " ", value)
-    return re.sub(r"[ \t]*\u2014[ \t]*", ", ", value)
-
-
-def _found_in_unread_cv(sent, cv, keyword_results):
-    """A prompt line naming the job's terms that our keyword check found only
-    in the part of the CV Claude was not sent. cv: the part it was sent."""
+def _found_in_unread_cv(sent, cv, resume_text, keyword_results):
+    """A prompt line naming the job's skills and certificates that are written,
+    word for word, only in the part of the CV Claude was not sent. cv: the part
+    it was sent. Degrees are never named: the score counts any degree as
+    meeting any other, so a match does not mean the CV has it."""
     if "Your CV" not in sent.left_out:
         return ""
     matched = keyword_results.get("matched_keywords") or {}
-    if not any(matched.values()):
+    unread = resume_text[len(cv):]
+    written = {(kind, term) for kind in ("technical_skills", "soft_skills", "certifications") for term in matched.get(kind) or []
+               if re.search(rf"(?<!\w){re.escape(term)}(?!\w)", unread, re.IGNORECASE)}
+    if not written:
         return ""
     read = extract_keywords_from_text(cv)
-    terms = [display_keyword(term) for term in sorted(
-        {term for kind in ("technical_skills", "soft_skills", "certifications", "education")
-         for term in set(matched.get(kind) or []) - read[kind]})]
+    terms = [display_keyword(term) for term in sorted({term for kind, term in written if term not in read[kind]})]
     if not terms:
         return ""
     return (f"\nALREADY IN THE CV, in the part you have not been sent: {', '.join(ai_input.first(terms, _PROMPT_UNREAD_TERMS))}. "
@@ -217,7 +201,6 @@ def _scan_suggestions(message, keyword_results, clinic, sent):
     ai_input.PromptText Claude was given."""
     problems = []
     found, missing = ai_reply.read_json(message, _SCAN_SCHEMA, also=_SCAN_ALSO, problems=problems)
-    found = _no_em_dashes(found)
     has_advice = any(found[field] for field in _ADVICE_LISTS)
     unread = sent.note("The advice can miss, or be wrong about, anything after that. The keyword results cover all of it.")
     suggestions = _get_fallback_suggestions(keyword_results)
@@ -344,7 +327,7 @@ PRIORITIZED REQUIREMENTS: {json.dumps(_prompt_priorities(priorities))}
 Use these source-grounded priorities instead of alphabetically choosing tools. Respect required versus preferred criteria and alternative tools. Do not recommend a missing alternative when an accepted tool is already demonstrated.
 EXCLUDED TERMS: {json.dumps(ai_input.first(excluded_terms, _PROMPT_EXCLUDED_TERMS))}. These are satisfied alternatives or lack actionable requirement evidence. Do not describe them as required gaps anywhere, including the summary, quick wins, or keyword suggestions.
 WORDING: Call the document a "CV", not a "resume", and use UK spelling. Never use an em dash. Write tool and product names with their usual capitalisation (CDN, PostgreSQL).
-TRUTHFULNESS: Never add skills, metrics, or years of experience. Ask the user to supply real evidence; any suggested claim must be conditional on their actual experience. Do not suggest "seniority framing" to conceal an experience shortfall.{role_line}{sent.cut_short()}{_found_in_unread_cv(sent, cv, keyword_results)}
+TRUTHFULNESS: Never add skills, metrics, or years of experience. Ask the user to supply real evidence; any suggested claim must be conditional on their actual experience. Do not suggest "seniority framing" to conceal an experience shortfall.{role_line}{sent.cut_short()}{_found_in_unread_cv(sent, cv, resume_text, keyword_results)}
 
 IMPORTANT: Keep your response concise. Each string value should be 1-2 sentences max. Respond with ONLY valid JSON, no other text:
 {{
@@ -578,7 +561,7 @@ Write the cover letter body now:"""
 
         cover_letter, whole = ai_reply.read_text(message)
 
-        cover_letter = _no_em_dashes(_letter_body(cover_letter))
+        cover_letter = _letter_body(cover_letter)
 
         if not cover_letter:
             ai_metrics.record_error(tool)

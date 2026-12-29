@@ -20,8 +20,6 @@ def shorten(text, max_chars):
     start = text[:max_chars]
     for end in ('.', '\n', ';', ')'):
         pos = start.rfind(end)
-        while end == '.' and pos > 0 and text[pos + 1:pos + 2].strip():  # inside "Node.js"
-            pos = start.rfind(end, 0, pos)
         if pos > max_chars * 0.7:  # don't cut too aggressively
             return start[:pos + 1]
     return start

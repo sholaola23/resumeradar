@@ -14,13 +14,13 @@ from test_ai_cache_separation import MemoryCache
 from test_ai_reply import FAKES, SCAN, Base, message, strings
 
 from backend import ai_analyzer, ai_budget, ai_cache, ai_input
-from backend.keyword_engine import calculate_match, extract_keywords_from_text
+from backend.keyword_engine import EDUCATION_EQUIVALENCES, EDUCATION_KEYWORDS, calculate_match, extract_keywords_from_text
 from backend.report_generator import generate_pdf_report
 
 READ = ('Sam Sample\nLeeds\nPROFILE\nData analyst.\nEXPERIENCE\nAnalyst, Sample Retail, 2021 to 2026\n'
         + '- Wrote SQL and Python reports for fourteen store managers.\n' * 110)
 UNREAD = ('Tracked web events with Snowplow for the marketing team.\nEDUCATION\nBSc Mathematics, Example University, 2019\n'
-          'CERTIFICATIONS\nTableau Desktop Specialist, 2024\nTOOLS\nK8s, stakeholder management, leadership, teamwork, collaboration\n')
+          'CERTIFICATIONS\nTableau Desktop Specialist, 2024\nTOOLS\nKubernetes, stakeholder management, leadership, teamwork, collaboration\n')
 CV = READ + UNREAD
 JOB = ('Data analyst. You must have SQL, Python, Tableau, Kubernetes and Snowflake, a degree, and stakeholder management. '
        'You will report to the head of data in Leeds.')
@@ -83,6 +83,35 @@ class LongCVTests(Base):
         self.scan(SCAN, cv='Wrote SQL.')
         self.assertNotIn('ALREADY IN THE CV', self.prompts[-1])
 
+    def test_no_degree_is_ever_named(self):
+        """The score lets any degree meet any other, so with only a BSc on the CV the
+        line once said "PhD" (review 2 of PR 195). Every education term we know is
+        asked for here, with every degree on the CV, in the part Claude reads and after it."""
+        levels = sorted(set().union(*EDUCATION_EQUIVALENCES))
+        ask = f"You must have Tableau and one of these: {'; '.join(sorted(EDUCATION_KEYWORDS))}."
+        job = extract_keywords_from_text(ask, strict=True)
+        matched = 0
+        for held in levels:
+            line = f'EDUCATION\n{held.upper()} Mathematics, Example University, 2019\n'
+            for cv in (line + READ, READ + line):
+                match = calculate_match(extract_keywords_from_text(cv + 'Built Tableau dashboards.'), job)
+                matched += bool(match['matched_keywords']['education'])
+                with patch.dict(MATCH, match):
+                    self.scan(SCAN, cv=cv + 'Built Tableau dashboards.')
+                self.assertIn('not been sent: Tableau. Do not', self.prompts[-1], held)
+        self.assertGreater(matched, len(levels))  # most were matched, and still not named
+
+    def test_only_what_is_written_word_for_word_is_named(self):
+        for tail, named in (('Ran K8s.', None), ('Ran Kubernetes.', 'Kubernetes'), ('Ran KUBERNETES daily.', 'Kubernetes'),
+                            ('Ran K8s and Tableau.', 'Tableau')):
+            cv = READ + tail
+            match = calculate_match(extract_keywords_from_text(cv), extract_keywords_from_text(JOB, strict=True))
+            self.assertIn('kubernetes', match['matched_keywords']['technical_skills'], tail)
+            with patch.dict(MATCH, match):
+                self.scan(SCAN, cv=cv)
+            line = re.search(r'\nALREADY IN THE CV, .*?: (.*?)\. Do not', self.prompts[-1])
+            self.assertEqual(line and line[1], named, tail)
+
     def test_a_skill_still_being_learned_is_not_called_known(self):
         cv = READ + 'Currently learning Tableau. No experience with Kubernetes. Used Snowflake daily.'
         match = calculate_match(extract_keywords_from_text(cv), extract_keywords_from_text(JOB, strict=True))
@@ -95,8 +124,8 @@ class LongCVTests(Base):
     def test_the_reply_is_shown_as_written_and_the_notes_say_to_check_it(self):
         """The prompt makes a wrong claim less likely. Nothing blocks one (#203),
         so the page must not suggest that the AI knows the whole CV."""
-        tips = ['Snowflake is missing, but Tableau matches the job.', 'Lead with a number.']
-        letter = "I'm still learning Tableau. I have not used it in the U.S. Air Force."
+        tips = ['Snowflake is missing, but Tableau matches the job.', 'Lead with a number \u2014 10\u201415 people in 2021 \u2014 today.']
+        letter = "I'm still learning Tableau. I have not used it in the U.S. Air Force \u2014 yet."
         for clinic in (False, True):
             result = self.scan({**SCAN, 'quick_wins': tips}, clinic=clinic)
             self.assertEqual(result['quick_wins'], tips)
@@ -117,12 +146,6 @@ class LongCVTests(Base):
         self.assertIn('read nothing after', result['note'])
         self.assertIn('Add the rest from your own CV.', result['note'])
 
-    def test_the_cut_never_splits_a_name_such_as_node_js(self):
-        lead = '- Built services in Node.js and Express'
-        for limit in range(185, 260):
-            read = ai_input.shorten('Wrote reports. ' * 12 + lead + ' daily' * 40, limit)
-            self.assertFalse(read.endswith('Node.'), limit)
-
     def test_clinic_details_stay_out_of_the_prompt(self):
         """The unread part is only ever sent as names from our own keyword list."""
         self.scan(SCAN, cv=READ + 'Call Pat Private on 07700 900123, pat@example.com, passport P 12345678. Tableau.', clinic=True)
@@ -130,7 +153,7 @@ class LongCVTests(Base):
             self.assertNotIn(text, self.prompts[-1])
         self.assertIn('Tableau', self.prompts[-1].split('ALREADY IN THE CV')[1])
 
-    def test_no_em_dash_in_a_tip_or_letter_or_in_what_claude_is_shown(self):
+    def test_no_em_dash_in_what_claude_is_shown(self):
         dash = '\u2014'
         for name in ('scan', 'clinic scan', 'letter'):
             self.calls()[name]()
@@ -139,16 +162,6 @@ class LongCVTests(Base):
         with patch.dict(MATCH, overall_score=None):
             self.scan(SCAN)
         self.assertNotIn(dash, self.prompts[-1])
-        for text, shown in ((f'Tidy {dash} then send', 'Tidy, then send'), (f'fast{dash}and good', 'fast, and good'),
-                            (f'2019{dash}2023', '2019\u20132023'),
-                            (f'Jan 2021 {dash} Present', 'Jan 2021 \u2013 Present'),
-                            (f'I joined in 2021 {dash} today I lead a team', 'I joined in 2021 \u2013 today I lead a team'),
-                            (f'In 2023 {dash} over 2000 users relied on it', 'In 2023 \u2013 over 2000 users relied on it'),
-                            (f'Done in 2023 {dash}', 'Done in 2023'), (f'over 12000 {dash} a record', 'over 12000, a record'),
-                            (f'{dash} Item', 'Item'), (f'Done {dash}', 'Done'),
-                            (f'Yes, {dash} so', 'Yes, so'), (f'One{dash}\nTwo', 'One\nTwo'), ('well-known 2019\u20132023', 'well-known 2019\u20132023')):
-            self.assertEqual(self.scan({**SCAN, 'strengths': [text]}, cv='x')['strengths'], [shown])
-            self.assertEqual(self.letter(text, cv='x')['cover_letter'], shown)
 
     def test_plain_words_and_a_uk_date(self):
         import datetime
