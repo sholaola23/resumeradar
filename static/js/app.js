@@ -548,6 +548,7 @@ document.addEventListener('DOMContentLoaded', () => {
             lastJobView = data.job_description_view || [];
             delete data.job_description_view;
             lastScanData = data;
+            ageMissedError();
             lastJobText = jobDescription;
             setExample(isExample);
             document.dispatchEvent(new CustomEvent('rr:new-scan')); // before drawing, which can fail part-way
@@ -973,7 +974,11 @@ Nice to Have
             return;
         }
         const wait = emailConfirmWait || unconfirmedWaits[unconfirmedWaits.length - 1];
-        if (wait) {
+        // A second try for the newest report was refused, while the first one's link may still
+        // work: say why it was refused, which the wait's words don't.
+        const refused = wait && wait.unconfirmed && missedSendError && missedSendError.scan === wait.scan
+            && missedSendError.msg !== EMAIL_UNCONFIRMED;
+        if (wait && !refused) {
             // Still waiting for a click on the confirm link: show that, not a blank form.
             showWait(wait, wait.scan !== lastScanData);
             return;
@@ -982,8 +987,7 @@ Nice to Have
         emailInput.value = '';
         clearEmailError();
         emailSendError.hidden = true;
-        showMissedError();
-        emailInput.focus();
+        if (!showMissedError()) emailInput.focus();
     }
 
     // A message that stays would cover this box's buttons. Move it to the top, and start the
@@ -1024,14 +1028,13 @@ Nice to Have
         // says: another scan can finish while the box is open.
         clearEmailError();
         emailSendError.hidden = true; // it was about another try
-        if (emailDropBtn.hidden) {
+        const another = emailDropBtn.hidden;
+        if (another) {
             stopWait(shownWait);
             dropMissedError();
-        } else {
-            showMissedError();
         }
         showEmailStep('form');
-        emailInput.focus();
+        if (another || !showMissedError()) emailInput.focus();
     });
 
     // Only for a request from an earlier scan: it may have gone to a mistyped address.
@@ -1151,28 +1154,45 @@ Nice to Have
 
     // Why the email didn't go, above the buttons until the next try or a changed address.
     const emailSendError = document.getElementById('emailSendError');
-    let missedSendError = null; // { email, msg, scan, said }: it came while the box was closed
+    let missedSendError = null; // { email, msg, earlier, scan, said }: it came while the box was closed
     function dropMissedError() {
         // Gone from the page too, or it would contradict what happens next.
         if (missedSendError && document.getElementById('toastMessage').textContent === missedSendError.said) hideToast();
         missedSendError = null;
     }
-    // Puts it in the form. An earlier scan's is not about the report this form sends.
+    // A new scan has finished, so "try again" or "download" would now be about the wrong report.
+    function ageMissedError() {
+        if (!missedSendError) return;
+        const { earlier, said } = missedSendError;
+        missedSendError = null;
+        const toast = document.getElementById('toast');
+        if (toast.style.display === 'flex' && document.getElementById('toastMessage').textContent === said) showToast(earlier, 'keep');
+    }
+    // Puts it in the form and returns true, if there is one.
     function showMissedError() {
-        if (!missedSendError || missedSendError.scan !== lastScanData) return;
+        if (!missedSendError) return false;
         const { email, msg } = missedSendError;
         dropMissedError();
-        clearToast();
         emailInput.value = email;
-        emailSendError.hidden = false;
-        announce(emailSendError, msg);
+        focusSendError(msg);
+        return true;
     }
-    function showSendError(email, msg) {
+    // On the message, not on Send, or a key pressed at this moment would send again. Not on the
+    // field either: a phone's keyboard would open over the message.
+    function focusSendError(msg) {
+        emailSendError.hidden = false;
+        emailSendError.textContent = msg;
+        emailSendError.focus({ preventScroll: true });
+        // Centred: on a phone the buttons are pinned over the bottom of the box.
+        setTimeout(() => emailSendError.scrollIntoView({ block: 'center' }), 60);
+    }
+    // earlier: what to say instead if another scan has finished by the time it is read.
+    function showSendError(email, msg, earlier) {
         if (emailModal.style.display !== 'flex') {
             // Never open the box by itself: the visitor may be typing on the page, and their
             // next key would press a button. A message that stays says why instead.
             const said = msg === EMAIL_INVALID ? `The email to ${email} wasn't sent. ${msg}` : msg;
-            missedSendError = { email, msg, scan: lastScanData, said };
+            missedSendError = { email, msg, earlier, scan: lastScanData, said };
             showToast(said, 'keep');
             return;
         }
@@ -1185,17 +1205,14 @@ Nice to Have
             showEmailError(msg);
             return;
         }
-        emailSendError.hidden = false;
-        if (pressedSend) {
-            announce(emailSendError, msg);
-            sendEmailBtn.disabled = false; // it can't take focus while disabled
-            if (document.activeElement !== emailInput) sendEmailBtn.focus({ preventScroll: true });
-        } else {
-            // On the message, not on Send, or a key pressed at this moment would send again.
-            emailSendError.textContent = msg;
-            emailSendError.focus({ preventScroll: true });
+        if (!pressedSend) {
+            focusSendError(msg);
+            return;
         }
-        // Centred: on a phone the buttons are pinned over the bottom of the box.
+        emailSendError.hidden = false;
+        announce(emailSendError, msg);
+        sendEmailBtn.disabled = false; // it can't take focus while disabled
+        if (document.activeElement !== emailInput) sendEmailBtn.focus({ preventScroll: true });
         setTimeout(() => emailSendError.scrollIntoView({ block: 'center' }), 60);
     }
 
@@ -1333,7 +1350,7 @@ Nice to Have
                     if (shown) closeModal();
                     showToast(EARLIER_UNCONFIRMED, 'keep');
                 } else if (shown || emailModal.style.display !== 'flex') {
-                    showSendError(wait.email, EMAIL_UNCONFIRMED);
+                    showSendError(wait.email, EMAIL_UNCONFIRMED, EARLIER_UNCONFIRMED);
                 }
                 return;
             }
@@ -1402,6 +1419,8 @@ Nice to Have
         const message = result.error || (unconfirmed
             ? EMAIL_UNCONFIRMED
             : "The email wasn't sent. Please try again in a few minutes, or download your report instead.");
+        const earlierMessage = unconfirmed ? EARLIER_UNCONFIRMED
+            : `The report from your earlier scan was not sent. ${response.status < 500 && result.error ? result.error : 'To get it, run that scan again.'}`;
         // If the API isn't configured, fall back to mailto
         if (message.includes('not configured')) {
             showToast('Email service not set up yet. Opening email client...', true);
@@ -1420,10 +1439,9 @@ Nice to Have
                 if (emailModal.style.display === 'flex') closeModal();
                 showEmailStep('form');
             }
-            showToast(unconfirmed ? EARLIER_UNCONFIRMED
-                : `The report from your earlier scan was not sent. ${response.status < 500 && result.error ? result.error : 'To get it, run that scan again.'}`, 'keep');
+            showToast(earlierMessage, 'keep');
         } else {
-            showSendError(email, message);
+            showSendError(email, message, earlierMessage);
         }
         // Not after a lost report: that may have gone, and the message says to check the inbox.
         if (unconfirmed && confirmed !== true && emailInput.value.trim() === email) startUnconfirmedWait(email, scan, confirmed === false);
@@ -1541,6 +1559,7 @@ Nice to Have
     }
     function hideToast() {
         document.getElementById('toast').style.display = 'none';
+        if (emailModal.style.display === 'flex') clearToast(); // the box takes the space back
         // Don't leave the message (which can hold an email address) in the page.
         const live = document.getElementById('toastLive');
         if (live && live.textContent === document.getElementById('toastMessage').textContent) live.textContent = '';
