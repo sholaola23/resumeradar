@@ -11,7 +11,6 @@ and checks that every function that calls Claude says what it left out.
 """
 
 import json
-import re
 
 
 def shorten(text, max_chars):
@@ -44,7 +43,6 @@ class PromptText:
     def __init__(self, quote=False):
         self.left_out = {}  # what was cut: the sentence that says so
         self._quote = quote
-        self.cv_read, self.cv_unread = "", ""
 
     def _start_of(self, name, text, max_chars):
         sent = shorten(text, max_chars)
@@ -58,11 +56,7 @@ class PromptText:
         return sent
 
     def cv(self, text, max_chars):
-        self.cv_read = self._start_of("Your CV", text, max_chars)
-        # A word that was cut in two was not read.
-        half_word = re.search(r"\S*$", self.cv_read)[0] if text[len(self.cv_read):][:1].strip() else ""
-        self.cv_unread = text[len(self.cv_read) - len(half_word):] if len(self.cv_read) < len(text) else ""
-        return self.cv_read
+        return self._start_of("Your CV", text, max_chars)
 
     def job(self, text, max_chars):
         return self._start_of("The job description", text, max_chars)

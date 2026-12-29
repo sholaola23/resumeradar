@@ -532,7 +532,7 @@ test.describe('Broken AI replies', () => {
     await expectScanResults(page);
     const cv = /Your CV is long, so the AI only read about the first \d\d% of it\./;
     const job = /The job description is long, so the AI only read about the first \d\d% of it\./;
-    for (const said of [cv, job, /The keyword results cover all of it\./]) await expect(page.locator('#aiRestNote')).toHaveText(said);
+    for (const said of [cv, job, /The advice can miss, or be wrong about, anything after that\./, /The keyword results cover all of it\./]) await expect(page.locator('#aiRestNote')).toHaveText(said);
     await expect(page.locator('#aiSuggestions')).toContainText('Clear SQL and Python work');
     await page.locator('#aiRestNote').scrollIntoViewIfNeeded();
     await checkPage(page, 'results long CV');
@@ -541,47 +541,10 @@ test.describe('Broken AI replies', () => {
     expect(await page.evaluate(() => navigator.clipboard.readText())).toMatch(cv);
     await page.locator('#generateCoverLetterBtn').click();
     await expect(page.locator('#coverLetterBody')).not.toBeEmpty();
-    for (const said of [cv, job]) await expect(page.locator('#coverLetterError')).toHaveText(said);
+    for (const said of [cv, job, /Check the letter against your full CV/]) await expect(page.locator('#coverLetterError')).toHaveText(said);
     await expect(page.locator('#coverLetterError')).toHaveClass('cl-note'); // the letter was written, so not an error
     await page.locator('#coverLetterError').scrollIntoViewIfNeeded();
     await checkPage(page, 'cover letter long CV');
-  });
-
-  test('a long CV: nothing says a skill in the part the AI did not read is missing', async ({ page }) => {
-    const wrong = 'Tableau is not mentioned in the CV.';
-    const scan = fixtures.fake_ai.scan;
-    await reply(page, JSON.stringify({ ...scan, summary: `Good SQL work. ${wrong}`, quick_wins: [wrong, 'Mention stakeholders by team'],
-      critical_improvements: [{ section: 'Skills', issue: wrong, suggestion: 'Add it.', priority: 'high' }, ...scan.critical_improvements] }));
-    await page.goto('/');
-    await page.locator('#jobDescription').fill(fixtures.job_description);
-    await page.locator('.tab-btn[data-tab="paste"]').click();
-    await page.locator('#resumeText').fill(`${fixtures.cv_text}${'\nKept weekly stock records for the shop.'.repeat(200)}\nCertificates\nTableau Desktop Specialist, 2024`);
-    await page.locator('#scanBtn').click();
-    await expectScanResults(page);
-    await expect(page.locator('#matchedKeywords')).toContainText(/tableau/i);
-    await expect(page.locator('#aiSuggestions')).toContainText('Clear SQL and Python work');
-    await expect(page.locator('#results')).toContainText('Mention stakeholders by team');
-    await expect(page.locator('#results')).not.toContainText(wrong);
-    await reply(page, "I built one dashboard from five spreadsheets.\n\nI don't know Tableau or Snowflake yet, but I pick up tools quickly. I would welcome a chat.");
-    await page.locator('#generateCoverLetterBtn').click();
-    await expect(page.locator('#coverLetterBody')).toContainText('I would welcome a chat.');
-    await expect(page.locator('#coverLetterBody')).not.toContainText('Tableau');
-    await expect(page.locator('#coverLetterError')).toContainText('We took out wording that said you lack something your CV has');
-    await page.locator('#coverLetterError').scrollIntoViewIfNeeded();
-    await checkPage(page, 'cover letter untrue sentence taken out');
-    // With all of its advice taken out, the AI still answered, so the page must not say it was not available.
-    await reply(page, JSON.stringify({ summary: wrong, strengths: [], critical_improvements: [], keyword_suggestions: [],
-      rewrite_suggestions: [], quick_wins: [wrong], cover_letter_points: [] }));
-    await page.goto('/');
-    await page.locator('#jobDescription').fill(`${fixtures.job_description} You will report to the head of data.`);
-    await page.locator('.tab-btn[data-tab="paste"]').click();
-    await page.locator('#resumeText').fill(`${fixtures.cv_text}${'\nKept weekly stock records for the shop.'.repeat(200)}\nTableau Desktop Specialist, 2024`);
-    await page.locator('#scanBtn').click();
-    await expectScanResults(page);
-    await expect(page.locator('#aiRestNote')).toContainText('this report uses our own rules instead.');
-    await expect(page.locator('#coverLetterAiNote')).toBeHidden();
-    await expect(page.locator('#results')).not.toContainText(/AI .{0,20}not available/);
-    await checkPage(page, 'results all advice taken out');
   });
 
   test('a reply with nothing usable gives the report without AI', async ({ page }) => {
@@ -1405,14 +1368,6 @@ test.describe('Clinic mode', () => {
     await expect(page.locator('#rewriteStatus')).toContainText('stock records for the shop”.');
     await page.locator('#rewriteStatus').scrollIntoViewIfNeeded();
     await checkPage(page, 'clinic jobs left out');
-    // When all of its advice was about the part it did not read, the page says so, not that the AI is down.
-    await page.request.post('/__user-check/ai-reply', { data: { stop_reason: 'end_turn', text: JSON.stringify({ summary: 'Good SQL work.', strengths: [],
-      critical_improvements: [], keyword_suggestions: [], rewrite_suggestions: [], quick_wins: ['Add Tableau.'], cover_letter_points: [] }) } });
-    await page.locator('#resumeText').fill(`${fixtures.cv_text}${'\nKept weekly stock records for the shop.'.repeat(200)}\nTableau Desktop Specialist, 2024`);
-    await page.locator('#scanBtn').click();
-    await expect(page.locator('#aiNote')).toContainText('this report uses our own rules instead.');
-    await page.locator('#aiNote').scrollIntoViewIfNeeded();
-    await checkPage(page, 'clinic all advice taken out');
   });
 
   test('an answer that is not ours never blames the connection', async ({ page, guard }) => {

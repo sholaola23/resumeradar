@@ -11,11 +11,10 @@ from anthropic import Anthropic
 
 from backend import ai_cache
 from backend import log_safe
-from backend.keyword_engine import display_keyword
+from backend.keyword_engine import display_keyword, extract_keywords_from_text
 from backend import ai_budget
 from backend import ai_metrics
 from backend import ai_ratelimit
-from backend import ai_claims
 from backend import ai_input
 from backend import ai_reply
 from backend.ai_reply import OPTIONAL, REQUIRED
@@ -153,64 +152,41 @@ def _prompt_priorities(priorities):
             for item in priorities[:8]]
 
 
-# "2021 (dash) 2023" or "2021 (dash) Mar 2023", but not "in 2023 (dash) 3 months early".
-_YEARS_DASH = re.compile(r"(?<=\b(?:19|20)\d\d)[ \t]*\u2014[ \t]*(?=(?:[A-Z][a-z]{2,8} )?(?:19|20)\d\d\b|(?:present|now|current|today)\b)",
-                         re.IGNORECASE)
+# After a year an em dash may be a range ("2021 (dash) 2023") or a pause ("in 2021
+# (dash) today I lead"). An en dash is right for both, so nothing has to be guessed.
+_YEAR_DASH = re.compile(r"(?<=\b(?:19|20)\d\d)([ \t]*)\u2014(?=[ \t]*[^\s,.;:!?])")
 
 
 def _no_em_dashes(value):
-    """An AI reply with each em dash made a comma, or "to" between years."""
+    """An AI reply with each em dash made a comma, or an en dash after a year."""
     if isinstance(value, dict):
         return {key: _no_em_dashes(item) for key, item in value.items()}
     if isinstance(value, list):
         return [_no_em_dashes(item) for item in value]
     if not isinstance(value, str):
         return value
-    value = _YEARS_DASH.sub(" to ", value)
+    value = _YEAR_DASH.sub("\\1\u2013", value)
     value = re.sub(r"^[ \t]*\u2014[ \t]*|[ \t]*\u2014[ \t]*$", "", value, flags=re.MULTILINE)
     value = re.sub(r"(?<=[,.;:!?])[ \t]*\u2014[ \t]*", " ", value)
     return re.sub(r"[ \t]*\u2014[ \t]*", ", ", value)
 
 
-def _found_in_unread_cv(unread, keyword_results):
+def _found_in_unread_cv(sent, cv, keyword_results):
     """A prompt line naming the job's terms that our keyword check found only
-    in the part of the CV Claude was not sent."""
-    if not unread.cut:
+    in the part of the CV Claude was not sent. cv: the part it was sent."""
+    if "Your CV" not in sent.left_out:
         return ""
     matched = keyword_results.get("matched_keywords") or {}
+    if not any(matched.values()):
+        return ""
+    read = extract_keywords_from_text(cv)
     terms = [display_keyword(term) for term in sorted(
         {term for kind in ("technical_skills", "soft_skills", "certifications", "education")
-         for term in matched.get(kind) or [] if unread.has(kind, term)})]
+         for term in set(matched.get(kind) or []) - read[kind]})]
     if not terms:
         return ""
     return (f"\nALREADY IN THE CV, in the part you have not been sent: {', '.join(ai_input.first(terms, _PROMPT_UNREAD_TERMS))}. "
             "Do not call these missing or suggest adding them.")
-
-
-def _claims(item):
-    """The texts of one piece of advice, each checked alone so that words from
-    two fields can't read as one name. "Education" and "None listed" also need
-    reading together."""
-    if not isinstance(item, dict):
-        return [item]
-    section, *rest = item.values()
-    return [text for value in rest for text in (value, f"{section}: {value}")]
-
-
-def _drop_untrue_advice(found, unread):
-    """Take out advice that calls something missing when it is in the part of
-    the CV Claude was not sent. Returns the fields left with nothing."""
-    if not unread.cut:
-        return []
-    had = [field for field in found if found[field]]
-    found["summary"] = ai_claims.without(found["summary"] or "", unread.contradicts)[0]
-    # This list is by definition of missing keywords.
-    found["keyword_suggestions"] = [item for item in found["keyword_suggestions"] or []
-                                    if not unread.names(item["keyword"]) and not unread.contradicts(item["how_to_add"])]
-    for field, items in found.items():
-        if isinstance(items, list) and field != "keyword_suggestions":
-            found[field] = [item for item in items if not any(map(unread.contradicts, _claims(item)))]
-    return [field for field in had if not found[field]]
 
 
 def _scan_limit_note():
@@ -234,18 +210,16 @@ def _partial_note(missing, part_names, unread, found):
     return f"Some of the AI advice for this scan did not come through: {parts}. {rest} For the full advice, scan your CV again."
 
 
-def _scan_suggestions(message, keyword_results, clinic, sent, unread_cv):
+def _scan_suggestions(message, keyword_results, clinic, sent):
     """(suggestions, whole) from Claude's reply to a scan. Always a full set
     of fields in the right shape. Without any usable advice list the visitor
     gets the rule-based suggestions, and whole is False. sent: the
-    ai_input.PromptText Claude was given. unread_cv: what it was not."""
+    ai_input.PromptText Claude was given."""
     problems = []
     found, missing = ai_reply.read_json(message, _SCAN_SCHEMA, also=_SCAN_ALSO, problems=problems)
     found = _no_em_dashes(found)
-    had_advice = any(found[field] for field in _ADVICE_LISTS)
-    emptied = _drop_untrue_advice(found, unread_cv)
     has_advice = any(found[field] for field in _ADVICE_LISTS)
-    unread = sent.note("The keyword results cover all of it.")
+    unread = sent.note("The advice can miss, or be wrong about, anything after that. The keyword results cover all of it.")
     suggestions = _get_fallback_suggestions(keyword_results)
     for field in ("summary", "cover_letter_points"):
         # The rule-based report has no place for the note on what was not read.
@@ -259,19 +233,10 @@ def _scan_suggestions(message, keyword_results, clinic, sent, unread_cv):
               + (f". Details: {details}" if details else ""))
     elif details:
         print(f"AI reply was read in full. Details: {details}")
-    if had_advice and not has_advice:
-        # Claude answered, so this is not an outage, and asking again would cost the same.
-        suggestions["partial_note"] = ("Your CV is long and the AI did not read all of it. Its advice was about things in "
-                                       "the part it had not read, so this report uses our own rules instead.")
-        return suggestions, not missing
     if not has_advice:
         suggestions["api_error"] = "AI analysis temporarily unavailable. Showing rule-based suggestions."
         return suggestions, False
-    part_names = _CLINIC_PART_NAMES if clinic else _PART_NAMES
-    note = _partial_note(missing, part_names, unread, found)
-    emptied = [part_names[field] for field in emptied if field in part_names and field in _ADVICE_LISTS]
-    if emptied:
-        note += f" We left this out because it was about things in the part it had not read: {', '.join(emptied)}."
+    note = _partial_note(missing, _CLINIC_PART_NAMES if clinic else _PART_NAMES, unread, found)
     if note:
         suggestions["partial_note"] = note
     for field in _ADVICE_LISTS:
@@ -357,7 +322,6 @@ def get_ai_suggestions(resume_text, job_description, keyword_results, clinic=Fal
 
         sent = ai_input.PromptText()
         cv, job = sent.cv(resume_text, 6000), sent.job(job_description, 3000)
-        unread_cv = ai_claims.UnreadCV(sent.cv_read, sent.cv_unread)
         prompt = f"""You are an expert career coach and ATS (Applicant Tracking System) optimization specialist.
 Today's date is {today}. Any dates from 2025 or earlier are in the PAST, not the future. Do NOT flag past dates as fake or future-dated.
 
@@ -380,7 +344,7 @@ PRIORITIZED REQUIREMENTS: {json.dumps(_prompt_priorities(priorities))}
 Use these source-grounded priorities instead of alphabetically choosing tools. Respect required versus preferred criteria and alternative tools. Do not recommend a missing alternative when an accepted tool is already demonstrated.
 EXCLUDED TERMS: {json.dumps(ai_input.first(excluded_terms, _PROMPT_EXCLUDED_TERMS))}. These are satisfied alternatives or lack actionable requirement evidence. Do not describe them as required gaps anywhere, including the summary, quick wins, or keyword suggestions.
 WORDING: Call the document a "CV", not a "resume", and use UK spelling. Never use an em dash. Write tool and product names with their usual capitalisation (CDN, PostgreSQL).
-TRUTHFULNESS: Never add skills, metrics, or years of experience. Ask the user to supply real evidence; any suggested claim must be conditional on their actual experience. Do not suggest "seniority framing" to conceal an experience shortfall.{role_line}{sent.cut_short()}{_found_in_unread_cv(unread_cv, keyword_results)}
+TRUTHFULNESS: Never add skills, metrics, or years of experience. Ask the user to supply real evidence; any suggested claim must be conditional on their actual experience. Do not suggest "seniority framing" to conceal an experience shortfall.{role_line}{sent.cut_short()}{_found_in_unread_cv(sent, cv, keyword_results)}
 
 IMPORTANT: Keep your response concise. Each string value should be 1-2 sentences max. Respond with ONLY valid JSON, no other text:
 {{
@@ -442,7 +406,7 @@ Limit: max 3 strengths, max 3 critical_improvements, max 4 keyword_suggestions, 
                 fallback["unbilled"] = True
             return fallback
 
-        suggestions, whole = _scan_suggestions(message, keyword_results, clinic, sent, unread_cv)
+        suggestions, whole = _scan_suggestions(message, keyword_results, clinic, sent)
         # Only a complete answer is reused; any other is retried next time.
         if whole and not clinic:
             ai_cache.cache_set(SCAN_CACHE_TOOL, suggestions, *cache_inputs)
@@ -567,7 +531,7 @@ def generate_cover_letter(resume_text, job_description):
         sent = ai_input.PromptText()
         cv, job = sent.cv(resume_text, 6000), sent.job(job_description, 3000)
         no_gaps = ("\nDo not write that the candidate lacks, does not know or is new to anything the job asks for. Leave it out."
-                   if sent.cv_unread.strip() else "")
+                   if "Your CV" in sent.left_out else "")
         prompt = f"""You are an expert career coach writing a professional cover letter.
 
 Using the resume and job description below, write a compelling 3-4 paragraph cover letter that:
@@ -615,18 +579,14 @@ Write the cover letter body now:"""
         cover_letter, whole = ai_reply.read_text(message)
 
         cover_letter = _no_em_dashes(_letter_body(cover_letter))
-        unread_cv = ai_claims.UnreadCV(sent.cv_read, sent.cv_unread)
-        cover_letter, taken_out = ai_claims.without(cover_letter, unread_cv.disowns)
 
         if not cover_letter:
             ai_metrics.record_error(tool)
             return {"error": "Could not generate cover letter. Please try again.", BILLED: True}
 
-        notes = [sent.note("Check the letter against your full CV before you send it, and add anything important it leaves out.")]
+        notes = [sent.note("Check the letter against your full CV before you send it, for anything it gets wrong or leaves out.")]
         if not whole:
             notes.insert(0, "This draft was cut short, so its ending is missing. Finish it yourself or write a new one.")
-        if taken_out:
-            notes.append("We took out wording that said you lack something your CV has, so check that the letter still reads well.")
         result = {"cover_letter": cover_letter}
         if any(notes):
             result["note"] = " ".join(filter(None, notes))
@@ -830,24 +790,6 @@ def _clean_rewrite(data):
     return (out if any(out.values()) else None), [name for name in out if out[name] != full[name]], left_out
 
 
-def _drop_untrue_lines(found, unread):
-    """Take lines out of a Canva-ready version that say the CV lacks something
-    Claude was not sent, or that stand in for it ("Not stated in the CV").
-    Returns the names of sections left with nothing."""
-    if not unread.cut:
-        return []
-    had = [name for name in found if found[name]]
-    untrue = lambda text: unread.is_placeholder(text) or unread.contradicts(text)
-    found["summary"] = ai_claims.without(found["summary"] or "", untrue)[0]
-    for role in found["experience"] or []:
-        role["heading"] = "" if unread.is_placeholder(role["heading"]) else role["heading"]
-        role["bullets"] = [bullet for bullet in role["bullets"] if not unread.is_placeholder(bullet)]
-    found["experience"] = [role for role in found["experience"] or [] if role["heading"] or role["bullets"]]
-    for name in ("skills", "education"):
-        found[name] = [item for item in found[name] or [] if not untrue(item)]
-    return [name for name in had if not found[name]]
-
-
 def _rewrite_note(missing, trimmed, left_out, sent):
     """What a Canva-ready version leaves out, or "" when it is complete.
 
@@ -887,7 +829,7 @@ def generate_clinic_rewrite(resume_text, job_description, role=None):
     sent = ai_input.PromptText(quote=True)  # never saved or emailed
     cv, job = sent.cv(resume_text, _REWRITE_CV_CHARS), sent.job(job_description, 3000)
     empty_sections = ("\nLeave a list empty when the text above has nothing for it. Never write \"not stated\" or similar."
-                      if sent.cv_unread.strip() else "")
+                      if "Your CV" in sent.left_out else "")
     prompt = f"""You are helping a job seeker lay out their CV for one job, so they can paste each section into a CV design template.
 
 CV:
@@ -920,7 +862,6 @@ Respond with ONLY valid JSON, no other text:
         if message is None:
             return {"error": ai_budget.BUDGET_EXCEEDED_MESSAGE, "unbilled": True}
         found, missing = ai_reply.read_json(message, _REWRITE_SCHEMA, exact=True)
-        missing += _drop_untrue_lines(found, ai_claims.UnreadCV(sent.cv_read, sent.cv_unread))
         sections, trimmed, left_out = _clean_rewrite(found)
         # Bullets without the job they belong to: the title and employer are lost.
         if "experience" not in missing and any(role["bullets"] and not role["heading"] for role in found["experience"] or []):

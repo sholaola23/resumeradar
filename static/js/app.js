@@ -1537,8 +1537,8 @@ Nice to Have
         restNote.dataset.defaultText = restNote.dataset.defaultText || restNote.textContent;
         restNote.textContent = limitNote || partialNote || restNote.dataset.defaultText;
         restNote.hidden = !aiResting && !partialNote;
-        // AI still works past the scan limit, and when it answered but none of its advice could be used.
-        document.getElementById('coverLetterAiNote').hidden = !aiResting || !!limitNote || !!partialNote;
+        // The letter writer has its own limit, so it still works then.
+        document.getElementById('coverLetterAiNote').hidden = !aiResting || !!limitNote;
     }
 
     function showInlineGate() {

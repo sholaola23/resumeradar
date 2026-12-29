@@ -186,7 +186,7 @@
         var ai = d.ai_suggestions || {};
         text($('aiSummary'), ai.summary);
         show($('aiNote'), !ai.ai_powered || !!ai.partial_note);
-        text($('aiNote'), ai.partial_note || 'AI suggestions are not available right now, so these are rule-based tips.');
+        text($('aiNote'), ai.ai_powered ? ai.partial_note : 'AI suggestions are not available right now, so these are rule-based tips.');
 
         var fixes = $('fixList'); fixes.textContent = '';
         (d.ranked_fixes || []).forEach(function (f) {
