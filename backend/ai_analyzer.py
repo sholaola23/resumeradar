@@ -459,6 +459,14 @@ def _failed_call(message, error):
     return {"error": message} if ai_budget.turned_away_unbilled(error) else {"error": message, BILLED: True}
 
 
+def _letter_check(left_out):
+    """What to do about a letter written from cut text: check it against what was cut."""
+    if "Your CV" not in left_out:
+        return "Add anything important that the letter leaves out."
+    cut = "full CV and job description" if "The job description" in left_out else "full CV"
+    return f"Check the letter against your {cut} before you send it, for anything it gets wrong or leaves out."
+
+
 def generate_cover_letter(resume_text, job_description):
     """
     Generate a tailored cover letter using resume + job description.
@@ -545,7 +553,7 @@ Write the cover letter body now:"""
             ai_metrics.record_error(tool)
             return {"error": "Could not generate cover letter. Please try again.", BILLED: True}
 
-        notes = [sent.note("Check the letter against your full CV before you send it, for anything it gets wrong or leaves out.")]
+        notes = [sent.note(_letter_check(sent.left_out))]
         if not whole:
             notes.insert(0, "This draft was cut short, so its ending is missing. Finish it yourself or write a new one.")
         result = {"cover_letter": cover_letter}

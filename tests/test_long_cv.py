@@ -111,6 +111,32 @@ class LongCVTests(Base):
         self.assertIn('read nothing after', result['note'])
         self.assertIn('Add the rest from your own CV.', result['note'])
 
+    def test_each_note_names_the_text_that_was_cut(self):
+        """With only the job description cut, the letter's note once said to check
+        it against the CV, which had been read in full (review 3 of PR 195)."""
+        from pypdf import PdfReader
+        short_cv, long_job = 'Wrote SQL.', JOB + ' You will keep the records up to date.' * 100
+        cv_cut = r'Your CV is long, so the AI only read about the first \d+% of it\. '
+        job_cut = r'The job description is long, so the AI only read about the first \d+% of it\. '
+        check = r'Check the letter against your {} before you send it, for anything it gets wrong or leaves out\.'
+        for cv, job, cut, letter in ((CV, JOB, cv_cut, check.format('full CV')),
+                                     (short_cv, long_job, job_cut, r'Add anything important that the letter leaves out\.'),
+                                     (CV, long_job, cv_cut + job_cut, check.format('full CV and job description')),
+                                     (short_cv, JOB, None, None)):
+            result = self.letter('A letter.', cv=cv, job=job)
+            scans = [self.scan(SCAN, cv=cv, job=job, clinic=clinic) for clinic in (False, True)]
+            pdf = ' '.join(' '.join(page.extract_text() for page in PdfReader(io.BytesIO(generate_pdf_report({'ai_suggestions': scans[0]}))).pages).split())
+            if not cut:
+                self.assertNotIn('note', result)
+                for text in (json.dumps(scans), pdf):
+                    self.assertNotIn('is long, so the AI', text)
+                continue
+            self.assertRegex(result['note'], f'^{cut}{letter}$')
+            for scan in scans:
+                self.assertRegex(scan['partial_note'], f'^{cut}The advice can miss, or be wrong about, anything after that\\. '
+                                 'The keyword results cover all of it\\.$')
+            self.assertIn(scans[0]['partial_note'], pdf)
+
     def test_clinic_details_stay_out_of_the_prompt(self):
         self.scan(SCAN, cv=READ + 'Call Pat Private on 07700 900123, pat@example.com, passport P 12345678. Tableau.', clinic=True)
         for text in ('Private', '07700', 'pat@', '12345678'):
