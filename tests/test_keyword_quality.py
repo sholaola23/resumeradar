@@ -108,5 +108,18 @@ class KeywordQualityTests(unittest.TestCase):
                                         "using Jenkins.\n\nYour profile\n- Python\n- Docker\n- Kubernetes\n"
                                         "- Terraform\n")['overall_score'], 50.0)
 
+    def test_score_reads_what_the_cv_says_is_missing(self):
+        # Issue #220. The second number is what master scored before.
+        job = ("We are hiring an engineer. You must have Kubernetes, Docker, Python and project management "
+               "experience. A CSCS card and a degree are essential.")
+        for line, score in (("Kubernetes, Docker, Python", 72.7),  # 72.7
+                            ("Python, Docker\nKubernetes – no experience", 48.5),  # 72.7
+                            ("Python, Docker - no experience with COBOL", 48.5),  # 0.0
+                            ("Kubernetes: minimal downtime across 40 releases", 24.2),  # 0.0
+                            ("Python\nCSCS gold card: none", 24.2)):  # 36.3
+            with self.subTest(line=line):
+                self.assertEqual(self.match("Engineer, Example Ltd, 2019 to 2024\n" + line, job)['overall_score'], score)
+
+
 if __name__ == '__main__':
     unittest.main()
