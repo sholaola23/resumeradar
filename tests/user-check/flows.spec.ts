@@ -1329,6 +1329,30 @@ test.describe('Clear scan history', () => {
 });
 
 test.describe('Was this useful?', () => {
+  test('the bar at the bottom never hides Send comment from the keyboard', async ({ page }) => {
+    await page.setViewportSize({ width: 375, height: 667 });
+    await scanPasted(page);
+    await page.locator('#feedbackNo').focus();
+    await page.keyboard.press('Enter');
+    await expect(page.locator('#feedbackComment')).toBeFocused();
+    // Put the button at the very bottom of the window, behind the bar. The browser
+    // counts it as on screen there, so without scroll padding it would not move it.
+    const send = page.locator('#feedbackSend');
+    await send.evaluate((el) =>
+      window.scrollBy({ top: el.getBoundingClientRect().bottom - window.innerHeight, behavior: 'instant' }),
+    );
+    await page.keyboard.press('Tab');
+    await expect(send).toBeFocused();
+    await expect(page.locator('#stickyCta')).toBeVisible();
+    // How far the button reaches below the top of the bar, once scrolling ends.
+    await expect
+      .poll(async () => {
+        const box = (await send.boundingBox())!;
+        return box.y + box.height - (await page.locator('#stickyCta').boundingBox())!.y;
+      })
+      .toBeLessThanOrEqual(0);
+  });
+
   test('vote yes and send a comment', async ({ page }) => {
     await scanPasted(page);
     await page.locator('#feedbackYes').scrollIntoViewIfNeeded();
