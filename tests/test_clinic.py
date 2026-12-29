@@ -680,7 +680,7 @@ class IdentifierTests(unittest.TestCase):
 
     def test_privacy_page_says_most(self):
         with open(os.path.join(os.path.dirname(clinic.__file__), '..', 'templates', 'privacy.html'), encoding='utf-8') as page:
-            self.assertIn('most phone numbers and most ID card and passport numbers are taken out', page.read())
+            self.assertIn('Most email addresses, phone numbers and ID card and passport numbers are taken out', page.read())
 
     def test_email_broken_twice(self):
         for text in ('jane.sample@\nexample-mail.\ncom', 'jane.sample@exam\nple-mail.\ncom', 'jane.sample@\nlong-\nname.co.uk'):
