@@ -1536,6 +1536,62 @@ def _exactly_long(pattern, length):
     return re.compile(r'(?:' + pattern + r')(?!\w)(?<=\A[\s\S]{' + str(length) + r'})', re.I)
 
 
+# How a CV says, after naming a skill, that the person does not have it:
+# "Kubernetes – no experience", "Docker (none)", "Testing: limited so far".
+# The same words can start a different claim: "Python - no experience with
+# COBOL" still shows Python, and "Kubernetes: minimal downtime" and "Project
+# management: limited budget" are achievements.
+_GAP = r"[^\S\n]+"  # on the same line
+_HELD_KIND = r"(?:(?:hands[- ]on|commercial|professional|practical|production|direct|formal|prior|real)\s+)"
+_HELD = r"(?:experience|expertise|knowledge|proficiency|familiarity|exposure|skills?)"
+# A dash that starts a line is a bullet, so what follows it is a new item.
+_MARK = r"(?:\s*:\s*|[^\S\n]*[(|–—‑−-]+\s*)"
+_CLAUSE_END = r"(?=[^\S\n]*(?:\.(?!\s*\d)|[,;)|•·\n]|$)|[^\S\n]+[–—-])"
+_SO_FAR = (r"(?:" + _CLAUSE_END + r"|(?=\s*[(/!])|(?=\s+(?:yet|so\s+far|as\s+yet|to\s+date|at\s+(?:present|all|the\s+moment)|"
+           r"currently|for\s+now|held|(?:professional|commercial)ly|and|but|however|though|although)\b))")
+_THE_SAME = (r"(?:(?:it|this|that|them|these|those|either|both|any)\b|the\s+(?:area|field|tool|platform|software|system|"
+             r"technology|subject)\b)")
+# "in production", "in my current role", "in a commercial setting": where, not what.
+_WHERE = r"(?:an?|the|my|our|live|real|paid|commercial|professional|production|practice|work|industry)\b"
+# "no experience with COBOL", "no experience leading teams": about something else.
+_OF_SOMETHING_ELSE = (r"(?:\s+(?:with|of|using|on|beyond|outside)\s+(?:using\s+)?(?!" + _THE_SAME + r")"
+                      r"|\s+in\s+(?!" + _THE_SAME + r"|" + _WHERE + r")"
+                      r"|\s+(?:needed|required|necessary)\b"
+                      r"|\s+(?!using\b)\w+ing\s+(?!(?:(?:with|in|on)\s+)?" + _THE_SAME + r"))")
+_NOW_QUALIFIED = r"(?:certified|qualified|accredited|registered|licensed|chartered)\b"
+_NOT_YET = (r"not\s+yet\b(?!\s+" + _NOW_QUALIFIED + r"|\s+(?:used|learn(?:ed|t))\s+(?!" + _THE_SAME +
+            r"|(?:in|at|on|for|and|but)\b)\w|\s+\w+" + _OF_SOMETHING_ELSE + r")")
+_NOT_USED = (r"(?:not|never)\s+(?:known|used|learn(?:ed|t))(?:" + _SO_FAR + r"|\s+(?:" + _THE_SAME +
+             r"|(?:in|at|on|as|outside)\b))")
+NOT_HELD = (
+    r"(?:(?:" + _GAP + _HELD + r")?(?:"
+    r"(?:" + _MARK + r"|\s+)(?:no\s+" + _HELD + r"\b(?!" + _OF_SOMETHING_ELSE + r")|" + _NOT_YET + r"|" + _NOT_USED + r")"
+    r"|(?:" + _MARK + r"|" + _GAP + r")no\s+" + _HELD_KIND + r"+" + _HELD + r"\b(?!" + _OF_SOMETHING_ELSE + r")"
+    r"|" + _MARK + r"(?:none\b(?!\s+(?:of|lost|missed|reported|failed|overdue|late|needed|required)\b)"
+    r"|no" + _CLAUSE_END + r"|working\s+towards(?:" + _SO_FAR + r"|\s+(?:it|this|(?:(?:the|my|an?)\s+)?"
+    r"(?:exams?|assessments?|proficiency|competen\w+|fluency))\b))"
+    r"|\s*:\s*(?:limited|minimal)(?:" + _SO_FAR + r"|\s+(?:at|in|only)\b|\s+" + _HELD_KIND + r"*(?:" + _HELD +
+    r"|use|usage|understanding|training|practice|ability|hands[- ]on|commercial|practical)\b(?!" + _OF_SOMETHING_ELSE + r"))))")
+# A card or qualification can also be denied by its own name ("CSCS gold card:
+# none") or as a qualification ("PRINCE2 – not yet certified"). "AWS – no
+# certification" says nothing about AWS as a skill, so these apply to
+# qualifications only.
+_QUALIFICATION = r"(?:cards?|certificat(?:e|es|ion|ions)|qualifications?|licen[cs]es?)"
+_STUDY_GOAL = (r"(?:exams?|assessments?|certif\w+|qualif\w+|accredit\w+|foundation|practitioner|finals?|member\w*|"
+               r"charter\w*|completion|cards?|licen[cs]es?|levels?|years?|degree|distinction|diploma|nvq)")
+_NOT_QUALIFIED = (
+    r"(?:(?:" + _GAP + r"(?:\w+" + _GAP + r"){0,2}" + _QUALIFICATION +
+    r"|" + _GAP + r"(?:foundation|practitioner|associate|professional|v?\d\w*))?(?:" + NOT_HELD +
+    r"|(?:" + _MARK + r"|" + _GAP + r")(?:"
+    r"no\s+(?:\w+\s+)?" + _QUALIFICATION + r"\b(?!" + _OF_SOMETHING_ELSE + r"|\s+(?:for|points?|endorsements?|fees?)\b)"
+    r"|not\s+(?:yet\s+)?(?:" + _NOW_QUALIFIED + r"|(?:held|obtained|achieved|passed|completed)\b)"
+    r"(?!\s+(?:for|to|with|in|as|by)\b))"
+    r"|\s*:\s*working\s+towards\b(?!\s+(?:\w+\s+){0,3}(?:career|promotion|role|job|position)\b))"
+    # "MSc Data Science – working towards"
+    r"|(?:" + _GAP + r"\w+){0,4}" + _MARK + r"working\s+towards(?:" + _SO_FAR +
+    r"|\s+(?:[\w:-]+\s+){0,3}" + _STUDY_GOAL + r"\b))")
+
+
 def _blank_denied_lists(text, words, term, join, suffix):
     """Blank each list of terms that ends in a denial ("Excel, SQL: none").
 
@@ -1602,6 +1658,9 @@ def _positive_evidence(text):
     # Each space can be read one way only.
     join = r'\s*(?:,\s*(?:(?:or|and)\s+)?|(?:and|or)\s+|[/(]\s*)(?!\s)'
     terms = term + r'(?:' + join + term + r')*'
+    qualifications = CERTIFICATIONS | EDUCATION_LEVELS
+    held = [re.escape(word) for word in sorted(qualifications, key=len, reverse=True)]
+    held += [alias for name in sorted(qualifications) for alias in TERM_ALIASES.get(name, ())]
     experience = r'(?:experience|expertise|knowledge|proficiency|familiarity|exposure|skills?|certification)'
     # "no hands-on Git experience", "no commercial SwiftUI yet"
     kind = r"(?:(?:hands[- ]on|commercial|professional|practical|production|direct|formal|prior|real)\s+)*"
@@ -1639,9 +1698,10 @@ def _positive_evidence(text):
     # "2023 – present" is a date range, not presentation skills.
     text = re.sub(r"(?<=\d)\s*(?:[–—-]|to)\s*present\b", blank, text, flags=re.I)
     text = re.sub(r'(?:' + prefix + r')' + terms + r'(?:\s+' + experience + r')?', blank, text, flags=re.I)
-    suffix = (r"(?:\s*(?:[:—-]\s*)?(?:no\s+" + experience + r"|not\s+(?:known|used|learned)|not\s+yet)\b"
-              r"|\s*:\s*(?:none|limited|minimal|working\s+towards)\b)")  # "Testing: limited so far"
-    text = _blank_denied_lists(text, words, term, join, suffix)
+    skills_read = _blank_denied_lists(text, words, term, join, NOT_HELD)
+    held_read = _blank_denied_lists(text, held, r'(?<!\w)(?:' + '|'.join(held) + r')(?!\w)', join, _NOT_QUALIFIED)
+    # Both read the same text, so "Python, PRINCE2 – none" is one list to each.
+    text = "".join(" " if other == " " else char for char, other in zip(skills_read, held_read))
     # "I have not yet held a site role or managed trades": everything up to
     # the end of that clause is something the person has not done.
     return re.sub(r"\b(?:have\s+not|haven['’]t|has\s+not|hasn['’]t|(?:do|does)\s+not\s+yet|(?:don|doesn)['’]t\s+yet|"
@@ -1912,6 +1972,23 @@ def locate_job_terms(job_description, match_results):
     return segments
 
 
+_YEARS = re.compile(r"(?<!\d)(?:19|20)\d\d\s*-\s*(?:19|20)\d\d(?!\d)")
+
+
+def _has_phone_number(text):
+    """A run of at least 8 digits that isn't made of dates ("2019 - 2023")."""
+    for run in re.findall(r"\+?[\d\s()-]{10,}", text):
+        if not run.startswith("+"):
+            run = _YEARS.sub(" ", run)
+            numbers = re.findall(r"\d+", run)
+            years = [number for number in numbers if re.fullmatch(r"(?:19|20)\d\d", number)]
+            if years and all(len(number) <= 2 or number in years for number in numbers):
+                continue  # "01-2019", "2019 2020 2021"
+        if sum(map(str.isdigit, run)) >= 8:
+            return True
+    return False
+
+
 def analyze_ats_formatting(resume_text):
     """
     Check for common ATS formatting issues in the resume.
@@ -1973,7 +2050,7 @@ def analyze_ats_formatting(resume_text):
     # --- Check 4: Contact info (20 pts) ---
     # One character before the "@" is enough: "[\w.-]+@" reads the same word more than once.
     has_email = bool(re.search(r'[\w.-]@[\w.-]+\.\w', resume_text))
-    has_phone = bool(re.search(r'[\+]?[\d\s\-\(\)]{10,}', resume_text))
+    has_phone = _has_phone_number(resume_text)
     has_linkedin = bool(re.search(r'linkedin', resume_text, re.IGNORECASE))
 
     if not has_email:
@@ -2056,8 +2133,11 @@ def check_bullet_quantification(resume_text):
         re.IGNORECASE
     )
 
-    # Get first 20 action verbs for startswith check
-    action_verb_list = sorted(ACTION_VERBS)[:20]
+    # In capitals only: "managed" in lower case is the rest of a wrapped line.
+    # "Supported living" and "Managed services" start job titles, not achievements.
+    verb_pattern = re.compile(r"(?:" + "|".join(sorted(ACTION_VERBS)) + r")\b"
+                              r"(?<!supported(?=\s+(?:living|housing|accommodation)\b))"
+                              r"(?<!managed(?=\s+services?\b))")
 
     for line in lines:
         stripped = line.strip()
@@ -2065,7 +2145,7 @@ def check_bullet_quantification(resume_text):
             continue
 
         is_bullet = bool(bullet_pattern.match(stripped))
-        starts_with_verb = any(stripped.lower().startswith(verb) for verb in action_verb_list)
+        starts_with_verb = stripped[0].isupper() and bool(verb_pattern.match(stripped.lower()))
 
         if is_bullet or starts_with_verb:
             has_metric = bool(metric_pattern.search(stripped))

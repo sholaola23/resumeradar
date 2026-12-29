@@ -13,7 +13,7 @@ hospitality worker or administrator might use for the same kind of work.
 """
 import re
 
-from backend.keyword_engine import display_keyword
+from backend.keyword_engine import NOT_HELD, display_keyword
 
 # term -> regex patterns (case-insensitive) for wording from other fields.
 TRANSFERABLE_PHRASES = {
@@ -135,9 +135,16 @@ _DENIAL_BEFORE = re.compile(
     r"\s+(?:[\w'’-]+\s+){0,2}$", re.IGNORECASE)
 
 
-def _first_claim(pattern, text):
+# "Health and safety: none", "Health and safety, COSHH – no experience".
+_DENIAL_AFTER = {term: re.compile(r"(?:\s*(?:,|/|&|\band\b|\bor\b)\s*(?:" + "|".join(patterns) + r")){0,9}" + NOT_HELD,
+                                  re.IGNORECASE)
+                 for term, patterns in TRANSFERABLE_PHRASES.items()}
+
+
+def _first_claim(keyword, pattern, text):
     for found in pattern.finditer(text):
-        if not _DENIAL_BEFORE.search(text[max(0, found.start() - 60):found.start()]):
+        if not (_DENIAL_BEFORE.search(text[max(0, found.start() - 60):found.start()])
+                or _DENIAL_AFTER[keyword].match(text, found.end())):
             return found
     return None
 
@@ -157,7 +164,7 @@ def find_bridges(resume_text, match_results, recommendations=None):
     bridges = []
     for category, keyword in _missing_terms(match_results, recommendations):
         for pattern in _COMPILED.get(keyword, ()):
-            found = _first_claim(pattern, text)
+            found = _first_claim(keyword, pattern, text)
             if not found:
                 continue
             phrase = " ".join(found.group(0).split())[:_MAX_PHRASE]
