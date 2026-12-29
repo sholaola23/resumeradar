@@ -890,28 +890,56 @@ def _fold_character(match):
     return "," if char.isalnum() else char
 
 
-# Plain ways to say "no Python experience" and "Python not required" there.
-# "，" starts a new clause ("不会Java，Python熟练"); "、" goes on with the list. The English patterns in
-# _positive_evidence cannot read them once the letters are folded.
-# The limits, and "+" (never give a match back), keep long lists quick.
-_LATIN_TERM = r"[A-Za-z][A-Za-z0-9+#./-]{0,30}+(?:[ ][A-Za-z0-9+#./-]{1,30}+){0,3}+"
-_LATIN_TERMS = (r"(?<![A-Za-z0-9+#./-])" + _LATIN_TERM + r"(?:[ ]?[、和或与與及とや][ ]?" + _LATIN_TERM + r"){0,12}+[ ]?")
+# Words for "or". Same length, so positions still line up.
+_OTHER_SCRIPT_OR = re.compile("或者|或是|または|又は|もしくは|あるいは|또는|혹은")
+
+# Plain ways to say "no Python experience" and "Python not required" there. The
+# English patterns in _positive_evidence cannot read them once the letters are
+# folded. Unclear wording keeps the skill: "没有 AWS 中断" (no AWS outages) and
+# "没有Python经验者勿投" (no applicants without Python) are not denials.
+# "，" starts a new clause ("不会Java，Python熟练"); "、" goes on with the list.
+# Nothing here crosses a line. The limits, and "+" (never give a match back), keep long lists quick.
+_LATIN_ITEM = r"(?<![A-Za-z0-9+#./_-])[A-Za-z][A-Za-z0-9+#./_-]{0,60}+"
+_AND = r"[ ]?(?:以及|及び|および|並びに|[、和或与與及跟とや]|하고)[ ]?"
+_LATIN_LIST = _LATIN_ITEM + r"(?:" + _AND + _LATIN_ITEM + r"){0,12}+"
 # "没有Java，Python，SQL经验" denies the whole list; the items are bare to the end.
-_LATIN_COMMA_LIST = (r"(?<![A-Za-z0-9+#./-])" + _LATIN_TERM + r"(?:[ ]?[、和或与與及とや,，][ ]?" + _LATIN_TERM + r"){1,12}[ ]?")
+_LATIN_COMMA_LIST = _LATIN_ITEM + r"(?:(?:" + _AND + r"|[ ]?[,，][ ]?)" + _LATIN_ITEM + r"){1,12}"
+_CLAUSE_END = r"[ ]*(?:$|[。．，、,;；:：)）/|\r\n])"
+_ABOUT_IT = (r"[ ]?(?:(?:等|的|之|方面|相关|相關|关联|実務|業務|实际|實際|开发|開發|開発|编程|編程|语言|語言|项目|項目|工作|使用){0,3}"
+             r"(?:经验|經驗|経験|经历|經歷|能力|知识|知識|基础|基礎|技能|背景|认证|認證|证书|證書))")
+_NOT_A_DENIAL = r"(?![^。；;，,\n]{0,12}(?:勿|不可|免投|别投|別投|谢绝|謝絕|不考虑|不考慮|不予|お断り|ご遠慮|以外|之外))"
+_NO_EXPERIENCE_AFTER = (r"(?:(?:使用|実務|業務|開発|使用した|使った)?(?:経験|こと)[はがも]?[ ]?(?:ない|なし|無し|無い|無|ありません|有りません)|未経験|"
+                        r"[ ]?[:：][ ]?(?:无|無|没有|沒有|なし|未経験|経験なし)" + _CLAUSE_END + r")")
 _DENIED_IN_OTHER_SCRIPT = re.compile(
-    r"(?:没有|沒有|没|沒|不会|不會|不懂|不熟悉|不了解|未曾|未|无需|無需|无须|無須|不需要|不需|不必|不要求|无|無|缺乏)(?:掌握|熟悉|具备|具備|会|會|有)?(?:使用|接触|接觸|学习|學習|用|学|學|做)?[过過]?(?:任何)?\s*(?:" + _LATIN_COMMA_LIST +
-    r"(?=经验|經驗|経験|\s*(?:$|[。；;\n]))|" + _LATIN_TERMS + r")"
-    r"|(?:(?<![^\s。；;])" + _LATIN_COMMA_LIST + r"|" + _LATIN_TERMS + r")[のはをが]?\s*(?:(?:使用|実務|業務|開発)?経験[はがも]?\s*(?:ない|なし|無し|無い|ありません|有りません)|未経験)"
-    r"|" + _LATIN_TERMS + r"(?:经验|經驗|経験)?[はがも]?\s*(?:不要(?=\s*(?:$|[。，、,;；)）\n\u3040-\u30ff]))|不問|(?:不是|并非|並非|非)必[需须須])"
-    r"|" + _LATIN_TERMS + r"[은는을를]?\s*(?:사용\s*)?경험[이은]?\s*(?:없|전무)")
+    # "没有Python经验", "无需Java经验", "不要求Java"
+    r"(?<!不接受)(?<!不考虑)(?:没有|沒有|没|沒|未曾|未|无需|無需|无须|無須|不需要|不需|不必|不要求|无|無|缺乏)(?:掌握|熟悉|具备|具備|会|會|有)?(?:使用|接触|接觸|学习|學習|用|学|學|做)?"
+    r"[过過]?(?:任何|实际|實際|相关|相關)?[ ]?(?:" + _LATIN_COMMA_LIST + r"(?=" + _ABOUT_IT + r"|[ ]*(?:$|[。；;\r\n]))|"
+    + _LATIN_LIST + r"(?=" + _ABOUT_IT + r"|" + _CLAUSE_END + r"))" + _NOT_A_DENIAL +
+    # "不会Java": what follows does not matter
+    r"|(?:不会|不會|不懂|不熟悉|不了解)(?:使用|用)?[ ]?(?:" + _LATIN_COMMA_LIST + r"(?=" + _ABOUT_IT + r"|[ ]*(?:$|[。；;\r\n]))|"
+    + _LATIN_LIST + r")" + _NOT_A_DENIAL +
+    # "Java，Python経験なし", "Pythonを使ったことがない", "Java不会"
+    r"|(?:(?<![^\n。；;])" + _LATIN_COMMA_LIST + r"|" + _LATIN_LIST + r")(?:[ ]?[のはをが])?[ ]?" + _NO_EXPERIENCE_AFTER + _NOT_A_DENIAL +
+    r"|" + _LATIN_LIST + r"[ ]?(?:不会|不會|不熟悉|不熟|不懂)(?=" + _CLAUSE_END + r")"
+    # "Java经验不是必须", "Java不要"
+    r"|" + _LATIN_LIST + r"[ ]?(?:经验|經驗|経験)?[はがも]?[ ]?(?:不要(?=[ ]*(?:$|[。，、,;；)）\r\n\u3040-\u30ff]))|不問|(?:不是|并非|並非|非)必[需须須])"
+    # "Python 경험 없음"
+    r"|" + _LATIN_LIST + r"[은는을를]?[ ]?(?:사용(?:한|해[ ]?본)?[ ]?)?경험[은이]?[ ]?(?:없|전무)", re.MULTILINE)
 
 
 def _fold_scripts(text):
     """`text` as the English-language patterns can read it, the same length."""
     if not _OTHER_SCRIPT.search(text):
         return text
-    text = _DENIED_IN_OTHER_SCRIPT.sub(lambda match: " " * len(match.group(0)), text)
-    return _OTHER_SCRIPT.sub(_fold_character, text)
+    text = _OTHER_SCRIPT_OR.sub(lambda match: "/".ljust(len(match.group(0))), text)
+    # "machine learning" is one item in a list, so a denial takes it whole, and
+    # never the words after it ("没有Java but strong Python").
+    items = _PHRASE_WITH_SPACES.sub(lambda match: match.group(0).replace(" ", "_"), text)
+    parts, cursor = [], 0
+    for match in _DENIED_IN_OTHER_SCRIPT.finditer(items):
+        parts += [text[cursor:match.start()], " " * len(match.group(0))]
+        cursor = match.end()
+    return _OTHER_SCRIPT.sub(_fold_character, "".join(parts) + text[cursor:])
 
 
 def _wrapped_phrases():
@@ -944,11 +972,16 @@ _JOB_TITLE_NEXT = re.compile(r"(?:[ \t]+[\w&/-]+){0,2}[ \t]+(?:engineer|manager|
                              r"curator|practitioner|worker|clerk|head|tutor|lecturer|nurse)s?\b", re.IGNORECASE)
 # "Google" above "Cloud Engineer" is an employer above a job title.
 _EMPLOYER_NAMES = {"google", "microsoft", "amazon", "oracle", "ibm", "sap", "adobe", "salesforce", "cisco", "apple"}
-_LEARNING_AS_A_VERB = re.compile(r"learning\s+(?:new|from|how|to|about|more|on|the|and\s+development)\b", re.IGNORECASE)
+_LEARNING_AS_A_VERB = re.compile(r"learning\s+(?:new|from|how|to|about|more|on|the|by|fast|\w+ly|and\s+development)\b", re.IGNORECASE)
+_REAL_MACHINE = re.compile(r"\b(?:sewing|milling|washing|coffee|espresso|vending|cnc|drilling|packing|packaging|cutting|printing|"
+                           r"franking|knitting|embroidery|welding|mou?lding|labelling|filling|x-ray|mri|slot)[ \t]+machine$", re.IGNORECASE)
 
 
 _PHRASE_WORDS = {words for found in _WRAPPED_PHRASES.values() for words, _ in found} | {
     (term,) for vocabulary in (TECHNICAL_SKILLS, SOFT_SKILLS, CERTIFICATIONS) for term in vocabulary}
+_PHRASE_WITH_SPACES = re.compile(r"(?<![A-Za-z0-9])(?:" + "|".join(
+    re.escape(" ".join(words)) for words in sorted(_PHRASE_WORDS, key=len, reverse=True) if len(words) > 1)
+    + r")(?![A-Za-z0-9])", re.IGNORECASE)
 
 
 def _wrapped_breaks(text):
@@ -990,7 +1023,7 @@ def _is_wrapped(words, before, left, left_words, right, right_words):
         return False  # "analysed sales data", then "Entry to the sector was ..."
     if first.isdigit() and re.match(r"\d+[.)]", right):
         return False  # "Key Stage", then "1. Planned lessons"
-    if _LEARNING_AS_A_VERB.match(right):
+    if _LEARNING_AS_A_VERB.match(right) or _REAL_MACHINE.search(left):
         return False  # "ran the milling machine", then "learning new skills"
     # Another phrase owns one side: "Time Management" / "Accounts Payable".
     lower_left, lower_right = [w.lower() for _, w in left_words], [w.lower() for w in right_words]

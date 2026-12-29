@@ -51,6 +51,26 @@ class SkillsNextToOtherScripts(unittest.TestCase):
             with self.subTest(cv=cv):
                 self.assertEqual(engine.extract_keywords_from_text(cv)['technical_skills'], held)
 
+    def test_unclear_wording_keeps_the_skill(self):
+        for cv, held in (('负责运维，没有 AWS 中断', {'aws'}), ('优化代码，无 SQL 注入漏洞', {'sql'}), ('没有 Python 以外的语言经验', {'python'}),
+                         ('犯罪记录：无\n\nPython 开发 3 年', {'python'}), ('离职原因：无\nPython, SQL', {'python', 'sql'}),
+                         ('没有Java but strong Python', {'java', 'python'}), ('Skills: Java Python SQL 未経験 AWS', {'java', 'python', 'aws'}),
+                         ('SQL不会出错', {'sql'}), ('Skills: SQL, Python経験なし', {'sql'})):
+            with self.subTest(cv=cv):
+                self.assertEqual(engine.extract_keywords_from_text(cv)['technical_skills'], held)
+
+    def test_more_ways_to_say_no(self):
+        for cv in ('Pythonを使ったことがない', 'Java不会', 'Java：なし', 'Java：无', '没有实际Java经验', 'Python을 사용한 경험이 없습니다',
+                   '没有Java以及Python经验', '不会用Python写代码', '没有Python开发经验', '没有machine learning经验', 'Machine Learning未経験'):
+            with self.subTest(cv=cv):
+                self.assertEqual(engine.extract_keywords_from_text(cv)['technical_skills'], set())
+
+    def test_an_ad_that_insists_on_a_skill_keeps_it(self):
+        for jd in ('没有 Python 经验者勿投，必须会 SQL', '不会Python勿扰，SQL', 'Python未経験の方は不可。SQL', '必須: SQL, Python\n経験ない方も歓迎',
+                   '不接受无Python经验的申请者，会SQL'):
+            with self.subTest(jd=jd):
+                self.assertEqual(engine.extract_keywords_from_text(jd, strict=True)['technical_skills'], {'python', 'sql'})
+
     def test_a_skill_the_ad_does_not_need(self):
         for jd in ('要求：熟悉Python和SQL，无需Java经验', '熟悉Python和SQL，不要求Java', '熟悉Python和SQL，不需要会Java', 'PythonとSQL。Java不要',
                    'Python、SQL。Java经验不是必须'):
@@ -66,7 +86,8 @@ class SkillsNextToOtherScripts(unittest.TestCase):
             self.assertIn('too short', extract_text_from_paste(short)[1])
 
     def test_and_is_not_read_as_or(self):
-        for jd, choices in (('CIMA와 ACCA 필수', []), ('需要CIMA和ACCA', []), ('CIMA或ACCA', [frozenset({'cima', 'acca'})])):
+        for jd, choices in (('CIMA와 ACCA 필수', []), ('需要CIMA和ACCA', []),
+                            *((f'CIMA{word}ACCA', [frozenset({'cima', 'acca'})]) for word in ('或', '或者', 'または', '또는'))):
             with self.subTest(jd=jd):
                 self.assertEqual(engine.extract_keywords_from_text(jd, strict=True)['certification_alternatives'], choices)
 
@@ -129,6 +150,7 @@ class SkillsSplitOverTwoLines(unittest.TestCase):
         for text, term in (('Time Management\nAccounts Payable', 'management accounts'),
                            ('Team Management\nAccounts', 'management accounts'),
                            ('Operated the milling machine\nlearning new skills', 'machine learning'),
+                           ('using a sewing machine\nlearning quickly', 'machine learning'), ('used the sewing machine\nlearning patterns', 'machine learning'),
                            ('Machine\nLearning and Development Manager', 'machine learning'),
                            ('Azure, AWS\nCertified Scrum Master', 'aws certified'),
                            ('Cleaned sales data\nEntry to the role came later', 'data entry'),
