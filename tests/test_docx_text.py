@@ -262,6 +262,13 @@ class EveryPlaceTests(unittest.TestCase):
                      para('<m:oMath><m:r><m:t>x=1</m:t></m:r></m:oMath>')),
             'Applied machine learning', 'Jane Sample', '漢字', 'x=1')
 
+    def test_a_break_or_symbol_parts_the_words_around_it(self):
+        for between in ('<w:br/>', '<w:br w:type="page"/>', '<w:br w:type="column"/>', '<w:cr/>',
+                        '<w:sym w:font="Wingdings" w:char="F0A7"/>'):
+            doc = document(para(run('Python'), f'<w:r>{between}</w:r>', run('Terraform')))
+            text, error = resume_parser.extract_text_from_docx(io.BytesIO(saved(doc)))
+            self.assertEqual((text.split(), error), (['Python', 'Terraform'], None), between)
+
     def test_smartart_and_charts(self):
         doc = document()
         point = '<dgm:pt><dgm:t><a:p><a:r><a:t>{}</a:t></a:r></a:p></dgm:t></dgm:pt>'
@@ -370,6 +377,14 @@ class ScoreTests(unittest.TestCase):
         self.assertIn('kubernetes', str(sidebar['matched_keywords']).lower())
         for name in ('match_score', 'matched_keywords', 'missing_keywords', 'ats_formatting'):
             self.assertEqual(sidebar[name], plain[name], name)
+
+    def test_skills_either_side_of_a_column_break_both_count(self):
+        cv = para(run('Ran services for five years.'))
+        _, plain = self.scan(cv, para(run('Kubernetes')), para(run('Terraform')))
+        _, reply = self.scan(cv, para(run('Kubernetes'), '<w:r><w:br w:type="column"/></w:r>', run('Terraform')))
+        self.assertIn('terraform', str(reply['matched_keywords']).lower())
+        for name in ('match_score', 'matched_keywords', 'missing_keywords'):
+            self.assertEqual(reply[name], plain[name], name)
 
     def test_a_hidden_skill_does_not_count(self):
         cv = run('Ran Python services for five years.')

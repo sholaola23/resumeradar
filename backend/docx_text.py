@@ -38,7 +38,9 @@ _ROW, _CELL, _TABLE = _W + 'tr', _W + 'tc', _W + 'tbl'
 _RUNS = {_W + 'r', _M + 'r'}
 _WORDART, _DROP_DOWN, _OBJECT = _V + 'textpath', _W + 'ddList', _O + 'OLEObject'
 _TEXT = {_W + 't', _A + 't', _M + 't', _C + 'v'}
-_AS_TEXT = {_W + 'tab': '\t', _W + 'ptab': '\t', _W + 'cr': '\n', _A + 'br': '\n', _W + 'noBreakHyphen': '-'}
+# A symbol is from Word's Insert Symbol box, and often a bullet.
+_AS_TEXT = {_W + 'tab': '\t', _W + 'ptab': '\t', _W + 'cr': '\n', _A + 'br': '\n', _W + 'noBreakHyphen': '-', _W + 'sym': ' '}
+_NEW_PAGE = '\f'   # or column. XML can't hold this character, so no CV has it.
 # Read on lines of their own, after the text around them.
 _BLOCKS = {_W + 'p', _A + 'p', _C + 'pt', _WORDART, _TABLE, _ROW, _CELL}
 # Settings, and text that isn't part of the CV: deleted or moved away with
@@ -103,6 +105,15 @@ def _choice(drop_down):
     return entries[number].get(_W + 'val') if entries else ''
 
 
+def _joined(text):
+    """The text of one paragraph. A page or column break inside it starts a new
+    line. One at either end adds nothing."""
+    text = ''.join(text)
+    if _NEW_PAGE in text:
+        return '\n'.join(part for part in text.split(_NEW_PAGE) if part.strip())
+    return text
+
+
 def _hiding_styles(doc):
     """The ids of the styles that hide their text. A style without the setting
     takes it from the one it is based on. None stands for the paragraph style
@@ -145,7 +156,7 @@ class _Part:
         text, blocks = [], []
         self._walk(root, text, blocks)
         if text:
-            lines.append(''.join(text))
+            lines.append(_joined(text))
         for block in blocks:
             if block.tag == _TABLE and tables is not None:
                 tables.append(block)
@@ -164,7 +175,7 @@ class _Part:
                 lines.append(' | '.join(cell for cell in cells if cell))
             return
         if block.tag != _TABLE:
-            lines.append(block.get('string', '') if block.tag == _WORDART else ''.join(text))
+            lines.append(block.get('string', '') if block.tag == _WORDART else _joined(text))
         start = len(lines)
         for inner in blocks:
             self._read(inner, lines)
@@ -210,7 +221,7 @@ class _Part:
             elif tag in _AS_TEXT:
                 text.append(_AS_TEXT[tag])
             elif tag == _W + 'br':   # the others are page and column breaks
-                text.append('\n' if child.get(_W + 'type', 'textWrapping') == 'textWrapping' else '')
+                text.append('\n' if child.get(_W + 'type', 'textWrapping') == 'textWrapping' else _NEW_PAGE)
             elif tag == _MC + 'AlternateContent':
                 self._walk_one_version(child, text, blocks)
             elif tag == _W + 'sdt' and _is_unfilled(child):
