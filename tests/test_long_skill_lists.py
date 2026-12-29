@@ -147,7 +147,7 @@ class DeniedListTests(unittest.TestCase):
 
     def test_a_cv_full_of_skills_up_to_the_size_limit(self):
         for repeated in (", ".join(FIFTY) + ", ", "msc, ", "BSc or ", "BSc (", "java/",
-                         "ECS/CSCS gold card, "):
+                         "ECS/CSCS gold card, ", "MFA, ", "LLM, ", "MPH, ", "Java、", "Java，"):
             with self.subTest(repeated=repeated[:20]):
                 line = (repeated * product.MAX_RESUME_CHARS)[:product.MAX_RESUME_CHARS - 2]
                 self._read(line + " x")
@@ -178,9 +178,18 @@ class LongRunTests(unittest.TestCase):
         self.assertFalse(self._quick(engine.analyze_ats_formatting, "a" * 49_000)["has_contact_info"]["email"])
         self.assertEqual(self._quick(engine.check_bullet_quantification, "- " + "1" * 49_000)["quantified_count"], 0)
         self._quick(engine._positive_evidence, "no python," + "\n \n" * 10_000 + "x")
-        for before in ("python", "JIB", "learning", "learning:", "no", "not yet", "working towards", "BSc or", "BSc ("):
+        for before in ("python", "JIB", "learning", "learning:", "no", "not yet", "working towards", "BSc or", "BSc (",
+                       "studying", "studying for", "\nlearning", "doctor of"):
             with self.subTest(before=before):
                 self._quick(engine._positive_evidence, before + "\n \n" * 10_000 + "x")
+                self._quick(engine._positive_evidence, before + "\t" * 30_000 + "x")
+
+    def test_letters_that_may_be_a_degree(self):
+        for part in ("M", "M ", "M.", "MA ", "MSc", "M.A.\n", "D.", "Dr ", "Master ", "master of ", "master's ", "No MA ", "DBA University\n", "MXY\n",
+                     "University\n", "Mab", "graduate ", "doctor\t", "MA a b ", "\t", "MA\t"):
+            with self.subTest(part=part):
+                self._quick(engine._possible_degree_levels, (part * 50_000)[:50_000])
+        self._quick(engine._possible_degree_levels, "MA" + "\t" * 40_000 + "x")
 
     def test_a_gap_inside_any_term_that_allows_one(self):
         # Every place a term's own pattern allows any amount of space, taken from the

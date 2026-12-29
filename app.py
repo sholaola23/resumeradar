@@ -804,7 +804,7 @@ def scan_resume():
             "match_score": match_results["overall_score"],
             "score_status": match_results["score_status"],
             "score_explanation": match_results["score_explanation"],
-            "score_version": "4",
+            "score_version": "5",
             "priority_recommendations": match_results["priority_recommendations"],
             "ranked_fixes": ranked_fixes,
             "ranked_fixes_career": ranked_fixes_career,
