@@ -65,11 +65,51 @@ class SkillsNextToOtherScripts(unittest.TestCase):
             with self.subTest(cv=cv):
                 self.assertEqual(engine.extract_keywords_from_text(cv)['technical_skills'], set())
 
-    def test_an_ad_that_insists_on_a_skill_keeps_it(self):
-        for jd in ('没有 Python 经验者勿投，必须会 SQL', '不会Python勿扰，SQL', 'Python未経験の方は不可。SQL', '必須: SQL, Python\n経験ない方も歓迎',
-                   '不接受无Python经验的申请者，会SQL'):
-            with self.subTest(jd=jd):
-                self.assertEqual(engine.extract_keywords_from_text(jd, strict=True)['technical_skills'], {'python', 'sql'})
+    # Each group below is every start with every ending, with and without
+    # spaces around the skill, so one wording can't pass by luck.
+    @staticmethod
+    def lines(starts, endings):
+        for start in starts:
+            for ending in endings:
+                yield start.format('Python') + ending
+                yield start.format(' Python ').strip() + ending
+
+    def assert_python(self, lines, held, **kwargs):
+        for line in lines:
+            with self.subTest(line=line):
+                found = engine.extract_keywords_from_text(f'{line}\nSQL', **kwargs)['technical_skills']
+                self.assertEqual(found, {'python', 'sql'} if held else {'sql'})
+
+    def test_an_ad_that_turns_people_away_keeps_the_skill(self):
+        chinese = ('没有{}经验', '无{}经验', '缺乏{}经验', '不会{}', '不能没有{}经验')
+        self.assert_python(self.lines(chinese, ('的不要', '，请勿投递', '者不录用', '者免谈', '不要投', '也不行', '的话无法胜任', '的也可能被拒', '')), True, strict=True)
+        self.assert_python(self.lines(('不接受无{}经验', '拒绝没有{}经验', '谢绝不会{}'), ('的人', '者')), True, strict=True)
+        japanese = ('{}経験がない', '{}未経験の', '{}の経験がない')
+        self.assert_python(self.lines(japanese, ('方は不可', '方は応募できません', '方はご遠慮ください')), True, strict=True)
+        self.assert_python(self.lines(('{} 경험이 없는', '{} 경험 없는'), (' 분은 지원할 수 없습니다', ' 지원자 불가')), True, strict=True)
+        self.assert_python(('Python 경험 없으면 지원 불가', 'Python未経験者は歓迎しません', '必須: Python\n経験ない方も歓迎'), True, strict=True)
+
+    def test_an_ad_that_says_a_skill_is_not_needed_drops_it(self):
+        self.assert_python(self.lines(('无需{}经验', '不要求{}', '不需要{}经验', '不必会{}'), ('', '。', '，会英语即可')), False, strict=True)
+        self.assert_python(self.lines(('没有{}经验', '无{}经验', '不会{}'), ('也可', '亦可', '也没关系', '也可以申请')), False, strict=True)
+        self.assert_python(self.lines(('{}経験', '{}の経験'), ('不問', 'がなくても可', 'なしでも可')), False, strict=True)
+        self.assert_python(('Python未経験可', 'Python未経験者歓迎', 'Python 경험이 없어도 가능', 'Python 경험 무관'), False, strict=True)
+
+    def test_a_cv_line_about_others_or_the_past_keeps_the_skill(self):
+        self.assert_python(self.lines(('为没有{}经验', '给无{}经验', '帮助没有{}经验', '培训不会{}'), ('的同事提供支持', '的新人')), True)
+        self.assert_python(self.lines(('没有{}经验', '无{}经验', '不会{}'), ('的同事由我指导', '的新人培训')), True)
+        self.assert_python(self.lines(('从无{}经验', '从没有{}经验'), ('到精通', '到独立开发')), True)
+        self.assert_python(self.lines(('{}経験がない', '{}未経験の'), ('新人を指導', 'メンバーを育成', '社員向けに研修')), True)
+        self.assert_python(self.lines(('{} 경험이 없는',), (' 팀원을 교육', ' 고객 지원')), True)
+        self.assert_python(('最初没有Python经验，现在精通', '并非没有Python经验', 'Python経験なしから始めた', 'Python 경험 없이 시작',
+                            '编写无需Python知识的工具'), True)
+
+    def test_a_cv_that_says_no_drops_the_skill(self):
+        self.assert_python(self.lines(('没有{}经验', '无{}经验', '从未使用过{}', '没接触过{}', '不会{}', '不擅长{}'), ('', '。', '，参加过培训')), False)
+        self.assert_python(self.lines(('没有{}经验',), ('的应届毕业生',)), False)
+        self.assert_python(self.lines(('{}',), ('经验：无', '没有经验', '没用过', '不会', '：无')), False)
+        self.assert_python(self.lines(('{}',), ('実務未経験', 'は使えません', 'の知識はありません', 'の実務経験なし', '：なし')), False)
+        self.assert_python(self.lines(('{}',), ('미경험', '실무 경험 없음', ': 없음', '경험이 없습니다', '못함')), False)
 
     def test_a_skill_the_ad_does_not_need(self):
         for jd in ('要求：熟悉Python和SQL，无需Java经验', '熟悉Python和SQL，不要求Java', '熟悉Python和SQL，不需要会Java', 'PythonとSQL。Java不要',
