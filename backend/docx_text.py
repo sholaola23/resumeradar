@@ -8,9 +8,15 @@ python-docx only gives the plain paragraphs and the outer tables, so this
 walks the file's XML itself. It goes into every element it doesn't know:
 a new kind of wrapper is then read, not silently left out of the score.
 
+Text that Word is told to hide is left out. White or tiny text is not: it may
+be on a coloured block, so it counts.
+
 Words inside a picture, and ActiveX controls, can't be read or noticed: many
 CVs have harmless ones, such as a photo or a control pasted from a web page.
 """
+
+
+import re
 
 
 class CannotReadAll(Exception):
@@ -29,6 +35,7 @@ _V = '{urn:schemas-microsoft-com:vml}'
 _CX = '{http://schemas.microsoft.com/office/drawing/2014/chartex}'
 
 _ROW, _CELL, _TABLE = _W + 'tr', _W + 'tc', _W + 'tbl'
+_RUNS = {_W + 'r', _M + 'r'}
 _WORDART, _DROP_DOWN, _OBJECT = _V + 'textpath', _W + 'ddList', _O + 'OLEObject'
 _TEXT = {_W + 't', _A + 't', _M + 't', _C + 'v'}
 _AS_TEXT = {_W + 'tab': '\t', _W + 'ptab': '\t', _W + 'cr': '\n', _A + 'br': '\n', _W + 'noBreakHyphen': '-'}
@@ -47,14 +54,19 @@ _KEPT_ELSEWHERE = {_C + 'chart': _R + 'id', _DGM + 'relIds': _R + 'dm'}
 
 # Objects that show as an icon or a picture, whatever their DrawAspect says.
 # Word often saves an attached file as a Package shown as "Content".
-_NO_TEXT_SHOWN = {'Package', 'PBrush', 'Paint.Picture'}
+# The start of each program's name: a version number may follow.
+_NO_TEXT_SHOWN = ('Package', 'PBrush', 'Paint.Picture', 'StaticDib', 'MSPhotoEd', 'Photoshop.Image')
 # A template's prompts for text nobody typed are left out, except its headings,
-# which are right as they are. None of these is a skill.
-_HEADINGS = {
-    'experience', 'work experience', 'professional experience', 'relevant experience', 'employment history',
-    'work history', 'education', 'education and training', 'skills', 'key skills', 'skills summary',
-    'skills and abilities', 'summary', 'professional summary', 'profile', 'about me', 'objective', 'projects',
-    'certifications', 'qualifications', 'awards', 'achievements', 'activities', 'interests', 'references', 'contact'}
+# which are right as they are: prompts made only of these words. None of them
+# is a skill, so "Leadership experience" and "List your skills" are left out.
+_HEADING_WORDS = set("""
+    experience education skills summary profile objective objectives projects certifications certificates
+    qualifications awards achievements accomplishments activities interests hobbies references contact history
+    employment competencies abilities strengths expertise training background statement licences licenses
+    publications courses memberships affiliations internships details information highlights areas
+    work professional relevant key core technical it computer digital soft transferable language languages other
+    additional career personal volunteer volunteering voluntary academic industry practical extracurricular
+    previous recent current special about me my and of""".split())
 
 
 def _is_on(setting):
@@ -71,13 +83,13 @@ def _is_unfilled(field):
     """Whether a fill-in field still holds only the template's prompt, such as "[Skills you have]"."""
     if not _is_on(field.find(f'{_W}sdtPr/{_W}showingPlcHdr')):
         return False
-    prompt = ' '.join(''.join(t.text or '' for t in field.iter(_W + 't')).split())
-    return prompt.rstrip(': ').replace('&', 'and').lower() not in _HEADINGS
+    prompt = ''.join(t.text or '' for t in field.iter(_W + 't')).lower()
+    return not set(re.findall(r'\w+', prompt)) <= _HEADING_WORDS
 
 
 def _is_unreadable(element):
     if element.tag == _OBJECT:
-        return element.get('DrawAspect') != 'Icon' and element.get('ProgID') not in _NO_TEXT_SHOWN
+        return element.get('DrawAspect') != 'Icon' and not element.get('ProgID', '').startswith(_NO_TEXT_SHOWN)
     return element.tag in _UNREADABLE
 
 
@@ -91,11 +103,39 @@ def _choice(drop_down):
     return entries[number].get(_W + 'val') if entries else ''
 
 
+def _hiding_styles(doc):
+    """The ids of the styles that hide their text. A style without the setting
+    takes it from the one it is based on. None stands for the paragraph style
+    used where a paragraph names none."""
+    styles = {style.get(_W + 'styleId'): style for style in doc.styles.element.iter(_W + 'style')
+              if style.get(_W + 'styleId')}
+    hides = {}
+    for name in styles:
+        chain = []
+        while name in styles and name not in hides:
+            hides[name] = False   # until known, and if styles are based on each other
+            chain.append(name)
+            setting = styles[name].find(f'{_W}rPr/{_W}vanish')
+            if setting is not None:
+                hides[name] = _is_on(setting)
+                break
+            based_on = styles[name].find(_W + 'basedOn')
+            name = None if based_on is None else based_on.get(_W + 'val')
+        hides.update(dict.fromkeys(chain, hides.get(name, False)))
+    found = {name for name, hidden in hides.items() if hidden}
+    if any(styles[name].get(_W + 'type') == 'paragraph' and styles[name].get(_W + 'default') in ('1', 'true', 'on')
+           for name in found):
+        found.add(None)
+    return found
+
+
 class _Part:
     """One part of the file: the page, a header, the footnotes."""
 
-    def __init__(self, part):
+    def __init__(self, part, hiding):
         self.part = part
+        self.hiding = hiding   # from _hiding_styles
+        self.paragraph, self.by_paragraph = None, False   # the last one, and whether its style hides text
         self.drawings = set()   # those already read
 
     def lines(self, root, tables=None):
@@ -138,6 +178,24 @@ class _Part:
         merge = cell.find(f'{_W}tcPr/{_W}vMerge')
         return merge is not None and merge.get(_W + 'val', 'continue') == 'continue'
 
+    def _is_hidden(self, run):
+        """Whether Word is told to hide this text, by the text's own setting or
+        by one of its styles. If both its styles hide it, Word shows it."""
+        settings = run.find(_W + 'rPr')
+        own = None if settings is None else settings.find(_W + 'vanish')
+        if own is not None:
+            return _is_on(own)
+        if not self.hiding:
+            return False
+        style = None if settings is None else settings.find(_W + 'rStyle')
+        by_text_style = style is not None and style.get(_W + 'val') in self.hiding
+        paragraph = next(run.iterancestors(_W + 'p'), None)
+        if paragraph is not None and paragraph is not self.paragraph:
+            style = paragraph.find(f'{_W}pPr/{_W}pStyle')
+            self.paragraph = paragraph
+            self.by_paragraph = (None if style is None else style.get(_W + 'val')) in self.hiding
+        return by_text_style != (paragraph is not None and self.by_paragraph)
+
     def _walk(self, element, text, blocks):
         """Adds the text directly in `element` to `text`, and the paragraphs,
         tables, rows and cells found on the way to `blocks`."""
@@ -159,6 +217,8 @@ class _Part:
                 continue
             elif tag == _DROP_DOWN:
                 text.append(_choice(child))
+            elif tag in _RUNS and self._is_hidden(child):
+                self._walk(child, [], blocks)   # Word may still show a text box placed here
             elif tag in _KEPT_ELSEWHERE and child.get(_KEPT_ELSEWHERE[tag]):   # a chart's own part has a c:chart too
                 self._add_drawing(child.get(_KEPT_ELSEWHERE[tag]), blocks)
             elif _is_unreadable(child):
@@ -183,7 +243,7 @@ class _Part:
             blocks.append(parse_xml(self.part.related_parts[rel_id].blob))
 
 
-def _headers_or_footers(doc, kind):
+def _headers_or_footers(doc, kind, hiding):
     """Lines of every header (or footer) that Word shows. A file can also hold
     ones that are switched off."""
     even_too = _is_on(doc.settings.element.find(_W + 'evenAndOddHeaders'))
@@ -200,24 +260,29 @@ def _headers_or_footers(doc, kind):
     lines = []
     for rel_id in shown:
         part = doc.part.related_parts[rel_id]
-        lines += _Part(part).lines(part.element)
+        lines += _Part(part, hiding).lines(part.element)
     return dict.fromkeys(lines)   # the first page's often repeats the others'
 
 
-def _notes(doc):
+def _notes(doc, hiding):
     """Lines of the footnotes and endnotes."""
     from docx.oxml.parser import parse_xml
     for rel in doc.part.rels.values():
         if rel.reltype.endswith(('/footnotes', '/endnotes')):
-            yield from _Part(rel.target_part).lines(parse_xml(rel.target_part.blob))
+            yield from _Part(rel.target_part, hiding).lines(parse_xml(rel.target_part.blob))
 
 
 def read_text(doc):
     """All the text of an open python-docx document, a line for each paragraph
-    or table row. Raises CannotReadAll if some of it can't be read."""
-    page, tables = _Part(doc.part), []
-    lines = [*_headers_or_footers(doc, 'header'), *page.lines(doc.element.body, tables)]
+    or table row. Raises CannotReadAll if some of it can't be read. A page with
+    no text gives none, whatever its header says: it is probably a scan."""
+    hiding = _hiding_styles(doc)
+    page, tables = _Part(doc.part, hiding), []
+    lines = page.lines(doc.element.body, tables)
     for table in tables:
         page._read(table, lines)
-    lines += [*_notes(doc), *_headers_or_footers(doc, 'footer')]
+    if not any(line.strip() for line in lines):
+        return ''
+    lines = [*_headers_or_footers(doc, 'header', hiding), *lines, *_notes(doc, hiding),
+             *_headers_or_footers(doc, 'footer', hiding)]
     return '\n'.join(line for line in lines if line.strip())

@@ -9,6 +9,7 @@ unchanged.
 import io
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -402,6 +403,44 @@ class IdentifierTests(unittest.TestCase):
             self.assertEqual(clinic.remove_identifiers(text), kept + clinic.REMOVED, text)
         for text, want in (('Tel (+44 20 7946 0958)', 'Tel ([removed])'), ('(07700 900123)', '([removed])')):
             self.assertEqual(clinic.remove_identifiers(text), want, text)
+
+    def test_table_cells_and_forms(self):
+        for text in ('Passport No | 1234567', 'NRIC: | 1234567 | British', 'ID | 7654321', 'I.C. No. | 123456-78',
+                     'Passport | No | 1234 567', 'Passport No. (if any) | 1234567', 'Passport (UK): 1234567',
+                     'Identity card no: 1234567', 'National ID number: 12.345.678', 'Passport No: C01X00T47',
+                     'National Insurance: QQ 12 34 56 C', 'NI number: QQ 12 34 56 C', 'NINO: QQ 12 34 56 C',
+                     'Passport No: (1234567)', 'Passport: British, 1234567', 'Passport No: United Kingdom 1234567',
+                     'Passport - British - 1234567', 'ID No: 1985 2003', 'ID No: 12-2034-05', 'ID No: 20 19 2019',
+                     'Passport No | 123 | 456 | 789', 'NIN | QQ | 12 | 34 | 56 | C', 'Name | Passport No\nJane | 12 34 56 78',
+                     'Name | Passport No\nJane | 1234567 (UK)', 'Passport No:\nJane\nA1234 5678', 'Passport No:\nJane\nAB 12 34 56 C',
+                     'ID:\nJane\na 12345678, expires soon', 'IC A1234567 123456-78-9012',
+                     'Passport No | 1 | 2 | 3 | 4 | 5 | 6 | 7', 'ID No | 85 05 78 12', 'Passport No:\n\n1234567',
+                     'Name | Passport No | Nationality\nJane Sample | 1234567 | British',
+                     'Passport No:\nNationality:\n 1234567 \nBritish', '1234567\nNRIC', 'ID NRIC123456-78-9012', 'IDNo.1234567', 'IDA1234567', 'National ID | Name\n1234567 | Jane'):
+            left = clinic.remove_identifiers(text)
+            self.assertEqual((clinic.REMOVED in left, re.findall(r'\d', left)), (True, []), text)
+        self.assertEqual(clinic.remove_identifiers('Passport No: | 1234567 | British\nPython'),
+                         f'Passport No: | {clinic.REMOVED} | British\nPython')
+        for after in (',12 High Street', '. 2019 - 2023 Engineer', ' 2019 - 2023 Engineer', ' 45% growth'):
+            self.assertEqual(clinic.remove_identifiers('Passport No: 1234567' + after), f'Passport No: {clinic.REMOVED}{after}')
+
+    def test_table_cells_kept(self):
+        for text in ('ID | 2015 - 2019', 'Passport | 2019 | 2023', 'Passport: 12/05/2030', 'ID | 45%', 'ID | 99.999%',
+                     'IC design | 12 people', 'Passport applications | 15000', 'Handled 12000 passport applications',
+                     'Passport Office, handled 12000 applications', 'IC design\nChips | 120000', 'Units\n120000',
+                     'Passport No:\n2015 - 2019', 'Passport | Yes | 2019 | 2023', 'identity 20 000',
+                     'Digital Identity | ISO27001 | AWS', 'Digital identity: 15000 users', 'ID: managed 12000 users',
+                     'Passport: British\nISO27001\nBudget | 1500000\n12 05 2019\n01/2019',
+                     'Passport: valid\nTeam | 12\n01/2019 - 03/2023\n85.5 90.2 77.1\n2019-05'):
+            self.assertEqual(clinic.remove_identifiers(text), text, text)
+
+    def test_long_text(self):
+        n = 50_000
+        started = time.process_time()
+        for text in ('id' + ' ' * n + 'x', 'passport' + '\n' * n + 'x', 'a' * n, 'passport\n' + 'a1' * n, 'id no ' * n,
+                     'passport (' * n, '1 | ' * n, 'passport' + ' |' * n, 'national ' * n, 'passport\n' + '1 ' * n):
+            clinic.remove_identifiers(text)
+        self.assertLess(time.process_time() - started, 5)   # about 0.5
 
     def test_kept(self):
         for text in ('2019 - 2023', 'Jan 2018 - Dec 2020', '2018-2020 2021', 'ISO 27001:2022',
