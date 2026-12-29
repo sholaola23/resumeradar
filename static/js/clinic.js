@@ -109,7 +109,7 @@
                     });
                 }).catch(function (err) {
                     clearTimeout(timer); clearTimeout(retrying);
-                    reject(err.message === 'file changed' ? err : new Error('network'));
+                    reject(err.message === 'file unreadable' ? err : new Error('network'));
                 });
             }
             attempt();
@@ -153,7 +153,7 @@
             var reader = new FileReader();
             reader.onload = function () { resolve(new Blob([reader.result], { type: file.type })); };
             // Offline, a file kept in the cloud can't be read either, so that is a connection problem.
-            reader.onerror = function () { reject(new Error(navigator.onLine === false ? 'offline' : 'file changed')); };
+            reader.onerror = function () { reject(new Error(navigator.onLine === false ? 'offline' : 'file unreadable')); };
             reader.onabort = function () { reject(new Error('too slow')); };
             if (signal) signal.addEventListener('abort', function () { reader.abort(); });
             reader.readAsArrayBuffer(file);
@@ -196,10 +196,10 @@
                 render(res.d);
             })
             .catch(function (err) {
-                if (err.message === 'file changed') {
+                if (err.message === 'file unreadable') {
                     // The same file can't work a second time.
                     if ($('resumeFile').files[0] === file) $('resumeFile').value = '';
-                    fail('Your CV file was changed, moved or deleted after you chose it. Please choose it again or paste your CV text.', false);
+                    fail('Your CV file could not be read. It may have been changed, moved or deleted. Please choose it again or paste your CV text.', false);
                     return;
                 }
                 openFallback();

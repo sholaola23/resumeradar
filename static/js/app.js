@@ -470,7 +470,7 @@ document.addEventListener('DOMContentLoaded', () => {
             const reader = new FileReader();
             reader.onload = () => resolve(new Blob([reader.result], { type: file.type }));
             // Offline, a file kept in the cloud can't be read either, so that is a connection problem.
-            reader.onerror = () => reject(new Error(navigator.onLine === false ? 'offline' : 'file changed'));
+            reader.onerror = () => reject(new Error(navigator.onLine === false ? 'offline' : 'file unreadable'));
             reader.onabort = () => reject(new DOMException('Too slow', 'AbortError'));
             signal.addEventListener('abort', () => reader.abort());
             reader.readAsArrayBuffer(file);
@@ -547,12 +547,12 @@ document.addEventListener('DOMContentLoaded', () => {
                     showError('The scan is taking longer than usual. Please try again in a moment. Your text is still here.');
                     return;
                 }
-                if (err.message === 'file changed') {
+                if (err.message === 'file unreadable') {
                     trackEvent('scan_failed');
                     // The same file can't work a second time.
                     if (resumeFile.files[0] === sentFile) removeFileBtn.click();
                     setLoading(false);
-                    showUploadError('Your CV file was changed, moved or deleted after you chose it. Please choose it again or paste your CV text.', dropZone);
+                    showUploadError('Your CV file could not be read. It may have been changed, moved or deleted. Please choose it again or paste your CV text.', dropZone);
                     return;
                 }
                 throw err;

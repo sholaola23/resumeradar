@@ -352,7 +352,7 @@ test.describe('CV file too large', () => {
 // Browsers can't send a file that changed on disk after it was chosen (issue #183).
 // Chromium fails the request, Firefox sends a broken one. The page must notice first.
 test.describe('CV file changed after it was chosen', () => {
-  const FILE_CHANGED = 'Your CV file was changed, moved or deleted after you chose it. Please choose it again or paste your CV text.';
+  const FILE_UNREADABLE = 'Your CV file could not be read. It may have been changed, moved or deleted. Please choose it again or paste your CV text.';
   const LOST = /^Failed to load resource: net::ERR_/;
   const PAGES = [
     { path: '/', api: '/api/scan', error: '#uploadError', other: '#errorMessage', offline: 'Check your connection' },
@@ -396,7 +396,7 @@ test.describe('CV file changed after it was chosen', () => {
       const sent: string[] = [];
       page.on('request', (r) => { if (r.url().endsWith(api)) sent.push(r.url()); });
       await page.locator('#scanBtn').click();
-      await expect(page.locator(error)).toHaveText(FILE_CHANGED);
+      await expect(page.locator(error)).toHaveText(FILE_UNREADABLE);
       expect(sent, 'the changed file was sent').toEqual([]);
       await expect(page.locator(other)).toBeHidden();
       await expect(page.locator('#resumeFile')).toHaveValue('');
@@ -419,12 +419,35 @@ test.describe('CV file changed after it was chosen', () => {
         await openWithFile(page, path, file);
         change(file);
         await page.locator('#scanBtn').click();
-        await expect(page.locator(error)).toHaveText(FILE_CHANGED);
+        await expect(page.locator(error)).toHaveText(FILE_UNREADABLE);
         if (path === '/') await page.locator('.tab-btn[data-tab="paste"]').click();
         await page.locator('#resumeText').fill(fixtures.cv_text);
         await scan(page, path);
       });
     }
+
+    // A cloud-stored file can fail like this on Wi-Fi with no internet. The browser gives the same
+    // error as for an edited file, so the page must not say for certain that the file changed.
+    test(`${path}: an unchanged CV that can't be read is not blamed on an edit`, async ({ page }, info) => {
+      const file = info.outputPath('my_cv.docx');
+      await openWithFile(page, path, file);
+      const sent: string[] = [];
+      page.on('request', (r) => { if (r.url().endsWith(api)) sent.push(r.url()); });
+      await page.evaluate(() => {
+        const read = FileReader.prototype.readAsArrayBuffer;
+        FileReader.prototype.readAsArrayBuffer = function () {
+          FileReader.prototype.readAsArrayBuffer = read; // only the first read fails
+          setTimeout(() => this.dispatchEvent(new ProgressEvent('error')));
+        };
+      });
+      expect(await page.evaluate(() => navigator.onLine)).toBe(true);
+      await page.locator('#scanBtn').click();
+      await expect(page.locator(error)).toHaveText(FILE_UNREADABLE);
+      expect(sent, 'a file the page could not read was sent').toEqual([]);
+      await page.locator('#resumeFile').setInputFiles(file);
+      await scan(page, path);
+      await expect(page.locator(error)).toBeHidden();
+    });
 
     test(`${path}: a lost connection keeps its own message and the chosen file`, async ({ page, context, guard }, info) => {
       guard.allowConsole.push(LOST, /Scan error/);
@@ -470,7 +493,7 @@ test.describe('CV file changed after it was chosen', () => {
     await page.locator('#scanBtn').click();
     await expect(page.locator('#progressText')).toContainText("You're in the queue");
     save(file, Buffer.from('edited'));
-    await expect(page.locator('#scanErrorText')).toHaveText(FILE_CHANGED, { timeout: 30_000 }); // it waits 4 to 9 seconds
+    await expect(page.locator('#scanErrorText')).toHaveText(FILE_UNREADABLE, { timeout: 30_000 }); // it waits 4 to 9 seconds
   });
 });
 
