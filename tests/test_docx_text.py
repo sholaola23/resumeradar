@@ -297,6 +297,7 @@ class EveryPlaceTests(unittest.TestCase):
                '<w:r><w:rPr><w:vanish/></w:rPr><w:br w:type="page"/></w:r>',
                text_box('<w:p><w:r><w:t>Aside</w:t></w:r></w:p>'), '<w:r><w:drawing><wp:anchor><a:graphic/></wp:anchor></w:drawing></w:r>',
                '<w:r><w:pict><v:shape style="position:absolute;width:9pt"><v:imagedata/></v:shape></w:pict></w:r>',
+               '<w:r><w:object><v:shape style="position:absolute"/><o:OLEObject Type="Embed" DrawAspect="Icon" ProgID="Package"/></w:object></w:r>',
                ICON_IN_BOTH_FORMS.format('anchor', 'position:absolute;'), ICON_IN_BOTH_FORMS.format('anchor', ''),
                '<w:r><w:pict><!-- drawn --><v:shape style="position:absolute"/></w:pict></w:r>')
 
@@ -375,6 +376,16 @@ class EveryPlaceTests(unittest.TestCase):
                 (f'<m:sSup><m:sSupPr/>{e("R")}{sup("2")}</m:sSup>', 'fit R2 of'), (f'<m:sSub>{e("R")}{sub("t")}</m:sSub>', 'fit Rt of'),
                 *((f'<m:sSup><m:e><m:{name}>{e("R")}</m:{name}></m:e>{sup("2")}</m:sSup>', 'fit R2 of')
                   for name in ('acc', 'bar', 'box', 'borderBox', 'groupChr', 'phant')),
+                *((f'<m:r><m:t>R</m:t></m:r><m:{name}><m:{name}Pr><m:ctrlPr/></m:{name}Pr>{e("x")}</m:{name}>', 'fit Rx of')
+                  for name in ('acc', 'bar', 'box', 'borderBox', 'groupChr', 'phant')),
+                *((f'<m:sSub>{e("R")}<m:sub>{inside}</m:sub></m:sSub>', 'fit Rx of') for inside in (
+                    f'<m:bar><m:barPr><m:pos m:val="top"/><m:ctrlPr/></m:barPr>{e("x")}</m:bar>',
+                    f'<m:acc><m:accPr><m:chr m:val="̂"/></m:accPr>{e("x")}</m:acc>', f'<m:d><m:dPr/>{e("x")}</m:d>')),
+                *((f'<m:{name}><m:{name}Pr/>{e("R")}<m:lim><m:r><m:t>x</m:t></m:r></m:lim></m:{name}>', 'fit Rx of') for name in ('limLow', 'limUpp')),
+                (f'<m:sPre><m:sPrePr/>{sub("1")}{sup("2")}{e("R")}</m:sPre>', 'fit 12R of'),
+                *((f'<m:{name}><m:e><m:f>{num("SQL")}{den("Go")}</m:f></m:e></m:{name}>', 'fit SQL Go of') for name in ('box', 'borderBox', 'bar')),
+                (f'<m:sSub>{e("R")}<m:sub><m:f>{num("1")}{den("2")}</m:f></m:sub></m:sSub>', 'fit R1 2 of'),
+                (f'<m:sSup><m:e><m:d>{e("R")}</m:d></m:e>{sup("2")}</m:sSup>', 'fit R2 of'),
                 (f'<m:sSubSup>{e("R")}{sub("t")}{sup("2")}</m:sSubSup>', 'fit Rt2 of'), (f'<m:f>{num("SQL")}{den("Go")}</m:f>', 'fit SQL Go of'),
                 (f'<m:eqArr>{e("SQL")}{e("Go")}</m:eqArr>', 'fit SQL Go of'), (f'<m:d>{e("SQL")}{e("Go")}</m:d>', 'fit SQL Go of'),
                 (f'<m:m><m:mr>{e("SQL")}{e("Go")}</m:mr></m:m>', 'fit SQL Go of'), (f'<m:rad>{deg("SQL")}{e("Go")}</m:rad>', 'fit SQL Go of')):
@@ -382,7 +393,23 @@ class EveryPlaceTests(unittest.TestCase):
         # The equation may hold only the raised 2.
         self.assertEqual(self.read_lines([para(run('fit R'), f'<m:oMath><m:sSup><m:e/>{sup("2")}</m:sSup></m:oMath>')]), ['fit R2'])
 
+    def test_a_break_after_a_sentence_or_before_a_bullet_starts_a_line(self):
+        for between in self.BREAKS:
+            for before, after in ((' ', ''), ('', ' '), (' ', ' ')):
+                for text in ('Led a team.', 'Ready to start!'):
+                    lines = self.read_lines([para(run(text + before), between, run(after + 'BA History, Leeds'))])
+                    self.assertEqual(lines, [text, 'BA History, Leeds'], (between, before, after))
+                for bullet in ('• Docker', '▪Docker'):
+                    self.assertEqual(self.read_lines([para(run('Python' + before), between, run(after + bullet))]), ['Python', bullet])
+                # A new line here would give a degree or a skill the CV doesn't claim.
+                for text, rest in (('MSc Social Work', '– in progress'), ('I have not yet used:', 'Docker'), ('Dr.', 'Ma Li')):
+                    self.assertEqual(self.read_lines([para(run(text + before), between, run(after + rest))]), [f'{text} {rest}'])
+
     def test_a_gap_at_either_end_of_a_line_adds_nothing(self):
+        for gap in self.BREAKS:   # nor an empty line
+            doc = document(para(run('Led')), para(gap, run('a team.')), para(run('Python'), gap), para(gap, run('Go')))
+            self.assertReads(doc, 'Led', 'a team.', 'Python', 'Go')
+            self.assertNotIn('\n\n', resume_parser.extract_text_from_docx(io.BytesIO(saved(doc)))[0])
         for gap in self.BREAKS + self.GAPS:
             for inside in ((gap, run('Python')), (run('Python'), gap), (run('Python '), gap, run(', SQL')), (gap,)):
                 text = ''.join(self.read_lines([para(*inside), para(run('Led'))]))

@@ -58,14 +58,18 @@ _INVISIBLE = {_A + 'r', _M + 'r', _M + 'oMath', _W14 + 'conflictIns'} | {_W + na
     'customXmlMoveFromRangeStart', 'customXmlMoveFromRangeEnd', 'customXmlMoveToRangeStart', 'customXmlMoveToRangeEnd',
     'instrText', 'delText', 'delInstrText', 'lastRenderedPageBreak', 'softHyphen')}
 # The parts of an equation that add something to one letter or word, such as a
-# raised 2 or a bar on top. They read as one word: R² is not the skill R.
-_ONE_WORD = {_M + name for name in ('sSub', 'sSup', 'sSubSup', 'acc', 'bar', 'box', 'borderBox', 'groupChr', 'phant')}
+# raised 2, a bar on top or a limit below. Nothing separates the two: R² is not
+# the skill R, and neither is R with an x or a (t) set below it.
+_ONE_WORD = {_M + name for name in (
+    'sSub', 'sSup', 'sSubSup', 'sPre', 'limLow', 'limUpp', 'acc', 'bar', 'box', 'borderBox', 'groupChr', 'phant')}
 # What the text holds for the space around such an element, and for a page or
 # column break. A break starts a new line, unless a typed space is beside it:
-# then it may fall inside "machine learning". Both marks are kinds of space
-# that XML can't hold, so no CV has them.
+# then it may fall inside "machine learning", so it only does after the end of a
+# sentence (not after "Dr.") or before a bullet. Both marks are kinds of space that XML can't
+# hold, so no CV has them.
 _GAP, _BREAK = '\v', '\f'
-_BREAK_BETWEEN_WORDS = re.compile(r'(?<=\S)\v*\f[\v\f]*(?=\S)')
+_SPACES = re.compile(r'[^\S\n]+')
+_BULLETS = tuple('•▪●■◦○‣')
 # Read on lines of their own, after the text around them.
 _BLOCKS = {_W + 'p', _A + 'p', _C + 'pt', _C + 'tx', _WORDART, _TABLE, _ROW, _CELL}
 # Text that isn't part of the CV: deleted or moved away with Track Changes on, a
@@ -102,6 +106,16 @@ def _is_on(setting):
     return setting is not None and setting.get(_W + 'val') not in ('0', 'false', 'off')
 
 
+def _with_new_lines(spaces):
+    """What a run of spaces and marks in the text becomes."""
+    start, end = spaces.span()
+    before, after = spaces.string[max(start - 4, 0):start], spaces.string[end:end + 1]
+    if _BREAK not in spaces[0] or before[-1:] in ('', '\n') or not after.strip():
+        return spaces[0]
+    is_new_line = not spaces[0].strip(_GAP + _BREAK) or re.search(r'\w{3}[.!?]$', before) or after in _BULLETS
+    return '\n' if is_new_line else spaces[0]
+
+
 def _shows_text(element):
     """Whether there is anything in `element` that _walk would read or refuse."""
     return any(found.tag not in _TEXT or (found.text or '').strip()
@@ -118,7 +132,7 @@ def _is_unfilled(field):
 
 def _is_floating(element):
     """Whether it is a picture or shape placed on the page, not in the line."""
-    return element.tag == _WP + 'anchor' or element.tag == _W + 'pict' and any(
+    return element.tag == _WP + 'anchor' or element.tag in (_W + 'pict', _W + 'object') and any(
         'position:absolute' in shape.get('style', '') for shape in element.iterchildren('*'))
 
 
@@ -265,8 +279,12 @@ class _Part:
             elif _is_unreadable(child):
                 raise CannotReadAll(tag)
             elif tag in _ONE_WORD:
+                pieces = []
                 for piece in child.iterchildren('*'):
-                    self._walk(piece, text, blocks)
+                    its_text = []
+                    self._walk(piece, its_text, blocks)
+                    pieces.append(''.join(its_text))
+                text.append(re.sub(r'\v*\0\v*', '', '\0'.join(pieces)))
             elif tag in _INVISIBLE:
                 self._walk(child, text, blocks)
             elif _is_floating(child):
@@ -348,4 +366,4 @@ def read_text(doc):
         return ''
     lines = [*_headers_or_footers(doc, 'header', hiding), *lines, *_notes(doc, hiding, page.notes),
              *_headers_or_footers(doc, 'footer', hiding)]
-    return _BREAK_BETWEEN_WORDS.sub('\n', '\n'.join(line for line in lines if line.strip()))
+    return _SPACES.sub(_with_new_lines, '\n'.join(line for line in lines if line.strip()))
