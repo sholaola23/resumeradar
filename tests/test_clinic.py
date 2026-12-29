@@ -607,6 +607,29 @@ class IdentifierTests(unittest.TestCase):
                      'Java 17 0900-1700 0900-1700', 'Python 3.11 3.12 3.13'):
             self.assertEqual(clinic.remove_identifiers(text), text, text)
 
+    def test_work_figures_kept(self):
+        for text in ('2023-01-05 0900-1700', '06/19 12500 users', '06/19 - 07/21 12500 users', 'WhatsApp 1250450 messages sent',
+                     'Handled phone number 1250450 records', 'Mobile phone 1 234 567 units', 'Phone - 2019 - 2023',
+                     'Passport: British\nRevenue | 1234567\nCost | 2345678', 'ID card no:\nwindows11server2019',
+                     'Raised USD150000000', 'Budget 150000000GBP', 'USD150250450', 'Sales 850 920 1050 1200 1350 1500',
+                     'Units: 120 450 3000 3500 4200 5100', '7500 800 900 1000 1200', 'Exam results\nEC 65 70 72 A\nMA 81 76 90 A',
+                     'Passport: processed 1250450 applications', 'ID: checked 1250450 records', 'Engineer (at) example.com'):
+            self.assertEqual(clinic.remove_identifiers(text), text, text)
+
+    def test_removed_in_full(self):
+        for text, want in (
+                ('DOB 1990-01-02 07700 900123', 'DOB 1990-01-02 [removed]'), ('05-01-2026 020 7946 0958', '05-01-2026 [removed]'),
+                ('555 123 4567 555 765 4321 2019 - 2023', '[removed] [removed] 2019 - 2023'),
+                ('Passport: British, 1234567 expires 2030', 'Passport: British, [removed] expires 2030'),
+                ('Passport No: Nationality:\nBritish\n1234567', 'Passport No: Nationality:\nBritish\n[removed]'),
+                ('QQ 12 34 56 C\nQQ 12 34 56 C', '[removed]\n[removed]'), ('07700900456A1234567', '[removed]'),
+                ('jane [at] gmail.com', '[removed]'), ('jane (at) hotmail.co.uk', '[removed]')):
+            self.assertEqual(clinic.remove_identifiers(text), want, text)
+        for text in ('Passport No: S3 1234567', 'Passport No: EC2-1234567', 'NRIC: S3 12 34 56 7', 'Passport No: AZ-900 1234',
+                     'Passport No:\nS3 1234567', 'Tel: 9123 4000', 'Mobile: 91235000', 'Tel: 22 33 44 55', 'Tel - 9123 4567',
+                     'Tel. no.: 9123 4567', 'Phone (mobile): 9123 4567', 'Handphone: 9123 4567', 'Tel:\n\n9123 4567', 'Contact no: 9123 4567'):
+            self.assertAllGone(text)
+
     def test_skills_beside_contact_details_stay(self):
         terms = sorted(TECHNICAL_SKILLS | CERTIFICATIONS)
         for term in terms + [t.upper() for t in terms]:
