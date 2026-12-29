@@ -1154,11 +1154,39 @@ test.describe('Report: download and email', () => {
     await page.locator('#closeModal').click();
     await page.locator('#emailReportBtn').click();
     await expect(page.locator('#emailInput')).toHaveValue(address);
+    await expect(page.locator('#emailInput')).toBeFocused(); // not left on the page behind
     release();
     await expect(page.locator('#emailSendError')).toContainText("We couldn't confirm the email was sent.");
     await page.request.post('/__user-check/resend/ok');
     await confirmNewest(page, address);
     await expect(page.locator('#toastMessage')).toHaveText(`Report sent to ${address}!`, { timeout: 20_000 });
+  });
+
+  test('pressing Send while the lost link is confirmed sends one report', async ({ page, guard }) => {
+    guard.allowConsole.push(/ERR_CONNECTION_RESET/);
+    const address = `pause.${test.info().project.name}@example.com`;
+    await scanPasted(page);
+    // The first link goes out, but the answer never reaches the page.
+    await page.route('**/api/email-report', async (route) => { await route.fetch(); await route.abort('connectionreset'); }, { times: 1 });
+    await page.locator('#emailReportBtn').click();
+    await page.locator('#emailInput').fill(address);
+    await page.locator('#sendEmailBtn').click();
+    await expect(page.locator('#emailSendError')).toBeVisible();
+    const link = (await outbox(page)).find((m) => m.to.includes(address))!;
+    await page.request.post('/confirm-email', { form: { t: /confirm-email\?t=([^\s"&]+)/.exec(link.text)![1] } });
+    // A slow send, and the visitor comes back to the page while it runs.
+    let posts = 0;
+    await page.route('**/api/email-report', async (route) => {
+      posts += 1;
+      await new Promise((done) => setTimeout(done, 7000)); // longer than one 5-second check
+      await route.continue();
+    });
+    await page.locator('#sendEmailBtn').click();
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await expect(page.locator('#toastMessage')).toHaveText(`Report sent to ${address}!`, { timeout: 20_000 });
+    await page.waitForTimeout(8000); // time for a second one to arrive
+    expect(posts).toBe(1);
+    expect((await outbox(page)).filter((m) => /Your ResumeRadar Report/.test(m.subject))).toHaveLength(1);
   });
 
   test('a second try that is refused does not stop the first link from working', async ({ page, guard }) => {

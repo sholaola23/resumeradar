@@ -411,6 +411,7 @@ class EveryRouteTests(unittest.TestCase):
         cvs = {
             'Chinese': '张伟，数据分析师。五年使用Python和SQL分析销售数据的经验，负责搭建报表并向管理层汇报。' * 6,
             'Japanese': '佐藤花子。データアナリストとして五年間、PythonとSQLで売上データを分析し、報告書を作成しました。' * 5,
+            'Chinese after a link': 'https://example.com/in/wang，' + '数据分析师，五年使用分析销售数据的经验，负责搭建报表。' * 12,
             'spaces lost': 'BuiltPythonservicesonAWSandledateamoffiveengineers.' * 6,
         }
         for name, cv in cvs.items():

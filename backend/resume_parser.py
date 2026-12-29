@@ -30,8 +30,9 @@ def _load_docx():
 def too_short_for_a_cv(text):
     """The minimum for every CV, pasted or uploaded. Characters count as well as
     words: Chinese and Japanese have no spaces, and some files lose theirs.
-    A link is one word however long: people paste one in place of the CV."""
-    words = re.sub(r'https?://\S+', 'link', text).split()
+    A link is one word however long: people paste one in place of the CV. It ends at
+    the first character outside plain ASCII, as Chinese text can follow with no space."""
+    words = re.sub(r'https?://[!-~]+', 'link', text).split()
     return len(words) < 20 and len(''.join(words)) < 200
 
 

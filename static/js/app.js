@@ -973,6 +973,7 @@ Nice to Have
         if (sendEmailBtn.disabled) {
             // The last press of Send is still being answered: keep its address in the form.
             showEmailStep('form');
+            emailInput.focus();
             return;
         }
         const wait = emailConfirmWait || unconfirmedWait;
