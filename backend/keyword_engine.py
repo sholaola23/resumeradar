@@ -124,7 +124,7 @@ _SHORT_DEGREE_CONTEXT = (r"(?=[ \t]+(?:in|degree|hons)\b|[ \t]*\(hons\)|,?[ \t]+
                          r",[ \t]+or[ \t]+" + _ANOTHER_DEGREE + r"|"
                          r"(?<!,\s[bm][as]),[ \t]+" + _ANOTHER_DEGREE + r"[^.;\n]{0,20}(?:\bor\b|/)[ \t]*(?:an?[ \t]+)?" + _ANOTHER_DEGREE + r")")
 # "MSc students" and "a PhD student" are other people's degrees; "MSc Student Affairs" is a subject.
-_NOT_STUDENTS = r"(?![ \t]+(?:students\b|student\b(?![ \t]+(?:affairs|experience|development|services|success|support)\b)))"
+_NOT_STUDENTS = r"(?![ \t]+(?:students\b|student\b(?![ \t]+affairs\b)))"
 # Degree names that are not keywords of their own count as their level, so a
 # BEng meets "bachelor's degree" and an MS meets "master's".
 _BACHELOR_DEGREE = re.compile(
@@ -206,17 +206,17 @@ _ELSEWHERE = (r"\bmagist\w+|\bma[iî]tris\w+|\bmestrad\w+|\bmaestr[ií]a\w*|\bm�
 _MAYBE_DEGREES = {
     "master": re.compile(
         r"(?<![\w.])(?:" + _MASTERS_LETTERS + r")" + _AFTER_LETTERS + r"|"
-        r"(?<!Scrum[ \t])(?<!SCRUM[ \t])(?<!scrum[ \t])\b(?:Master|MASTER)(?:['’]?[sS])?\b(?![ \t]+(?:students?\b|(?i:class|data)\b(?![ \t]+(?i:scien|analy))))|"
+        r"(?<!Scrum[ \t])(?<!SCRUM[ \t])(?<!scrum[ \t])\b(?:Master|MASTER)(?:['’]?[sS]\b)?+\b(?![ \t]+(?:(?i:students?)\b|(?i:class|data)\b(?![ \t]+(?i:scien|analy))))|"
         r"(?i:(?<!scrum[ \t])\bmaster(?:['’]?s\b(?![ \t]+students?\b)|[ \t]+(?:of|in|degree|level)\b)|"
         r"\bpost[ -]?grad(?:uate)?\b(?![ \t]+(?:students?|diploma|certificate|cert)\b)|"
-        r"\b(?:grad(?:uate)?|pg|advanced|higher|second|specialist)[ \t]+degree\b|\blevel[ \t]+[78]\b|\bgrad(?:uate)?[ \t]+school\b|" + _ELSEWHERE + r")", re.MULTILINE),
+        r"\b(?:grad(?:uate)?|pg|advanced|higher|second|specialist)[ \t]+degree\b(?!\s+of\b)|\blevel[ \t]+[78]\b|\bgrad(?:uate)?[ \t]+school\b|" + _ELSEWHERE + r")", re.MULTILINE),
     "mba": re.compile(
         r"(?<![\w.])(?:(?i:[egi]?mba|m\.b\.a)|" + _with_dots("MIB PGDM PGDBM") + r"|MBus)" + _AFTER_LETTERS + r"|"
-        r"(?i:\bmaster[^\n]{0,30}\bbusiness\b)"),
+        r"(?i:(?<!scrum[ \t])\bmaster(?:['’]?s)?\b[^\n]{0,30}\bbusiness\b)"),
     "doctorate": re.compile(
         r"(?<![\w.])(?:" + _DOCTORATE_LETTERS + r")" + _AFTER_LETTERS + r"|"
-        r"^[ \t]*(?:Dr|DR|Prof|Professor)\b\.?[ \t]+[A-Z]|\bD[Rr]\b\.?[ \t]*(?:,|$)|\bDoctor\b|"
-        r"(?i:\bdoctor[ \t]+(?:of|in)\b|\bjuris[ \t]+doctor\b|\bdoctora\w*(?![ \t]+students?\b)|\bdo[kt]tor\w+|\bdoktor\b|\bdoutor\w+|\bpost-?[ \t]?doc\w*|\bhabilitation\b|\bkandidat[ \t]+nauk|"
+        r"^[ \t]*(?:Dr|DR|Prof|Professor)\b\.?[ \t]+[A-Z]|\bD[Rr]\b\.?[ \t]*(?:,|$)|\bDoctor\b(?!['’]|[ \t]+Who\b)|"
+        r"(?i:\bdoctor[ \t]+(?:of|in)\b|\bjuris[ \t]+doctor\b|\bdoctora\w*+(?![ \t]+(?:students?|candidates?)\b)|\bdo[kt]tor\w+|\bdoktor\b|\bdoutor\w+|\bpost-?[ \t]?doc\w*|\bhabilitation\b|\bkandidat[ \t]+nauk|"
         r"\bd\.?phil\b|доктор|кандидат[ \t]+наук|دكتوراه|博士|박사)", re.MULTILINE),
 }
 # The clear names count here too, for a CV where "Learning" or a "not" nearby hid them.
@@ -225,23 +225,34 @@ _HIGHER_DEGREES = [("master", _MASTER_DEGREE), ("master", _DEGREE_SPELLINGS["msc
 # Letters on no list still count close to a place of study or another degree.
 _NEAR_STUDY = re.compile(r"\b(?:educat\w+|academi\w+|qualif\w+|degrees?|studies|learning|training|school|institut\w+|universit\w+|college|polytechnic|"
                          r"b\.?sc|b\.?a|b\.?eng|b\.?tech|b\.?com|ll\.?b|bachelor\w*|hons|honours|m\.?sc|mba|ph\.?d)\b", re.IGNORECASE)
+_INITIALS = r"[A-Z]\.[ \t]?[A-Z]\.?[ \t]+[A-Z][a-z]"  # "M.J. Smith"
 _NO_AMOUNT = r"(?:(?<!\d[ \t])|(?<=(?:19|20)\d\d[ \t]))"  # "70 ms", "30 mph", "9 AM", but "2021 M. Sc."
 _ANY_LETTERS = {
     "master": re.compile(
-        r"(?<![\w.])(?:(?!(?:MA|MS|MAY|MAIN|MARCH|MATHS)\b)M\.?(?:[A-Z]\.?){1,4}|" + _NO_AMOUNT + _in_parts("M-A M-S M-Sc M-Sci M-P-H M-P-A M-Ed M-Eng M-Tech M-Phil M-Res Sc-M Ed-M M-Des M-Com M-Pharm")
-        + r"|MiM|M\.?[ \t]Arch|(?i:(?<!scrum[ \t])master)|MARCH(?![ \t]+\d)|March[ \t]+Arch\w+|DEA|DESS|PGP|PGPM|ALM|BCL|BPhil|S\.?M|" + _NO_AMOUNT + r"A\.?M)" + _MS_PRODUCT + _AFTER_LETTERS),
-    "mba": re.compile(r"(?<![\w.])(?:" + _in_parts("M-B-A") + r"|PGP|PGPM|M\.?(?:[A-Z]\.?){0,2}B(?:[A-Z]\.?){0,2})" + _AFTER_LETTERS),
-    "doctorate": re.compile(r"(?<![\w.])(?:(?!DBS\b)D\.?(?:[A-Z]\.?){1,4}|C\.?Sc|Cand\.?[ \t]?Sc)" + _AFTER_LETTERS),
+        r"(?<![\w.])(?:(?!(?:MA|MS|MAY|MAIN|MARCH|MATHS|MVC|MVVM|MVP|MRI|MCU|MQTT|MIDI|MOD|MBE|MB|MP|MPEG|MCSA|MCSE|MCIPD|MCIPS|MCIM|MRICS|MICE|MIET|MIMO)\b|"
+        + _INITIALS + r")M\.?(?:[A-Z]\.?){1,4}|" + _NO_AMOUNT + _in_parts("M-A M-S M-Sc M-Sci M-P-H M-P-A M-Ed M-Eng M-Tech M-Phil M-Res Sc-M Ed-M M-Des M-Com M-Pharm")
+        + r"|MiM|M\.?[ \t]Arch|(?i:(?<!scrum[ \t])master(?:['’]?s)?+)|MARCH(?![ \t]+\d)|March[ \t]+Arch\w+|DEA|DESS|PGP|PGPM|ALM|BCL|BPhil|S\.?M|" + _NO_AMOUNT + r"A\.?M)" + _MS_PRODUCT + _AFTER_LETTERS),
+    "mba": re.compile(r"(?<![\w.])(?:" + _in_parts("M-B-A") + r"|PGP|PGPM|(?!(?:MB|MBE|MBTI|MBPS|MOBO)\b|" + _INITIALS + r")M\.?(?:[A-Z]\.?){0,2}B(?:[A-Z]\.?){0,2})" + _AFTER_LETTERS),
+    "doctorate": re.compile(r"(?<![\w.])(?:(?!(?:DBS|DBT|DB|DNS|DHCP|DOB|DIY|DJ|DVD|DVLA|DHL|DPD|DWP|DSLR|DTP|DAX|DDD|DOM|DLP|DR)\b|" + _INITIALS + r")D\.?(?:[A-Z]\.?){1,4}|C\.?Sc|Cand\.?[ \t]?Sc)" + _AFTER_LETTERS),
 }
 # "Studying for an MFA" and "No MA" are not in doubt.
-_NOT_HELD = re.compile(r"\b(?:no|not[ \t]+have|don['’]t[ \t]+have|(?<!finished )(?<!completed )studying(?:[ \t]+for)?|work(?:ing)?[ \t]+towards|apply(?:ing)?[ \t]+for)"
-                       r"[ \t]+(?:(?:an?|my|the)[ \t]+)?$", re.IGNORECASE)
+_NOT_HELD = re.compile(
+    r"\b(?:no|not[ \t]+have|(?:have|has)[ \t]+not[ \t]+\w+|(?:don|haven|hasn|didn)['’]t[ \t]+(?:\w+[ \t]+)?\w+|not[ \t]+yet[ \t]+\w+|"
+    r"(?<!finished )(?<!completed )studying(?:[ \t]+for)?|work(?:ing)?[ \t]+towards|apply(?:ing)?[ \t]+for|(?:enrolled|registered|booked)[ \t]+(?:on|onto|for)|"
+    r"(?:plan(?:ning)?|hop(?:e|ing)|want(?:ing)?|look(?:ing)?|keen|aim(?:ing)?|due|about)[ \t]+to[ \t]+\w+)"
+    # "No PhD or MSc"
+    r"[ \t]+(?:(?:an?|my|the)[ \t]+)?(?:[\w.'’]+(?:[ \t]*,[ \t]*|[ \t]+(?:or|and|nor)[ \t]+)(?:an?[ \t]+)?){0,2}$", re.IGNORECASE)
+
+
+_PLAIN_GAPS = {ord(gap): " " for gap in "\u00a0\u2002\u2003\u2007\u2009\u202f"} | {0x2010: "-", 0x2011: "-"}  # copied from Word or a PDF
 
 
 def _possible_degree_levels(text):
     """The higher levels that anything on a CV might stand for. `text` is as the person wrote it."""
+    text = text.translate(_PLAIN_GAPS)
+
     def held(pattern, where):
-        return any(not _NOT_HELD.search(where[max(0, match.start() - 40):match.start()]) for match in pattern.finditer(where))
+        return any(not _NOT_HELD.search(where[max(0, match.start() - 60):match.start()]) for match in pattern.finditer(where))
 
     levels = {level for level, pattern in _HIGHER_DEGREES if held(pattern, text)}
     lines = text.split("\n")
@@ -1368,7 +1379,7 @@ def _extract(text, *, strict=False):
     returns. evidence maps (category, term) to {"how", "text"}: the first
     wording that counted, preferring the term's own words.
     """
-    held, text, _ = _as_read(text)
+    shown, text, _ = _as_read(text)
     if strict:
         # Headings such as "Helpful but not essential" are read as written.
         as_written = _strip_jd_boilerplate(text)
@@ -1377,7 +1388,9 @@ def _extract(text, *, strict=False):
     lower = _lower_in_step(text)
     if not strict:
         finished = _without_unfinished(lower)
-        held = "".join(" " if left == " " else kept for kept, left in zip(held, finished)) if len(held) == len(finished) else held
+        # Both readings: "硕士" is only in the text as shown, and "获得MFA学位" or a full-width "ＭＦＡ" only in the other.
+        possible = [reading if len(reading) != len(finished) else
+                    "".join(" " if left == " " else kept for kept, left in zip(reading, finished)) for reading in (shown, text)]
         lower = _positive_evidence(lower)
         if len(original) == len(lower):
             # Blank the same denied stretches in the cased copy, so "no
@@ -1429,7 +1442,7 @@ def _extract(text, *, strict=False):
                 elif kinds and "role" not in kinds:
                     found["desirable"].add(edu)
     if not strict:
-        found["education_unclear"] = _possible_degree_levels(held)
+        found["education_unclear"] = set().union(*map(_possible_degree_levels, possible))
     if strict:
         found["education_alternatives"] = _field_alternatives(lower)
         found["certification_alternatives"] = _certification_alternatives(
@@ -2053,7 +2066,7 @@ def _positive_evidence(text):
               r"get\s+into|move\s+into|pick\s+up|gain|develop|study|train\s+in)\s+" + article +
               r"|(?<!machine\s)(?<!deep\s)\b(?:currently\s+)?(?:learning|studying)"
               # "Learning: MEng" always counted, unlike "Learning: MSc".
-              r"(?!(?:\s*+:)?+\s++(?:" + _DEGREE_FORMS + r")(?!\w))(?:\s*:)?\s+"
+              r"(?!(?<=learning)(?:\s*+:)?+\s++(?:[bm]\.?eng|[bm]\.?tech|b\.?com|ll\.?b)(?!\w))(?:\s*:)?\s+"
               # Degrees only: "studying for CCNA" still counts, as it always has.
               r"(?:for\s+(?:(?:an?|my)\s+)?(?=degree\b|doctorate\b|" + degree + r"))?"
               r"|\b(?:working|work)\s+(?:towards|through)\s+" + article + r"(?:\w+\s+)?"
@@ -2068,7 +2081,8 @@ def _positive_evidence(text):
     blank = lambda match: ' ' * len(match.group(0))
     text = _without_unfinished(text)
     # "Learning" or "My Learning" on a line of its own above a degree is a heading, not a plan.
-    text = re.sub(r"^([ \t]*+(?:(?!(?:am|currently|still|now|presently|machine|deep|for)\b)[\w&]++[ \t]++){0,3})(learning|studying)(?=[ \t]*+:?[ \t]*+\n\s*+" + degree + r")",
+    text = re.sub(r"^([ \t]*+(?:(?:my|other|recent|key|previous|formal|adult|academic|personal|professional|continuous|continued|continuing|lifelong|life-long|ongoing|further|higher|additional|"
+                  r"education|training|development|qualifications|skills|courses|and|&)[ \t]++){0,3})(learning|(?<=\n)studying)(?=[ \t]*+:?[ \t]*+\n\s*+" + degree + r")",
                   lambda match: match.group(1) + " " * len(match.group(2)), text, flags=re.I | re.M)
     # "2023 – present" is a date range, not presentation skills.
     text = re.sub(r"(?<=\d)\s*(?:[–—-]|to)\s*present\b", blank, text, flags=re.I)

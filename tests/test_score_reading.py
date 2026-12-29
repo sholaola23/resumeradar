@@ -228,6 +228,34 @@ class DegreeLevels(unittest.TestCase):
                     with self.subTest(name=name, line=line, wanted=wanted):
                         self.assertEqual(terms(score(cv, ad_for(wanted)), 'missing_keywords'), {missing})
 
+    def test_what_is_not_a_higher_degree_leaves_no_doubt(self):
+        """Found by code review: plans, other people's degrees, everyday words, initials and common short names."""
+        first = 'SQL, Python\nEducation\nBSc Biology, University of Leeds, 2018\n'
+        for wanted, missing, lines in (
+                ("a master's degree", 'master', ('MVC, MVP, MRI', 'MCIPD', 'MRICS', 'Referee: M.J. Smith', 'Enrolled on an MSc', "Not yet completed a master's",
+                                                 'No PhD or MSc', 'A higher degree of accuracy', "Supported master's students")),
+                ('a PhD', 'phd', ('DNS, DHCP, DBT', 'Date of Birth (DOB): 1 May 1990', 'Line manager D.J. Smith', 'Planning to study a PhD',
+                                  "Doctor's receptionist", 'Supervised doctoral students')),
+                ('an MBA', 'mba', ('MBTI, MBE', 'Files up to 500 MB', "Haven't done an MBA", 'Mastering business analysis'))):
+            for line in lines:
+                with self.subTest(line=line):
+                    self.assertEqual(terms(score(first + line, ad_for(wanted)), 'missing_keywords'), {missing})
+
+    def test_a_degree_still_being_studied_for_never_counts(self):
+        for text in ('Currently studying Ph.D. Physics', 'Currently studying M.Sc. Physics', 'Learning: Ph.D. Physics', 'I have been studying\nMSc Physics',
+                     'Also studying\nMSc Physics', 'Since 2025 studying\nPhD Physics', 'Led PhD student support'):
+            with self.subTest(text=text):
+                self.assertEqual(engine.extract_keywords_from_text(text)['education'], set())
+        self.assertEqual(engine.extract_keywords_from_text('You will run MBA student services', strict=True)['education'], set())
+
+    def test_doubt_in_text_from_word_and_beside_chinese(self):
+        first = 'SQL, Python\nEducation\nBSc Biology, University of Leeds, 2018\n'
+        for wanted, lines in (("a master's degree", ('M\u00a0Sc Physics', 'M\u2011Sc', '2020年获得MFA学位', '2020年获得MPH学位', 'ＭＦＡ Fine Art')),
+                              ('a PhD', ('Ph\u00a0D Physics', '2020年获得DBA学位', 'ＤＢＡ'))):
+            for line in lines:
+                with self.subTest(line=line):
+                    self.assertEqual(terms(score(first + line, ad_for(wanted)), 'missing_keywords'), set())
+
     def test_letters_for_a_masters_do_not_meet_a_doctorate(self):
         cv = 'Education\nMFA, University of Leeds\nBSc Biology\nSQL, Python'
         self.assertEqual(terms(score(cv, ad_for('a PhD')), 'missing_keywords'), {'phd'})
