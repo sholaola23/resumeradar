@@ -1,12 +1,12 @@
 # ResumeRadar
 > Free ATS resume scanner — no signup required
 
-ResumeRadar is a free online tool that helps job seekers check their resume against a specific job description. Upload a resume (PDF/DOCX) and paste a job description to get a keyword match estimate, missing keywords by category, ATS formatting checks, and AI-powered improvement suggestions.
+ResumeRadar is a free online tool that helps job seekers check their resume against a specific job description. Upload a resume (PDF/DOCX) and paste a job description to get a keyword match estimate, missing keywords by category, ATS formatting checks, and suggestions written by AI.
 
 ## Features
 - Keyword match estimate with keyword analysis across 5 categories (technical skills, soft skills, certifications, education, action verbs)
 - Missing keyword detection against the actual job description
-- AI-powered resume suggestions, quick wins, and cover-letter talking points
+- Resume suggestions, quick wins, and cover-letter talking points, written by AI
 - Free cover letter generator
 - ATS formatting and recruiter-tips sub-scores
 
