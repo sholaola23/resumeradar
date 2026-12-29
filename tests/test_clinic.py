@@ -9,6 +9,8 @@ unchanged.
 import io
 import json
 import os
+import random
+import re
 import subprocess
 import sys
 import tempfile
@@ -26,6 +28,7 @@ with patch.dict(os.environ, {}, clear=True), patch('dotenv.load_dotenv'):
     import app as app_module  # noqa: E402
 
 from backend import ai_analyzer, ai_budget, ai_cache, clinic  # noqa: E402
+from backend.keyword_engine import CERTIFICATIONS, TECHNICAL_SKILLS  # noqa: E402
 
 app = app_module.app
 
@@ -390,6 +393,28 @@ class BudgetPoolTests(ClinicTestCase):
         self.assertEqual(ai_budget.get_daily_usage(ai_budget.CLINIC)['calls'], 0)
 
 
+def first_rules(text):
+    """The clean-up as it was first written. It is slow on long runs."""
+    def labelled(match):
+        return match[0] if len(re.sub(r'\D', '', match[2])) < 5 else match[1] + clinic.REMOVED
+
+    def phone(match):
+        groups = re.findall(r'\d+', match[0])
+        if not 9 <= len(''.join(groups)) <= 15 or all(len(g) <= 2 or re.fullmatch(r'(?:19|20)\d\d', g) for g in groups):
+            return match[0]
+        return clinic.REMOVED
+
+    for pattern, becomes in (
+            (r"[A-Za-z0-9._%+'\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}", clinic.REMOVED),
+            (r'(?i)(\b(?:passport|nric|ic|nin|id)(?:\s*card)?(?:\s*(?:no\.?|number|num|#))?\s*[:.#\-]?\s*)'
+             r'([A-Za-z]{0,2}[- ]?\d[\d \-]{3,14}\d[A-Za-z]?)(?![A-Za-z0-9])', labelled),
+            (r'(?<![\d+])\d{6}[- ]?\d{2}[- ]?\d{4}(?!\d)', clinic.REMOVED),
+            (r'(?<![A-Za-z0-9])(?:[A-Z]{1,2}[- ]?|[a-z]{1,2})\d{6,9}[A-Za-z]?(?![A-Za-z0-9])', clinic.REMOVED),
+            (r'(?<![\w+])\+?\(?\d[\d \t().\-]{6,}\d(?!\w)', phone)):
+        text = re.sub(pattern, becomes, text)
+    return text
+
+
 class IdentifierTests(unittest.TestCase):
     def test_removed(self):
         for text in ('me@x.com', '+99 12-345 6789', '012-3456789', '(020) 7946 0958',
@@ -402,6 +427,208 @@ class IdentifierTests(unittest.TestCase):
             self.assertEqual(clinic.remove_identifiers(text), kept + clinic.REMOVED, text)
         for text, want in (('Tel (+44 20 7946 0958)', 'Tel ([removed])'), ('(07700 900123)', '([removed])')):
             self.assertEqual(clinic.remove_identifiers(text), want, text)
+
+    def test_table_cells_and_forms(self):
+        for text in ('Passport No | 1234567', 'NRIC: | 1234567 | British', 'ID | 7654321', 'I.C. No. | 123456-78',
+                     'Passport | No | 1234 567', 'Passport No. (if any) | 1234567', 'Passport (UK): 1234567',
+                     'Identity card no: 1234567', 'National ID number: 12.345.678', 'Passport No: C01X00T47',
+                     'National Insurance: QQ 12 34 56 C', 'NI number: QQ 12 34 56 C', 'NINO: QQ 12 34 56 C',
+                     'Passport No: (1234567)', 'Passport: British, 1234567', 'Passport No: United Kingdom 1234567',
+                     'Passport - British - 1234567', 'ID No: 1985 2003', 'ID No: 12-2034-05', 'ID No: 20 19 2019',
+                     'Passport No | 123 | 456 | 789', 'NIN | QQ | 12 | 34 | 56 | C', 'Name | Passport No\nJane | 12 34 56 78',
+                     'Passport No:\nJane\nA1234 5678', 'Passport No:\nJane\nAB 12 34 56 C',
+                     'IC A1234567 123456-78-9012', 'ID | 7654000', 'I/C No: 1234567', 'I/C | 1234567',
+                     'Passport Details: 1234567', 'Passport (German) No: C01X00T47', 'No. Kad Pengenalan: 1234567',
+                     'Name | Passport (German) No\nJane | C01X00T47',
+                     'NRIC:\nJane\n1234567.', 'ID No: 1234\u00a05678', 'ID No: 1234\u20115678',
+                     'ID No: 1234–5678',
+                     'Passport No | 1 | 2 | 3 | 4 | 5 | 6 | 7', 'ID No | 85 05 78 12', 'Passport No:\n\n1234567',
+                     'Name | Passport No | Nationality\nJane Sample | 1234567 | British',
+                     'Passport No:\nNationality:\n 1234567 \nBritish', '1234567\nNRIC', 'ID NRIC123456-78-9012', 'IDNo.1234567', 'IDA1234567', 'National ID | Name\n1234567 | Jane'):
+            left = clinic.remove_identifiers(text)
+            self.assertEqual((clinic.REMOVED in left, re.findall(r'\d', left)), (True, []), text)
+        self.assertEqual(clinic.remove_identifiers('Passport No: | 1234567 | British\nPython'),
+                         f'Passport No: | {clinic.REMOVED} | British\nPython')
+        for after in (',12 High Street', '. 2019 - 2023 Engineer', ' B.Sc Computing', ' A Levels', ' R, Python', ', 45% growth'):
+            self.assertEqual(clinic.remove_identifiers('Passport No: 1234567' + after), f'Passport No: {clinic.REMOVED}{after}')
+
+    def test_table_cells_kept(self):
+        for text in ('ID | 2015 - 2019', 'Passport | 2019 | 2023', 'Passport: 12/05/2030', 'ID | 45%', 'ID | 99.999%',
+                     'IC design | 12 people', 'Passport applications | 15000', 'Handled 12000 passport applications',
+                     'Passport Office, handled 12000 applications', 'IC design\nChips | 120000', 'Units\n120000',
+                     'Passport No:\n2015 - 2019', 'Passport | Yes | 2019 | 2023', 'identity 20 000',
+                     'Digital Identity | ISO27001 | AWS', 'Digital identity: 15000 users', 'ID: managed 12000 users',
+                     'Passport: British\nISO27001\nBudget | 1500000\n12 05 2019\n01/2019',
+                     'Passport: British\nBSc | 2019/2020\n2015-16, BSc\n2015–16\n2018 2019 2020\n2015-16 2016-17\n12500 Customers',
+                     'Passport: British\nR | 10 | C | 8 | Go | 9 | ML | 7\nGCSE | 9 | 8 | 8 | 7 | 7\nSales | 120 | 135 | 150',
+                     'Passport: British\n200-301 | CCNA\n27001\nGPA | 3.75/4.00\n12500 | tickets', 'Officer i/c 12000 staff',
+                     'IC | 10 | C | 8 | Go | 9', 'NRIC No |\nJane\nML 2444 3874', 'Nationality | ID\nBritish | SC-900 850',
+                     'Belfast, NI | 12500 orders', 'ID | Yes\nSC-900 850\n1234567 orders shipped', 'Passport Details:\nML 2557 5/5\nC#', 'ID card:\nML | 1 | 2007 | C++',
+                     'ID card:\nQA 2015 C#', 'ID | 2019/2020', 'ID | 2015-16',
+                     'PAYE and National Insurance\n25000 employees', 'National Insurance: 15000 employees', 'National Insurance | 1250000',
+                     'Passport: valid\nTeam | 12\n01/2019 - 03/2023\n85.5 90.2 77.1\n2019-05'):
+            self.assertEqual(clinic.remove_identifiers(text), text, text)
+
+    def test_id_that_starts_like_a_skill(self):
+        for prefix in sorted(term.upper() for term in TECHNICAL_SKILLS | {'ml'} if len(term) < 3 and term.isalpha()):
+            for text in ('Passport No:\n{} 1234567', 'Passport No:\n{} 123 4567', 'Passport | {} | 1 | 2 | 3 | 4 | 5 | 6 | 7',
+                         'Name | Passport No\nJane | {} 1234567', 'Passport No | {}1234567'):
+                text = text.format(prefix)
+                self.assertFalse(re.search(r'\d', clinic.remove_identifiers(text)), text)
+        for text in ('NI number:\nJS 12 34 56 C', 'NI: QQ 12 34 56 C', 'NI QQ 12 34 56 C', 'NI | QQ123456C', 'Passport - British | 1234567',
+                     'Name | ID No\nJane | AB-123 4567', 'Passport: R 1234 5'):
+            self.assertFalse(re.search(r'\d', clinic.remove_identifiers(text)), text)
+        for text in ('Passport: 1234567 C#', 'ID card:\n1 | 234 | 567 | C++'):
+            self.assertRegex(clinic.remove_identifiers(text), r'^\D+\[removed\] (\| )?C(#|\+\+)$')
+
+    IDS = ('1234567', '12345678', 'A1234567', 'AB1234567', 'A1234 5678', 'S1234567D', 'C01X00T47', '123456-78-9012',
+           '123456789012', '1234 5678 9012', '12.345.678-9', '12 34 56 78', 'QQ 12 34 56 C', 'QQ123456C', '1234-5678')
+    LABELS = ('Passport', 'Passport No', 'passport no.', 'PASSPORT NUMBER', 'Passport (UK)', 'Passport (German) No',
+              'Passport Details', 'Passport No. (if any)', 'NRIC', 'NRIC No', 'IC', 'IC No', 'I.C. No.', 'I/C No', 'ID', 'ID No',
+              'ID card number', 'National ID', 'National ID number', 'Identity card', 'Identification No', 'MyKad',
+              'No. Kad Pengenalan', 'NIN', 'NINO', 'NI number', 'National Insurance', 'National Insurance No')
+
+    def test_every_labelled_id_goes(self):
+        for label in self.LABELS:
+            for number in self.IDS:
+                if label == 'National Insurance' and number.isdigit():   # has letters in it
+                    continue
+                for layout in ('{}: {}', '{} {}', '{}{}', '{}: {}+', '{}: {}, British', '{} - {}', '{}:\n{}', '{}\n\n{}', '{} | {}', '{}: | {} | British',
+                               'Name | {} | Nationality\nJane | {} | British', 'Name\n{}\nNationality\nJane\n{}\nBritish'):
+                    text = layout.format(label, number)
+                    self.assertFalse(re.search(r'\d', clinic.remove_identifiers(text)), text)
+
+    def test_every_skill_and_certification_stays(self):
+        """A label elsewhere in the CV changes nothing beside them."""
+        terms = sorted(TECHNICAL_SKILLS | CERTIFICATIONS)
+        short = [term for term in terms if len(term) < 4 or re.search(r'\d', term)]
+        for after in ('', ' 2023', ' - 2023', ' 03/2023', ' (2023)', ' 2021 2022', ' 2019 - 2023', ' 2019-23', ' | 2023', ' | 9',
+                      ' | 9/10', ' | 85%', ' 850', ' | 850 | 2023', ' 5486', ' | 10 | 8 | 9'):
+            rows = [term + after for term in terms] + [term.upper() + after for term in terms]
+            rows += [f'{one}{after} | {two}{after}' for one, two in zip(terms, terms[1:])]
+            alone = clinic.remove_identifiers('\n'.join(rows))
+            for row, cleaned in zip(rows, alone.split('\n')):
+                if 'entra id' not in row.lower():   # "ID" is a label itself
+                    self.assertEqual(cleaned, row)
+            for label in ('Passport: British', 'Passport No: A1234567', 'NRIC: S1234567D', 'ID | Yes', 'ID card: yes',
+                          'Passport Details:', 'Passport No |', 'IC |', 'NI number:'):
+                self.assertEqual(clinic.remove_identifiers(label + '\nSkills\n' + '\n'.join(rows)).split('\nSkills\n')[1],
+                                 alone, label + after)
+                for term in short:   # with nothing between them
+                    row = term.upper() + after
+                    self.assertEqual(clinic.remove_identifiers(f'{label}\n{row}').split('\n', 1)[1],
+                                     clinic.remove_identifiers(row), label + ' / ' + row)
+
+    # Words that turn up around contact details and ID numbers, joined at random.
+    WORDS = ('passport', 'Passport No:', 'NRIC', 'ID', 'IC', 'No', 'NIN', 'Tel', 'Mobile:', 'number', 'card', ':', '#', '|', '\n', ' ', ' ',
+             '-', '\u2013', '/', '.', '+', '(', ')', '12345678', '1234567', '1234567 R', 'A1234567', 'S12', 'ML 49-07', 'R 1234', 'GO 12-345-678',
+             'c', '2019', '12', '0', '07', 'a', 'R', 'B.Sc', '15000', '45%', 'Jane', 'Python', 'me@example.com', 'jos\u00e9@example.com',
+             '+44 7700 900123', '07700900456', '7946 0958', '123456-78-9012', 'QQ 12 34 56 C', '85.5', '234', '\u00a0', '\u200b', 'C++', 'employees')
+
+    def test_nothing_the_first_rules_removed_is_kept(self):
+        choose = random.Random(1)
+        for _ in range(20_000):
+            text = ''.join(choose.choice(self.WORDS) + choose.choice(('', ' ')) for _ in range(choose.randint(2, 9)))
+            before, now = first_rules(text), clinic.remove_identifiers(text)
+            for kind in (r'\d', '@'):
+                self.assertLessEqual(len(re.findall(kind, now)), len(re.findall(kind, before)), (text, before, now))
+
+    def test_letters_around_a_labelled_number(self):
+        for label in ('Passport No:\n{}', 'NRIC\n{}', 'ID No: {}', 'IC No | {}'):
+            for before in ('', 'R ', 'GO ', 'AI ', 'QA ', 'ML ', 'A', 'a', 'QQ '):
+                for number in ('1234567', '12345678', '1234 5678', '1234-5678', '12-345-678', '12 34 56 78'):
+                    for after in ('', ' R', ' R, Python', ' A Levels', ' B.Sc', 'D', ', C++', '%'):
+                        if after == '%' and '|' in label:   # a table of results
+                            continue
+                        text = label.format(before + number + after)
+                        left = clinic.remove_identifiers(text)
+                        self.assertFalse(re.search(r'\d', left), (text, left))
+                        if after[:1] in (' ', ','):
+                            self.assertTrue(left.endswith(after), (text, left))
+
+    PHONES = ('07700900123', '07700 900123', '07700 900 123', '020 7946 0958', '(020) 7946 0958', '01632 960123', '012-345 6789',
+              '+44 7700 900123', '+447700900123', '+44 (0)7700 900123', '+60 12-345 6789', '+33 6 12 34 56 78', '06 12 34 56 78')
+
+    def assertAllGone(self, text, but=''):
+        """No figures left except the ones in `but`, which must all be there."""
+        left = clinic.remove_identifiers(text)
+        self.assertIn(clinic.REMOVED, left, text)
+        self.assertEqual(re.findall(r'\d', left), re.findall(r'\d', but), (text, left))
+
+    def test_phone_layouts(self):
+        for phone in self.PHONES:
+            for gap in (' ', '-', '.', '\u2013', '\u2014', '\u2212', '\u2011', '\u00a0', '\u2009', '\u202f', '\u200b', ' \u2013 ', '/'):
+                number = re.sub('[ -]', gap, phone)
+                for layout in ('{}', '{}.', 'Tel: {}', 'Tel{}', 'Mobile{}', 'M:{}', '{}Email', '{}m', '({})', 'Jane | {} | Leeds',
+                               'Phone:\n{}', '\u202a{}\u202c'):
+                    self.assertAllGone(layout.format(number))
+                for two in ('{0} {0}', '{0}  {0}', '{0}, {0}', '{0}/{0}', '{0} / {0}', '{0} - {0}', '{0}\t{0}', '{0}\n{0}', '{0} | {0}',
+                            '{0} or {0}', 'Tel{0} {0}Email', '{0} {0} {0}'):
+                    self.assertAllGone(two.format(number))
+                self.assertAllGone(f'{number}\n2019 - 2023 Engineer', '20192023')
+        for text in ('555-123-4567 555-765-4321', '(555) 123-4567 (555) 765-4321', '7700 900123 7700 900456', 'Tel: 9123 4567',
+                     'Phone | 9123 4567', 'Phone | 0 | 7 | 7 | 0 | 0 | 9 | 0 | 0 | 1 | 2 | 3', '+44 7700\n900123',
+                     '07700900123+447700900456', '\uff0b44 7700 900123', '07700 900123x'):
+            self.assertAllGone(text)
+        for text, want in (('+44 7700 900123 2019 - 2023', '[removed] 2019 - 2023'), ('EC2 07700 900123', 'EC2 [removed]'),
+                           ('ISO 27001 07700 900123', 'ISO 27001 [removed]'), ('AZ-104 07700 900123', 'AZ-104 [removed]'),
+                           ('07700 900123 07700 900456 5G', '[removed] [removed] 5G'), ('Tel07700900123', 'Tel[removed]'),
+                           ('Java 17 07700 900123 2019 - 2023', 'Java 17 [removed] 2019 - 2023')):
+            self.assertEqual(clinic.remove_identifiers(text), want, text)
+
+    def test_email_layouts(self):
+        for text in ('jos\u00e9.garc\u00eda@example.com', 'jose\u0301@example.com', 'M\u00fcller@example.com', 'jane@m\u00fcller.example',
+                     '\u0142ukasz@example.com', '\u03bd\u03af\u03ba\u03bf\u03c2@example.com', '\u0438\u0432\u0430\u043d@example.com', 'o\u2019neil@example.com', 'jane\uff20example.com',
+                     'ja\u00adne@exam\u200bple.com', 'jane.doe@\nexample.com', 'jane (at) example (dot) com',
+                     'jane[at]example.com'):
+            self.assertEqual(clinic.remove_identifiers(text), clinic.REMOVED, text)
+            self.assertEqual(clinic.remove_identifiers(f'Python, {text}, SQL'), f'Python, {clinic.REMOVED}, SQL', text)
+        for text in ('Developer @ Booking.com', 'Python (at) Acme.com', 'Lead @ Acme', 'Python@ Booking.com', 'caf\u00e9 manager'):
+            self.assertEqual(clinic.remove_identifiers(text), text, text)
+
+    def test_national_numbers_without_a_label(self):
+        for prefix in ('QQ', 'AB', 'JS'):
+            for gap in ('', ' ', '-', '\u2009', '\u2013', ' - '):
+                number = gap.join((prefix, '12', '34', '56', 'C'))
+                for layout in ('{}', 'Jane | {} | Leeds', '({})', '{} 2019 - 2023', '{} {}'):
+                    text = layout.format(number, number)
+                    self.assertAllGone(text, '20192023' if '2019' in layout else '')
+        for text in ('123456\u201378\u20139012', '123456 - 78 - 9012', '123456\u200978\u20099012', 'A\u20131234567', 'A1234567British',
+                     'NationalityA1234567'):
+            self.assertAllGone(text)
+        for text in ('AI 10 20 30 C', 'ML 10 20 30 C 8', 'JS 10 20 30 C++', 'JS 10 20 30 C#'):
+            self.assertEqual(clinic.remove_identifiers(text), text, text)
+
+    def test_figures_beside_contact_details_kept(self):
+        for text in ('2019\u20132023 2015\u20132019', '01/2019 \u2013 03/2023 01/2015 \u2013 12/2018', '0800-1600 1600-2400 0000-0800',
+                     'ISO 27001 9001 14001 20000', 'ISO 9001 27001', 'C++11 2014 2017 2020', 'Auth0 2019 2020 2021', 'Auth0 5486 1234',
+                     '802.11 04/2006\u201312/2016', '120 000 \u2013 150 000', 'Mobile: 1250000 users', 'Mobile 2019 - 2023',
+                     'Mobile | 850 | 2023', '+15% 2019 - 2023', 'Sales 12500 13400 15600 17800', 'AZ-104 850 2023',
+                     'Java 17 0900-1700 0900-1700', 'Python 3.11 3.12 3.13'):
+            self.assertEqual(clinic.remove_identifiers(text), text, text)
+
+    def test_skills_beside_contact_details_stay(self):
+        terms = sorted(TECHNICAL_SKILLS | CERTIFICATIONS)
+        for term in terms + [t.upper() for t in terms]:
+            for detail in ('07700 900123', '+44 7700 900123', '07700 900123 07700 900456', '07700\u2013900123', 'jos\u00e9@example.com',
+                           'QQ 12 34 56 C'):
+                for layout in ('{0} {1}', '{0}, {1}', '{0} | {1} | {0}', '{0}\n{1}\n{0}', '{0} 2023 {1}', '{1} {0}'):
+                    text = layout.format(term, detail)
+                    left = clinic.remove_identifiers(text)
+                    self.assertEqual((left.replace(clinic.REMOVED, '').count(term), clinic.REMOVED in left), (text.count(term), True), (text, left))
+
+    def test_long_text(self):
+        n = 50_000
+        started = time.process_time()
+        for text in ('id' + ' ' * n + 'x', 'passport' + '\n' * n + 'x', 'a' * n, 'passport\n' + 'a1' * n, 'id no ' * n,
+                     'passport (' * n, '1 | ' * n, 'passport' + ' |' * n, 'national ' * n, 'passport\n' + '1 ' * n):
+            clinic.remove_identifiers(text)
+        self.assertLess(time.process_time() - started, 5)   # about 0.5
+        started = time.process_time()
+        for part in ('0', '07 ', '+1', '0/', '- - 1', '0770\n', 'a@', '\u00e9', 'a(at)', 'a@a.', '1\u200b', '\u200b', 'tel ', 'phone | ', ' | 1',
+                     'QQ 12 34 56 ', '2019 - 2023 ', 'A\u2013', '07700 900123 ', 'iso 27001 ', '555-123-4567 '):
+            clinic.remove_identifiers('phone' + part * (n // len(part)) + 'x')
+        self.assertLess(time.process_time() - started, 5)   # about 0.7
 
     def test_kept(self):
         for text in ('2019 - 2023', 'Jan 2018 - Dec 2020', '2018-2020 2021', 'ISO 27001:2022',
