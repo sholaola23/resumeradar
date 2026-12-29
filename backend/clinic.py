@@ -282,9 +282,9 @@ _CUT = "\U000f0000"
 _NAME = "\U000f0001"   # and each character of a name such as "ISO 27001" by this
 _NO_WIDTH = "\u200b"
 # Other kinds of space, hyphen and full-width sign, one character for one.
-_PLAIN = {**dict.fromkeys([0xa0, 0x1680, *range(0x2000, 0x200b), 0x202f, 0x205f, 0x3000], " "),
+_PLAIN = {**dict.fromkeys([0xa0, 0x1680, *range(0x2000, 0x200b), 0x202f, 0x205f, 0x3000, 0x0d], " "),
           **dict.fromkeys([0xad, *range(0x200c, 0x2010), *range(0x202a, 0x202f), *range(0x2060, 0x206a), 0xfeff], _NO_WIDTH),
-          0x2010: "-", 0x2011: "-", 0x2012: "-", 0xff0d: "-", 0xff0b: "+", 0xff08: "(", 0xff09: ")", 0xff20: "@"}
+          0x2010: "-", 0x2011: "-", 0x2012: "-", 0xff0d: "-", 0xff0b: "+", 0xff08: "(", 0xff09: ")", 0xff20: "@", 0xff1a: ":", 0xff0e: "."}
 
 # "*+", "++" and "?+" keep all they matched, so a very long run stays quick.
 _EMAIL_RE = re.compile(r"(?P<n>[A-Za-z0-9._%+'\-]++(?P<at>@[A-Za-z0-9.\-]+\.[A-Za-z]{2,})?)")
@@ -318,6 +318,11 @@ def _is_dates_or_scores(text):
     return all(len(g) <= 2 or _YEAR_RE.fullmatch(g) for g in re.findall(r"\d+", text))
 
 
+def _is_round_figures(text):
+    """Two or more round figures of five to seven digits, such as "45000-60000"."""
+    return bool(re.fullmatch(r"[1-9]\d{2,4}00(?:[ \-]{1,3}[1-9]\d{2,4}00)+", text))
+
+
 def _cut_labelled(match):
     # Only a number with 5 or more digits counts, so "IC design 2" is kept.
     # So are the dates of a job on the next line.
@@ -328,7 +333,8 @@ def _cut_labelled(match):
 
 def _cut_phone(match):
     text = match.group(0)
-    if not 9 <= len(_digits(text)) <= 15 or _is_dates_or_scores(text):   # phone numbers have a longer group
+    if not 9 <= len(_digits(text)) <= 15 or _is_dates_or_scores(text) or (
+            _is_round_figures(text) and not re.search(r"(?i)(?:phone|tel|mobile|mob|cell|hp|whatsapp|fax)\W*$", _before(match, 20))):   # phone numbers have a longer group
         return text
     return _CUT * len(text)
 
@@ -355,7 +361,7 @@ _NOT_YEARS = r"(?!(?:19|20)\d\d ?[\-\u2013] ?(?:19|20)\d\d)"
 
 # A name with a figure in it, such as "ISO 27001", "AZ-104" or "Route 53".
 _NAME_WITH_FIGURE_RE = re.compile(
-    r"(?i)(?<![a-z0-9])(?:(?:iso|iec|iso/iec)[ \-]?[1-9]\d{3,4}(?:[ ,/&]{1,3}(?:9001|14001|20000|22301|27001|45001)(?!\d))*+|office 365|802\.\d\d?|"
+    r"(?i)(?<![a-z0-9])(?:(?:iso|iec|iso/iec)[ \-]?[1-9]\d{3,4}(?:[ ,/&]{1,3}(?:9001|14001|20000|22301|27001|45001)(?!\d))*+|office 365|cve-\d{4}-\d{4,7}|802\.\d\d?|"
     + "|".join(re.escape(t) for t in sorted(TECHNICAL_SKILLS | CERTIFICATIONS) if re.search(r"\d", t)) + r")(?![a-z0-9])")
 # A full date, "06/2019", "06/19" or "2019 - 2023": also kept from the rules for other layouts.
 _DATE_RE = re.compile(
@@ -373,6 +379,13 @@ _LETTER = "A-Za-z\u00aa\u00ba\u00c0-\u00d6\u00d8-\u00f6\u00f8-\u024f\u0300-\u036
 _LOCAL = "[" + _LETTER + _NO_WIDTH + r"0-9._%+'" + "\u2019\\-]"
 _WORD = "[" + _LETTER + _NO_WIDTH + "0-9\\-]{1,60}+"
 _WIDE_EMAIL_RE = re.compile("(?P<n>" + _LOCAL + "++(?P<at>@(?:" + _WORD + r"\.)+[" + _LETTER + "]{2,})?)")
+# Broken by the end of a line, at any point after the name. A narrow column can
+# break one twice.
+_NEW_LINE = r"[ \t]{0,3}\n[ \t]{0,3}"
+_BROKEN_EMAIL_RE = re.compile(
+    "(?P<n>(?P<local>" + _LOCAL + r"++)(?P<at>[ \t]{0,3}\n[ \t]{0,3}@(?=[a-z0-9])(?:" + _WORD + r"\.)+[a-z]{2,}"
+    "|@(?P<twice>(?:" + _WORD + ")?+" + _NEW_LINE + _WORD + r"(?:\." + _NEW_LINE + r"[a-z]{2,6}(?:\.[a-z]{2,3})?(?!\w)|(?<=-)" + _NEW_LINE + _WORD + r"(?:\." + _WORD + ")+))"
+    "|@(?P<first>(?:" + _WORD + r"\.){0,3}(?:" + _WORD + r")?+)[ \t]{0,3}\n[ \t]{0,3}(?P<second>(?:" + _WORD + r")?+(?:\." + _WORD + "){0,3}+))?)")
 _SPELT_EMAIL_RE = re.compile(
     "(?i)(?<!" + _LOCAL + ")(?P<n>(?P<local>" + _LOCAL + r"++)(?P<at>[ \t]{0,2}[(\[{][ \t]?at[ \t]?[)\]}][ \t]{0,2}|[ \t]{0,2}@[ \t]{0,2}\n?[ \t]{0,3})"
     + _WORD + r"(?P<dot>\.|[ \t]{0,2}[(\[{][ \t]?dot[ \t]?[)\]}][ \t]{0,2})" + _WORD + r"(?:(?P=dot)" + _WORD + "){0,3})")
@@ -389,9 +402,12 @@ _SHAPED_PHONE_RE = re.compile(
     r"(?<!\d)(?<!\d[.,])(?P<n>\(?\d{3}\)?[ .\-\u2013]{1,2}\d{3}[ .\-\u2013]\d{4}|7\d{3}[ \-\u2013]\d{3} ?\d{3}|[6-9]\d{4} \d{5}|(?<!\w)[1-9]\d{8,11}(?!\w|[.,]\d))" + _END)
 # After a label. "Mobile", "Cell" and "HP" need a colon or "No", because they
 # have other meanings.
-_PHONE_LABEL = (r"(?P<label>(?i:(?<![a-z])(?:(?:telephone|tel|(?:hand)?phone|whatsapp|fax|landline|contact(?=[ \t]{1,3}n))\.?(?:[ \t]{0,3}(?:no|number))?+"
-                r"|(?:mobile|mob|cell|hp|h/p)(?:[ \t]{0,3}(?:phone|no|number)|(?=[ \t]{0,3}[.:#(])))(?:[ \t]{0,3}\([^()|\d\n]{1,20}\))?+)"
-                r"[ \t]{0,3}[.:#|\-\u2013]{0,3}[ \t]{0,3}\n{0,2}[ \t|]{0,3})")
+_NO = "n[o\u00ba\u00b0]"
+# Whatever is between a label and its number: ":", dots, a bracket or quotes.
+_MARKS = r"(?:[^\w\n+%\u00a3$\u20ac" + _CUT + _NAME + "]|_){0,60}+"
+_PHONE_LABEL = (r"(?P<label>(?i:(?<![a-z])(?:(?:telephone|tel|(?:hand)?phone|whatsapp|fax|landline|contact(?=[ \t]{1,3}n))\.?(?:[ \t]{0,3}(?:" + _NO + r"|number))?+"
+                r"|(?:mobile|mob|cell|hp|h/p)(?:[ \t]{0,3}(?:phone|" + _NO + r"|number)|(?=[ \t]{0,3}[.:#(])))(?:[ \t]{0,3}\([^()|\d\n]{1,20}\))?+)"
+                + _MARKS.replace("]|_", "(]|_") + r"\n{0,2}[ \t|]{0,3})")
 _LABELLED_PHONE_RE = re.compile(_PHONE_LABEL + r"(?P<n>\+?\(?\d(?:" + _GAP + _NOT_YEARS + r"\d){6}(?:" + _NEXT_PHONE + _GAP + _NOT_YEARS + r"\d){0,8})" + _END_OF_GROUP)
 # A second one after it: "9123 4567 / 8123 4567".
 _SECOND_PHONE_RE = re.compile("(?<=" + _CUT + r")[ \t]{0,3}(?:[/,;&]|or|and)[ \t]{0,3}(?P<n>\d{4}[ \-]?\d{4})(?![\d/%]|[ \t][a-z]{3}|[.,]\d)")
@@ -402,32 +418,35 @@ _PAIRS_PHONE_RE = re.compile(
 # Running on to the next line.
 _WRAPPED_PHONE_RE = re.compile(
     r"(?m)(?P<n>(?:(?<![\w+])\+\d{2}" + _GAP + r"\d{2,4}|(?<!\d)07\d{3})[ \t]{0,3}\n[ \t]{0,3}\d{3}[ \-]?\d{3})(?=[ \t]{0,8}$)")
+# Broken by the end of a line after a hyphen.
+_BROKEN_PHONE_RE = re.compile(r"(?<![\w+])(?P<n>(?:\+|\(?0)\d(?:" + _GAP + r"\d){1,11} ?-[ \t]{0,3}\n[ \t]{0,3}\d{3,4}(?:" + _GAP + r"\d){0,6})" + _END)
 _TIMES_RE = re.compile(r"(?:[01]\d|2[0-4])[0-5]\d ?[" + _DASH + r"/] ?(?:[01]\d|2[0-4])[0-5]\d(?!\d)")
 
 # ID numbers.
-_WIDE_ID_CARD_RE = re.compile(r"(?<![\d+])(?P<n>\d{6} ?[" + _DASH + r"] ?\d\d ?[" + _DASH + r"] ?\d{4})" + _END)
+_BROKEN_DASH = " ?[" + _DASH + r"] ?(?:[ \t]{0,2}\n[ \t]{0,3})?"   # the line may end after it
+_WIDE_ID_CARD_RE = re.compile(r"(?<![\d+])(?P<n>\d{6}" + _BROKEN_DASH + r"\d\d" + _BROKEN_DASH + r"\d{4})" + _END)
 # A National Insurance number: two letters that can start one (or the usual
 # example, QQ), six digits in pairs and the last letter.
-_NI_GAP = "(?: ?[" + _DASH + "] ?| )?"
+_NI_GAP = "(?: ?[" + _DASH + "] ?|[ \\t]{1,3})?"
 _NI_RE = re.compile(r"(?<![A-Za-z0-9])(?P<n>(?:QQ|[ABCEGHJ-PRSTW-Z][ABCEGHJ-NPRSTW-Z])" + _NI_GAP
                     + r"(?:\d\d" + _NI_GAP + r"){3}[A-D])(?![A-Za-z0-9+#])")
 # A passport number that touches a word: "A1234567British".
 _TOUCHING_PASSPORT_RE = re.compile(
     r"(?P<n>(?<![A-Za-z0-9])[A-Z]{1,2}\d{7,9}(?=[A-Z][a-z]{2})|(?<=[a-z])[A-Z]{1,2}\d{7,9}(?!\d))")
 # What a label can be: "Passport No:", "I.C. number (if any)", "NINO".
-_ID_WORD = (r"(?:passport|nric|mykad|kad pengenalan|nino?|national insurance|ni(?=[ \t|]{0,3}(?:no|num|:|\||[a-z]{2} ?\d\d ))"
+_ID_WORD = (r"(?:pass?port|nric|mykad|kad pengenalan|k/p|(?<=no )kp|(?<=no\. )kp|nino?|national insurance|ni(?=[ \t|]{0,3}(?:no|num|:|\||[a-z]{2} ?\d\d ))"
             r"|(?:identity|identification)(?=[ \t|]{0,3}(?:card|document|no|num|\#|:)))")
 _WORD_ENDS = r"(?![a-z]{3}|[a-z]{1,2}+(?! ?\d))"   # or a number straight after: "PassportA1234 5678"
 _SHORT_ID_WORD = r"(?:id|i/c|i\.?c\.?)"
 _IN_BRACKETS = r"(?:[ \t]{0,3}\([^()|\n]{1,40}\))?+"
-_ID_NUMBER_WORD = r"(?:card|document|details|no|number|num|\#)" + _WORD_ENDS
+_ID_NUMBER_WORD = r"(?:card|document|details|holder|" + _NO + r"|number|num|\#|\u2116)" + _WORD_ENDS
 _ID_LABEL = (r"(?i:(?<![a-z])(?:" + _ID_WORD + "|" + _SHORT_ID_WORD + ")" + _WORD_ENDS + _IN_BRACKETS
              + r"(?:[ \t|]{0,3}" + _ID_NUMBER_WORD + r"\.?){0,2}+" + _IN_BRACKETS + r"(?:[ \t]is(?![a-z]))?+)")
-_AFTER_ID_LABEL = r"[ \t]{0,3}[:.#=(|" + _DASH + r"]{0,2}[ \t]{0,3}\n{0,3}[ \t|(]{0,4}"
+_AFTER_ID_LABEL = _MARKS + r"\n{0,3}" + _MARKS
 # The number: digits in groups ("1234 5678", "12.345.678") or with letters
 # among them ("C01X00T47").
-_ID_NUMBER = (r"(?:[A-Za-z]{2}[ \-]?\d\d[ \-]?\d\d[ \-]?\d\d[ \-]?[A-Da-d]|[A-Za-z]{0,2}[ \-]?\d(?:[ .\-\u2013" + _NO_WIDTH + r"]{0,3}" + _NOT_YEARS + r"\d){4,19}[A-Za-z]?"
-              r"|(?=(?:[A-Za-z]{0,9}\d){5})[A-Za-z0-9]{6,24})(?![A-Za-z0-9%])")
+_ID_NUMBER = (r"(?:[A-Za-z]{2}[ \-]?\d\d[ \-]?\d\d[ \-]?\d\d[ \-]?[A-Da-d]|[A-Za-z]{0,2}[ \-]?\d(?:(?:[ .\-\u2013" + _NO_WIDTH + r"]{0,3}|-[ \t]{0,2}\n[ \t]{0,3})" + _NOT_YEARS + r"\d){4,19}[A-Za-z]?"
+              r"|(?=(?:[A-Za-z]{0,9}\d){2})[A-Za-z0-9]{6,24}|(?-i:(?=[A-Z]*\d)[A-Z0-9]{6,24}))(?![A-Za-z0-9%])")
 _WIDE_LABELLED_ID_RE = re.compile("(?P<label>" + _ID_LABEL + ")(?P<gap>" + _AFTER_ID_LABEL + ")(?P<n>" + _ID_NUMBER + ")")
 _ENDS_WITH_ID_LABEL_RE = re.compile(_ID_LABEL + "(?P<gap>" + _AFTER_ID_LABEL + r")\Z")
 _COUNTRY_THEN_ID_RE = re.compile(_ID_LABEL + r"[ \t]{0,3}[:\-\u2013|/][ \t]{0,3}(?:[A-Za-z]{2,20}+[ ,:|\-\u2013]{1,3}){1,3}(?P<n>" + _ID_NUMBER + ")")
@@ -438,10 +457,15 @@ _BOXED_ID_RE = re.compile(_ID_LABEL + _AFTER_ID_LABEL + r"(?P<n>(?:[A-Za-z]{1,2}
 # one: a table with the labels along the top, or a filled-in form.
 _LONE_ID_RE = re.compile(r"(?mi)(?:^|(?<=\|))[ \t]{0,8}(?P<n>" + _ID_NUMBER + r")(?=\.?[ \t]{0,8}(?:$|\||[,;(]?[ \t]?(?:exp|valid|issue)))")
 _NOT_ANSWERED = r"(?!\.?[ \t]{0,3}[:\-\u2013][ \t]{0,3}[^\s:|][^\n:|]{0,60}(?:$|\|))"   # "Passport: British" is
-_HAS_ID_LABEL_RE = re.compile(
-    r"(?im)(?<![a-z])(?:(?:" + _ID_WORD + "|" + _SHORT_ID_WORD + ")" + _IN_BRACKETS + r"[ \t|]{0,3}" + _ID_NUMBER_WORD
-    + "|" + _ID_WORD + _IN_BRACKETS + r"(?=[ \t]{0,3}[:|\-\u2013]))" + _NOT_ANSWERED +
-    r"|(?:^|\|)[ \t]{0,3}(?:national |no\.? ?)?(?:" + _ID_WORD + "|" + _SHORT_ID_WORD + ")" + _IN_BRACKETS + r"(?=[ \t]{0,3}(?::|\||$))" + _NOT_ANSWERED)
+# A label with "No", one with ":" or a cell after it, or one that starts its
+# line or cell. "Checked passport details" is not a label.
+_ID_LABEL_ALONE_RE = re.compile(
+    r"(?im)(?<![a-z])(?:" + _ID_WORD + "|" + _SHORT_ID_WORD + ")" + _IN_BRACKETS + r"[ \t|]{0,3}(?:(?:card|document)[ \t]{0,3})?(?:" + _NO
+    + r"|number|num|\#|\u2116)" + _WORD_ENDS + _NOT_ANSWERED
+    + "|(?<![a-z])" + _ID_WORD + _IN_BRACKETS + r"(?=[ \t]{0,3}[:|\-\u2013])" + _NOT_ANSWERED
+    + r"|(?:^|\|)[ \t]{0,3}(?:national |no\.? ?)?(?:" + _ID_WORD + "|" + _SHORT_ID_WORD + ")" + _IN_BRACKETS
+    + r"(?:[ \t]{0,3}(?:card|document|details))?(?=[ \t]{0,3}[:|\-\u2013]|" + _MARKS + "(?:$|" + _CUT + "))" + _NOT_ANSWERED)
+_ANSWER_RE = re.compile(_MARKS + r"(?P<line>\n{0,3})" + _MARKS + "(?P<n>" + _CUT + "+)")
 
 
 def _before(match, length):
@@ -455,11 +479,25 @@ def _after(match, length):
 def _is_name(match):
     """Not the start of an ID number: "Passport No: S3 1234567"."""
     label = _ENDS_WITH_ID_LABEL_RE.search(_before(match, 60))
-    return not label or bool(re.search(r"[\n|]", label["gap"])) and not re.match(r"[ \-]?\d{6}", _after(match, 7))
+    return not label or bool(re.search(r"[\n|,;]", label["gap"])) and not re.match(r"[ \-]?\d{6}", _after(match, 7))
 
 
 def _has_domain(match):
     return bool(match["at"])
+
+
+def _is_broken_email(match):
+    first, second = match["first"], match["second"]
+    if match["twice"]:
+        return True
+    if first is None:
+        # "Engineer", then "@acme.com", reads as a word and a handle.
+        return bool(match["at"]) and not (re.fullmatch("[A-Z][a-z]+", match["local"]) or match["local"].lower() in _SKILLS)
+    if second.lower() in _SKILLS:   # "Engineer@acme", then "Node.js"
+        return False
+    if re.search(r"\.[^.]?$", first):   # only the ending is on the next line
+        return bool(re.fullmatch(r"[a-z]{1,6}(?:\.[a-z]{2,3})?", second))
+    return "." not in first and bool(re.search(r"\.[" + _LETTER + r"]{2,}$", second))
 
 
 def _is_spelt_email(match):
@@ -476,6 +514,10 @@ def _is_phone(match):
     if number.startswith("000") or re.match(r"\d\d/\d\d/\d\d(?!\d)|0[01]?\d/(?:19|20)\d\d/", number):
         return False
     return not (_is_dates_or_scores(number) or _TIMES_RE.match(number))
+
+
+def _is_broken_phone(match):
+    return 9 <= len(_digits(match["n"])) <= 15 and _is_phone(match)
 
 
 def _is_touching_phone(match):
@@ -513,7 +555,7 @@ def _is_labelled_phone(match):
     after = _after(match, 12)
     if len(_digits(number)) < 9 and _COUNTED_RE.match(after):
         return False
-    word_after = re.match(r"[ \t][a-z]{3}", after)
+    word_after = re.match(r"[ \t](?:[a-z]{3}|an? [a-z])", after)
     if len(_digits(number)) < 9 and not number.startswith(("0", "+", "(")):   # may be a figure: "Phone: 1250000 calls"
         if word_after and (":" not in match["label"] or number.endswith("000")) or number.endswith("000") and (
                 ":" not in match["label"] or len(number) == 7):
@@ -548,8 +590,19 @@ def _is_date_time_or_mark(number):
                 or re.search(r"(?<![\d.])\d{1,3}\.\d{1,2}(?![\d.])", number))
 
 
+def _is_mixed(number):
+    """Letters among the figures, and not a number with a letter or two in front."""
+    return number.isalnum() and not re.fullmatch(r"[A-Za-z]{0,2}\d+[A-Za-z]?", number)
+
+
 def _is_labelled_id(match):
     number, after = match["n"], _after(match, 3)
+    if "," in match["gap"] and re.match(r"[ \t](?!exp|valid|iss|and |until)[a-z]{3}", _after(match, 7)):   # "Issued ID, 1250450 cards"
+        return False
+    if _is_mixed(number):   # "Passport C4VKLFTK9", but not "IC design" words such as "IC STM32F4"
+        if "\n" in match["gap"] and not re.search(r"(?i)(?:" + _NO + r"|number|num|[#\u2116:])\W*$", match["label"] + match["gap"]):
+            return _is_lone_id(match)   # "British passport", then "Windows10"
+        return len(_digits(number)) >= 5 or ":" in match["gap"] or not re.fullmatch("(?i)" + _SHORT_ID_WORD + "|ni", match["label"].strip())
     if len(_digits(number)) < 5 or _is_dates_or_scores(number) and _YEAR_RE.search(number) or _is_date_time_or_mark(number):
         return False
     if "\n" in match["gap"] or "|" in match["gap"]:   # the next line or cell may be about something else
@@ -572,9 +625,36 @@ def _is_lone_id(match):
     years = [g for g in groups if _YEAR_RE.fullmatch(g)]
     if years and (len(years) == len(groups) or not re.fullmatch(r"[A-Za-z]?\d{4} \d{4}", number)):   # "1860 2046" can be an ID
         return False
+    if _is_mixed(number) and len(number) >= 8 and re.fullmatch(r"[A-Z]+\d+[A-Z]+\d[A-Z0-9]*", number):   # "C4VKLFTK9"
+        return True
     return not (len("".join(groups)) < 7 or len(_digits(number)) < 5 or number.isdigit() and number.endswith("000")
                 or _is_date_time_or_mark(number) or _starts_with_skill(number) or re.search(r"[a-z]{2}", number)   # "windows11server2019"
                 or number.count(".") == 3 and all(g.isdigit() and int(g) < 256 for g in groups))   # "10.20.30.40"
+
+
+def _answer(label):
+    """What was removed straight after a label: the next cell, the line below,
+    or in a table the same column of the row below."""
+    text = label.string
+    answer = _ANSWER_RE.match(text, label.end(), label.end() + 200)
+    if answer and not answer["line"]:
+        return answer
+    row = _before(label, 500).rpartition("\n")[2] + label[0].rstrip("| \t")
+    line_end = text.find("\n", label.end(), label.end() + 500)
+    if line_end < 0 or "|" not in row and "|" not in text[label.end():line_end]:
+        return answer
+    return re.compile(r"(?P<line>\n)(?:[^|\n]{0,200}\|){" + str(row.count("|")) + "}" + _MARKS + "(?P<n>" + _CUT + "+)").match(text, line_end)
+
+
+def _is_unanswered(label, text):
+    """No ID number was removed straight after this label. An email address or
+    phone number there answers another one."""
+    answer = _answer(label)
+    if not answer:
+        return True
+    was = text[slice(*answer.span("n"))]
+    # On the next line, figures alone may be a phone number.
+    return "@" in was or bool(answer["line"]) and not re.search("[A-Za-z]", was) and not _WIDE_ID_CARD_RE.fullmatch(was)
 
 
 def _is_id_after_country(match):
@@ -592,12 +672,12 @@ def _is_ni(match):
     # "ML 10 20 30 C 8" is a row of skills and ratings.
     # Two such rows together, or one after "marks", are exam marks and grades.
     number = match["n"]
-    if number[2] != " ":
+    if not number[2].isspace():
         return True
     before, after = _before(match, 40), _after(match, 40)
-    row = r"[A-Z]{2} \d\d \d\d \d\d [A-Z](?![A-Za-z0-9])"
+    row = r"[A-Z]{2}(?:[ \t]{1,3}\d\d){3}[ \t]{1,3}[A-Z](?![A-Za-z0-9])"
     rows = re.findall(row + r"(?=[\s,;|]*$)", before) + re.findall(r"^[\s,;|]*(" + row + ")", after)
-    return not (any(other != number for other in rows) or re.search(r"(?i)\b(?:marks|grades?|results|scores?|modules?)\b", before) or number[:2].lower() in _SKILLS and re.match(r"[ \t|]{1,4}\d{1,2}(?!\w)", after))
+    return not (any(other != number for other in rows) or re.search(r"(?i)\b(?:marks|grades?|results|scores?|modules?)[\W\d]*$", before) or number[:2].lower() in _SKILLS and re.match(r"[ \t|]{1,4}\d{1,2}(?!\w)", after))
 
 
 def _is_touching_passport(match):
@@ -605,7 +685,7 @@ def _is_touching_passport(match):
 
 
 _OTHER_LAYOUTS = (
-    (_PAIRS_PHONE_RE, _is_pairs_phone), (_PLUS_PHONE_RE, _is_plus_phone), (_ZERO_PHONE_RE, _is_phone),
+    (_BROKEN_PHONE_RE, _is_broken_phone), (_PAIRS_PHONE_RE, _is_pairs_phone), (_PLUS_PHONE_RE, _is_plus_phone), (_ZERO_PHONE_RE, _is_phone),
     (_TOUCHING_PHONE_RE, _is_touching_phone), (_SHAPED_PHONE_RE, _is_shaped_phone), (_LABELLED_PHONE_RE, _is_labelled_phone), (_SECOND_PHONE_RE, _is_phone),
     (_BOXED_PHONE_RE, _is_boxed_phone), (_WRAPPED_PHONE_RE, bool), (_WIDE_ID_CARD_RE, bool), (_NI_RE, _is_ni),
     (_TOUCHING_PASSPORT_RE, _is_touching_passport), (_WIDE_LABELLED_ID_RE, _is_labelled_id),
@@ -643,6 +723,7 @@ def remove_identifiers(text):
 
     raw, rest = mark(_EMAIL_RE, _has_domain, text), mark(_WIDE_EMAIL_RE, _has_domain, plain)
     rest = mark(_EMAIL_RE, _has_domain, rest)
+    rest = mark(_BROKEN_EMAIL_RE, _is_broken_email, rest)
     rest = mark(_SPELT_EMAIL_RE, _is_spelt_email, rest)
     # A name with a figure in it always stays, and no rule reads its figure.
     names = _spans(_NAME_WITH_FIGURE_RE, _is_name, rest)
@@ -653,7 +734,8 @@ def remove_identifiers(text):
     rest = _masked(rest, _spans(_DATE_RE, bool, rest), _NAME)
     for pattern, is_one in _OTHER_LAYOUTS:
         rest = mark(pattern, is_one, rest)   # so the next rule doesn't join what is left to it
-    if _HAS_ID_LABEL_RE.search(rest):
+    rest = _masked(rest, [run.span() for run in re.finditer(b"\1+", bytes(cut))], _CUT)
+    if any(_is_unanswered(label, plain) for label in _ID_LABEL_ALONE_RE.finditer(rest)):
         mark(_LONE_ID_RE, _is_lone_id, rest)
 
     out, at = [], 0

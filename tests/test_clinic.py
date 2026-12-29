@@ -394,13 +394,15 @@ class BudgetPoolTests(ClinicTestCase):
 
 
 def first_rules(text):
-    """The clean-up as it was first written. It is slow on long runs."""
+    """The clean-up as it was first written, which is slow on long runs. The
+    one change: two or more round figures ("45000-60000") aren't a phone number."""
     def labelled(match):
         return match[0] if len(re.sub(r'\D', '', match[2])) < 5 else match[1] + clinic.REMOVED
 
     def phone(match):
         groups = re.findall(r'\d+', match[0])
-        if not 9 <= len(''.join(groups)) <= 15 or all(len(g) <= 2 or re.fullmatch(r'(?:19|20)\d\d', g) for g in groups):
+        if not 9 <= len(''.join(groups)) <= 15 or all(len(g) <= 2 or re.fullmatch(r'(?:19|20)\d\d', g) for g in groups) \
+                or re.fullmatch(r'[1-9]\d{2,4}00(?:[ \-]{1,3}[1-9]\d{2,4}00)+', match[0]):
             return match[0]
         return clinic.REMOVED
 
@@ -588,7 +590,7 @@ class IdentifierTests(unittest.TestCase):
 
     def test_national_numbers_without_a_label(self):
         for prefix in ('QQ', 'AB', 'JS'):
-            for gap in ('', ' ', '-', '\u2009', '\u2013', ' - '):
+            for gap in ('', ' ', '  ', '\t', '-', '\u2009', '\u2013', ' - '):
                 number = gap.join((prefix, '12', '34', '56', 'C'))
                 for layout in ('{}', 'Jane | {} | Leeds', '({})', '{} 2019 - 2023', '{} {}'):
                     text = layout.format(number, number)
@@ -610,7 +612,7 @@ class IdentifierTests(unittest.TestCase):
     def test_work_figures_kept(self):
         for text in ('2023-01-05 0900-1700', '06/19 12500 users', '06/19 - 07/21 12500 users', 'WhatsApp 1250450 messages sent',
                      'Handled phone number 1250450 records', 'Mobile phone 1 234 567 units', 'Phone - 2019 - 2023',
-                     'Passport: British\nRevenue | 1234567\nCost | 2345678', 'ID card no:\nwindows11server2019',
+                     'Passport: British\nRevenue | 1234567\nCost | 2345678', 'ID card no:\nJane\nwindows11server2019',
                      'Raised USD150000000', 'Budget 150000000GBP', 'USD150250450', 'Sales 850 920 1050 1200 1350 1500',
                      'Units: 120 450 3000 3500 4200 5100', 'Visits 92140 68135 64742 68752', '7500 800 900 1000 1200', 'Exam results\nEC 65 70 72 A\nMA 81 76 90 A',
                      'Passport: processed 1250450 applications', 'ID: checked 1250450 records', 'Engineer (at) example.com',
@@ -619,6 +621,79 @@ class IdentifierTests(unittest.TestCase):
                      'Telephone | 5 | 4 | 5 | 5 | 4 | 5 | 4 | 5', 'Grade A\u2013100000', '+12 000\u201315 000 users', '+120 000/150 000 users',
                      'Case 01/2019/12345', 'Ref 001/2019/0045'):
             self.assertEqual(clinic.remove_identifiers(text), text, text)
+
+    def test_broken_across_lines(self):
+        """A narrow column breaks an address at any point."""
+        for address in ('jane.sample@example-mail.com', 'jane@example.com', 'jane_99@example.co.uk'):
+            start = address.index('@')
+            for at in range(start, len(address)):
+                for gap in ('\n', '\r\n', '\n  '):
+                    left = clinic.remove_identifiers(f'Python\n{address[:at]}{gap}{address[at:]}\nSQL')
+                    self.assertNotIn('@', left, address[:at])
+                    self.assertNotIn(address[:start], left, address[:at])
+                    self.assertTrue(left.startswith('Python\n[removed]') and left.endswith('\nSQL'), left)
+        for number in ('900101-14-5678', '012-345-6789', '+60-12-345-6789'):
+            for at in (i + 1 for i, sign in enumerate(number) if sign == '-' and i > 4):
+                for layout in ('{}', 'IC No: {}', 'IC No:\n{}', 'Python\n{}\nSQL'):
+                    self.assertAllGone(layout.format(number[:at] + '\n' + number[at:]))
+        for text in ('Engineer@acme\nNode.js', 'Team lead\nAcme.com', '2019-\n2023', '01/2019-\n03/2023'):
+            self.assertEqual(clinic.remove_identifiers(text), text, text)
+
+    def test_ids_with_letters_among_the_figures(self):
+        choose = random.Random(2)
+        for size in (8, 9, 10):
+            for _ in range(300):
+                number = ''.join(choose.choice('CFGHJKLMNPRTVWXYZ0123456789') for _ in range(size - 1)) + choose.choice('0123456789')
+                for layout in ('Passport No: {}', 'Passport: {}', 'My passport number is {}', 'UK passport {}', 'Passport holder: {}', 'No. K/P: {}', 'ID card number {}', 'Passport No | {}', 'Passport No:\n{}', 'NRIC: {}, British'):
+                    left = clinic.remove_identifiers(layout.format(number))
+                    self.assertNotIn(number[-4:], left, layout.format(number))
+                    self.assertIn(clinic.REMOVED, left)
+        for text in ('Passport No: ABCDE1234F', 'Passport No: c4vklftk9', 'Passport No | Nationality\nC4VKLFTK9 | German'):
+            self.assertNotRegex(clinic.remove_identifiers(text), r'\d', text)
+
+    def test_any_mark_after_a_label(self):
+        for mark in ('.' * 10, '.' * 40, '\u2026', '_' * 12, '\u2116', '\u2116:', 'N\u00ba', 'n\u00b0', '\uff1a', '::', ':-', '->', '\u2192', '=>', '~', '\u2022', '/',
+                     '[', '"', "'", '\u201c', '\u2018', '*', '**', '<', '{', '`', '\\', ';', ',', '- -', ' | ', '\t\t'):
+            for label in ('Passport No', 'Passport', 'IC No', 'ID number', 'NRIC'):
+                for number in ('76543210', 'A7654321', '7654 3210', '900101-14-5678'):
+                    for text in (f'{label} {mark} {number}', f'{label} {mark}{number}', f'{label} {mark}\n{number}'):
+                        self.assertAllGone(text)
+            self.assertAllGone(f'Tel {mark} 9123 4567')
+
+    def test_figures_kept_once_a_label_is_answered(self):
+        figures = 'Revenue | 1250750\n85 90 78 92 88 76\nCost | 2345678'
+        for label in ('IC No | 900101-14-5678', 'IC No 900101-14-5678', 'IC No: 900101-14-5678', 'IC No:\n900101-14-5678',
+                      'Passport No | A1234567 | British', 'Passport\nA1234567', 'ID card: 12345678', 'Passport No .... 76543210', 'Name | IC No | DOB\nJane | 900101-14-5678 | 01/01/1990', 'IC No | Name\n900101-14-5678 | Jane',
+                      'Responsible for ID card issuance', 'Checked passport details', 'British passport', 'Passport: British'):
+            self.assertTrue(clinic.remove_identifiers(f'{label}\n{figures}').endswith(figures), label)
+        for label in ('Email\nPassport No\njane@example.com', 'Phone\nPassport No\n07700 900123', 'IC No | Passport No\n900101-14-5678 | British',
+                      'Email | Passport No\njane@example.com | British'):
+            self.assertAllGone(f'{label}\n12345678')
+
+    def test_national_number_after_an_ordinary_word(self):
+        for word in ('Key results: cut costs by a third', 'Module lead', 'Credit score work', 'Top marks at school', 'Grade seven piano'):
+            self.assertAllGone(f'{word}\nAB 12 34 56 C')
+
+    def test_round_figures_side_by_side_kept(self):
+        for text in ('45000-60000', '\u00a345000 - 60000', '12000 15000 18000', 'Salary 45000 60000', 'CVE-2021-44228', 'CVE-2021-44228 CVE-2014-0160'):
+            self.assertEqual(clinic.remove_identifiers(text), text, text)
+
+    def test_privacy_page_says_most(self):
+        with open(os.path.join(os.path.dirname(clinic.__file__), '..', 'templates', 'privacy.html'), encoding='utf-8') as page:
+            self.assertIn('most phone numbers and most ID card and passport numbers are taken out', page.read())
+
+    def test_email_broken_twice(self):
+        for text in ('jane.sample@\nexample-mail.\ncom', 'jane.sample@exam\nple-mail.\ncom', 'jane.sample@\nlong-\nname.co.uk'):
+            self.assertEqual(clinic.remove_identifiers(text + '\nPython'), clinic.REMOVED + '\nPython', text)
+
+    def test_a_label_decides_only_for_what_belongs_to_it(self):
+        for text in ('British passport holder\nCOMP1010 Programming', 'Full UK passport\n\nWindows10 rollout', 'British passport, ISO27001 lead auditor',
+                     'Issued ID, 1250450 cards', 'Support by phone, 1250450 a year', 'Engineer\n@acme.com built it', 'python\n@booking.com',
+                     'Exam results 2020: AB 12 34 56 C'):
+            self.assertEqual(clinic.remove_identifiers(text), text, text)
+        for text in ('Mobile 98100-45600', 'Tel: 98100 45600', '9100-4500-1200', '12500 98456700', '8800 1200 3400', 'Phone\nPassport No\n60123456789\n1234 5678',
+                     'Phone\nPassport No\n91234567\n1234 5678', 'Passport No\nABCDE1234F', 'British passport, 12345678', 'British passport, A1234 5678'):
+            self.assertAllGone(text)
 
     def test_removed_in_full(self):
         for text, want in (
