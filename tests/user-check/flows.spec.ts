@@ -1074,6 +1074,17 @@ test.describe('Share link', () => {
     await expect(page.locator('#resumeText')).toHaveValue('');
   });
 
+  test('a Chinese job ad can be shared, a few words cannot', async ({ page }) => {
+    await scanPasted(page, fixtures.chinese_job);
+    const status = page.locator('#shareCard [data-share-status]');
+    await page.locator('#jobDescription').evaluate((el) => { (el as HTMLTextAreaElement).value = '招聘业务分析师'; });
+    await page.locator('[data-share-job]').click();
+    await expect(status).toHaveText('Paste a job description into the form first.');
+    await page.locator('#jobDescription').evaluate((el, job) => { (el as HTMLTextAreaElement).value = job; }, fixtures.chinese_job);
+    await page.locator('[data-share-job]').click();
+    await expect(status).toContainText('Job link copied');
+  });
+
   test('share page loads and passes axe', async ({ page }) => {
     await page.goto('/share');
     await expect(page.locator('h1')).toBeVisible();

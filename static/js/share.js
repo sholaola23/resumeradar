@@ -62,7 +62,9 @@
     async function shareJob(button) {
         const field = document.getElementById('jobDescription');
         const job = field ? field.value.trim() : '';
-        if (job.split(/\s+/).filter(Boolean).length < 10) {
+        // Chinese and Japanese have no spaces: two characters count as a word, as on the server.
+        const characters = (job.match(/[\u3040-\u30ff\u3400-\u9fff]/g) || []).length;
+        if (job.split(/\s+/).filter(Boolean).length + characters / 2 < 10) {
             say(button, 'Paste a job description into the form first.');
             return;
         }

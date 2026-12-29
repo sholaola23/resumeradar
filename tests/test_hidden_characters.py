@@ -27,6 +27,7 @@ CV = ('Sam Example\nExperience\nBuilt reports and services for a retail team of 
 JOB = 'We need a developer who knows machine learning, TypeScript, Kubernetes and Python to join our small team.'
 CHINESE_JOB = '我们正在招聘一名后端工程师，负责开发和维护公司的核心服务。要求熟练使用Python和Kubernetes，了解SQL，有良好的沟通能力。'
 JAPANESE_JOB = 'バックエンドエンジニアを募集しています。PythonとKubernetesを使った開発経験があり、SQLの知識をお持ちの方を歓迎します。'
+LISTED = engine.TECHNICAL_SKILLS | engine.SOFT_SKILLS | engine.CERTIFICATIONS
 
 
 def skills(text):
@@ -100,6 +101,42 @@ class WithoutHiddenTests(unittest.TestCase):
         }.items():
             with self.subTest(text=ascii(text)):
                 self.assertEqual(without_hidden(text), expected)
+
+    def test_a_row_of_tags_loses_nothing(self):
+        """Every skill counted with the hidden characters left in still counts."""
+        rng = random.Random(225)
+        rows = [[style(term) for term in rng.sample(sorted(LISTED), 6)] for style in (str.title, str.upper) for _ in range(150)]
+        rows += [['Project Management', 'Customer Service', 'Data Entry', 'Stock Control', 'Record Keeping'],
+                 ['Teaching', 'Customer care'], ['Customer care', 'Teaching'], ['Figma Pro', 'Care plans', 'Teaching'],
+                 ['Assessment for learning', 'CRM'], ['AZ-400', '18th edition'], ['R&D', 'Python']]
+        for row in rows:
+            text = ZERO_WIDTH_SPACE.join(row)
+            self.assertLessEqual(skills(text), skills(without_hidden(text)), row)
+
+    def test_a_hyphenated_ordinary_word_is_not_a_skill(self):
+        for word in ('re|act|ed', 're|dis|tri|bu|tion', 'ex|press|ing', 'tri|an|gu|lar', 'in|se|cu|ri|ty', 'scal|a|bil|i|ty',
+                     'tele|com|mu|nic|a|tion', 'metic|u|lous|ly'):
+            for char in (SOFT_HYPHEN, ZERO_WIDTH_SPACE):
+                text = f"We {word.replace('|', char)} it"
+                self.assertEqual(skills(without_hidden(text)), skills(text), ascii(text))
+
+    def test_a_soft_hyphen_people_see_as_a_hyphen(self):
+        """In some PDFs the hyphen in "self-motivated" is a soft hyphen."""
+        terms = [term for term in sorted(LISTED) if '-' in term]
+        self.assertGreater(len(terms), 10)
+        for term in terms:
+            for word in (term, term.title(), term.upper()):
+                text = f"Used {word.replace('-', SOFT_HYPHEN)} daily"
+                self.assertEqual(skills(without_hidden(text)), skills(f'Used {word} daily'), ascii(text))
+
+    def test_a_linking_word_beside_a_skill_stays_a_word(self):
+        for text, out in (('with|aws', 'with aws'), ('aws|and', 'aws and'), ('using|css', 'using css'), ('AWS|with', 'AWS with')):
+            self.assertEqual(without_hidden(text.replace('|', ZERO_WIDTH_SPACE)), out)
+
+    def test_a_broken_skill_beside_an_ordinary_word(self):
+        for text, out in (('Type|Script|developer', 'TypeScript developer'), ('Kuber|netes|cluster', 'Kubernetes cluster'),
+                          ('large|Post|greSQL', 'large PostgreSQL')):
+            self.assertEqual(without_hidden(text.replace('|', ZERO_WIDTH_SPACE)), out)
 
     def test_languages_and_emoji_that_need_them_keep_them(self):
         for text in ('می\u200cخواهم', 'क्\u200dष', 'ภาษา\u200bไทย', '👩\u200d💻', '👩🏽\u200d💻', '❤️\u200d🔥'):

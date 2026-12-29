@@ -21,13 +21,21 @@ _IN_WORD = r"[A-Za-z0-9\u00c0-\u024f\u0370-\u052f\u1e00-\u1fff_+#.]"
 _BROKEN_WORD = re.compile(f"(?<!{_IN_WORD}){_IN_WORD}++(?:{_RUN}{_IN_WORD}++)+")
 
 _VOCABULARY = TECHNICAL_SKILLS | SOFT_SKILLS | CERTIFICATIONS | EDUCATION_KEYWORDS
-_PLAIN_ALIASES = {alias for aliases in TERM_ALIASES.values() for alias in aliases if re.fullmatch(r"[\w.+#]+", alias)}
+# "care plans?" stands for two spellings; aliases that need more of a pattern are left out.
+_PLAIN_ALIASES = {spelling for aliases in TERM_ALIASES.values() for alias in aliases
+                  for spelling in (re.sub(r"\w\?", "", alias), alias.replace("?", ""),
+                                   alias.replace("[sz]", "s"), alias.replace("[sz]", "z"))
+                  if re.fullmatch(r"[\w.+# &/'-]+", spelling)}
 _SKILLS = {term for term in _VOCABULARY if len(term) > 1} | _PLAIN_ALIASES | {"ml"}
-# Ordinary words that start with a skill, so "Excel|lent" is not Excel.
+# Ordinary words that hold a skill, so "Excel|lent" is not Excel.
 _ORDINARY = set("excellent excellence excelled excelling expressed expression restaurant restaurants restore restored "
                 "restoration restructure restructured restructuring reaction reactions reactive leaning swiftly wording "
-                "accessible accessibility accessed accessing".split())
+                "accessible accessibility accessed accessing telecommunication telecommunications meticulously".split())
 _WORDS = {word for term in _SKILLS | ACTION_VERBS | _ORDINARY for word in re.split("[ /&-]", term)}
+# "scikit-learn": a hidden character can stand where the hyphen should be.
+_HYPHENATED = {pair for term in _SKILLS for word in term.split() for pair in zip(word.split("-"), word.split("-")[1:])}
+# Joined to a skill, none of these makes an English word.
+_LINKING = {"with", "and", "using"}
 _LONGEST_WORD = max(map(len, _WORDS)) + 1   # and a full stop
 _MOST_WORDS = max(term.count(" ") for term in _SKILLS) + 1
 _NEARBY = 80   # characters: more than the longest skill
@@ -54,27 +62,30 @@ def _mend(match):
     tags ("Power BI|Python|SQL"). Those get a space, so that they still count."""
     pieces = _HIDDEN_RUN.split(match.group(0))
     parts, runs = pieces[::2], pieces[1::2]
-    words, gaps, at = [], [], 0
+    words, gaps, whole, at = [], [], [], 0
     while at < len(parts):
         word, end, joined = parts[at], at + 1, parts[at]
         for index in range(at + 1, len(parts)):
             joined += parts[index]
-            if len(joined) > _LONGEST_WORD:
+            keeps_hyphen = _hyphenated(parts[index - 1], parts[index]) and joined.lower() not in _VOCABULARY
+            if keeps_hyphen or len(joined) > _LONGEST_WORD:
                 break
             if _known(joined, _WORDS):
                 word, end = joined, index + 1
         words.append(word)
+        whole.append(end == at + 1)   # it was not broken itself
         gaps += runs[end - 1:end]
         at = end
     text, (start, end) = match.string, match.span()
-    line_before = text[max(0, start - _NEARBY):start].rpartition("\n")[2]
-    line_after = text[end:end + _NEARBY].partition("\n")[0]
+    line_before = _HIDDEN_RUN.sub(" ", text[max(0, start - _NEARBY):start].rpartition("\n")[2])
+    line_after = _HIDDEN_RUN.sub(" ", text[end:end + _NEARBY].partition("\n")[0])
     mended = words[0]
     for index, run in enumerate(gaps):
         left, right = words[index], words[index + 1]
         before = line_before + left if index == 0 else left
         after = right + line_after if index == len(gaps) - 1 else right
-        mended += _between(left, right, before, after, "-" if _SOFT_HYPHEN in run else " ") + right
+        mended += _between(left, right, before, after, "-" if _SOFT_HYPHEN in run else " ",
+                           whole[index], whole[index + 1]) + right
     return mended
 
 
@@ -91,21 +102,34 @@ def _starts_skill(text):
     return next((start for start in starts if _known(start, _SKILLS)), "")
 
 
-def _between(left, right, before, after, gap):
-    """What goes between two words: nothing, or `gap`. `before` and `after` are
-    the same words with the rest of the line."""
+def _hyphenated(left, right):
+    return (left.lower(), right.lower().rstrip(".")) in _HYPHENATED
+
+
+def _between(left, right, before, after, gap, left_whole, right_whole):
+    """What goes between two words: nothing, a hyphen, or `gap`. `before` and
+    `after` are the same words with the rest of the line. A word that is not
+    whole was itself broken by hidden characters."""
+    if _hyphenated(left, right):
+        return "-"
     if (left.lower(), right.lower().rstrip(".")) in _WRAPPED_PHRASES:
         return gap   # "problem-solving"
+    ends_skill, starts_skill = _ends_skill(before), _starts_skill(after)
+    if ends_skill and starts_skill:
+        # "learning CRM" would read as a skill not learned yet.
+        return ", " if ends_skill.lower() == "assessment for learning" else gap
     if left[-1].isdigit() and right[0].isdigit():
         return gap if _YEAR.search(left) and _YEAR.match(right) else ""
     if left[-1].isalpha() and right[0].isdigit() or left[-1].isdigit() and right[0].isalpha():
         return gap   # "Mathematics|2019"
-    ends_skill, starts_skill = _ends_skill(before), _starts_skill(after)
-    if ends_skill and starts_skill:
+    if ends_skill and right.lower() in _LINKING or starts_skill and left.lower() in _LINKING:
         return gap
     # One skill and a word nobody listed: "Python|developer". A single letter
     # is part of the word, as in "API|s", and so is a short piece in lower case.
-    alone = _stands_alone(ends_skill) and len(right) > 1 or _stands_alone(starts_skill) and len(left) > 1
+    # "re|act|ed" is one word too, so a skill that was broken itself has to be
+    # longer than any found inside an ordinary word, as in "Kuber|netes|cluster".
+    alone = ((left_whole or len(ends_skill) > 8) and _stands_alone(ends_skill) and len(right) > 1
+             or (right_whole or len(starts_skill) > 8) and _stands_alone(starts_skill) and len(before.split()[-1]) > 1)   # "R&D|Python"
     new_word = (ends_skill or starts_skill) and left[-1].islower() and right[0].isupper()
     return gap if alone or new_word else ""
 
