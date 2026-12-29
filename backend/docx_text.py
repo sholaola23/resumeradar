@@ -31,6 +31,7 @@ _M = '{http://schemas.openxmlformats.org/officeDocument/2006/math}'
 _MC = '{http://schemas.openxmlformats.org/markup-compatibility/2006}'
 _O = '{urn:schemas-microsoft-com:office:office}'
 _R = '{http://schemas.openxmlformats.org/officeDocument/2006/relationships}'
+_W14 = '{http://schemas.microsoft.com/office/word/2010/wordml}'
 _WP = '{http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing}'
 _V = '{urn:schemas-microsoft-com:vml}'
 _CX = '{http://schemas.microsoft.com/office/drawing/2014/chartex}'
@@ -40,29 +41,44 @@ _FILTERED_OUT = '{http://schemas.microsoft.com/office/drawing/2012/chart}filtere
 
 _ROW, _CELL, _TABLE = _W + 'tr', _W + 'tc', _W + 'tbl'
 _RUNS = {_W + 'r', _M + 'r'}
-_WORDART, _DROP_DOWN, _OBJECT = _V + 'textpath', _W + 'ddList', _O + 'OLEObject'
+_WORDART, _OBJECT, _DROP_DOWN, _TICK_BOX = _V + 'textpath', _O + 'OLEObject', _W + 'ddList', _W + 'checkBox'
 _TEXT = {_W + 't', _A + 't', _M + 't', _C + 'v'}
 _AS_TEXT = {_W + 'tab': '\t', _W + 'ptab': '\t', _W + 'cr': '\n', _A + 'br': '\n', _W + 'noBreakHyphen': '-'}
-# Read as a space, so the words around them aren't joined: a symbol from Word's
-# Insert Symbol box (often a bullet), and a picture or object set in the line.
-_GAPS = {_W + 'sym', _WP + 'inline', _W + 'object'}
-# A page or column break. It starts a new line, unless there is a space beside
-# it: then it may fall inside "machine learning". The mark is a kind of space
-# that XML can't hold, so no CV has it.
-_BREAK = '\f'
-_BREAK_BETWEEN_WORDS = re.compile(r'(?<=\S)\f+(?=\S)')
+# These may sit inside a word and nobody sees them. Anything that isn't here or
+# read in some other way below sets the words around it apart, so that a new
+# kind of element can't join two skills into one word.
+_INVISIBLE = {_A + 'r', _M + 'r', _M + 'oMath', _W14 + 'conflictIns'} | {_W + name for name in (
+    # around some of the text
+    'r', 'hyperlink', 'ins', 'moveTo', 'sdt', 'sdtContent', 'smartTag', 'customXml', 'fldSimple', 'dir', 'bdo', 'ruby',
+    'rubyBase', 'drawing',
+    # between two pieces of it
+    'proofErr', 'bookmarkStart', 'bookmarkEnd', 'commentRangeStart', 'commentRangeEnd', 'commentReference', 'annotationRef',
+    'permStart', 'permEnd', 'moveFromRangeStart', 'moveFromRangeEnd', 'moveToRangeStart', 'moveToRangeEnd',
+    'customXmlInsRangeStart', 'customXmlInsRangeEnd', 'customXmlDelRangeStart', 'customXmlDelRangeEnd',
+    'customXmlMoveFromRangeStart', 'customXmlMoveFromRangeEnd', 'customXmlMoveToRangeStart', 'customXmlMoveToRangeEnd',
+    'instrText', 'delText', 'delInstrText', 'lastRenderedPageBreak', 'softHyphen')}
+# The parts of an equation that add something to one letter or word, such as a
+# raised 2 or a bar on top. They read as one word: R² is not the skill R.
+_ONE_WORD = {_M + name for name in ('sSub', 'sSup', 'sSubSup', 'acc', 'bar', 'box', 'borderBox', 'groupChr', 'phant')}
+# What the text holds for the space around such an element, and for a page or
+# column break. A break starts a new line, unless a typed space is beside it:
+# then it may fall inside "machine learning". Both marks are kinds of space
+# that XML can't hold, so no CV has them.
+_GAP, _BREAK = '\v', '\f'
+_BREAK_BETWEEN_WORDS = re.compile(r'(?<=\S)\v*\f[\v\f]*(?=\S)')
 # Read on lines of their own, after the text around them.
 _BLOCKS = {_W + 'p', _A + 'p', _C + 'pt', _C + 'tx', _WORDART, _TABLE, _ROW, _CELL}
-# Settings, and text that isn't part of the CV: deleted or moved away with
-# Track Changes on, a chart's numbers, and the reading aid above a character.
-_SKIP = {_W + name for name in (
-    'del', 'moveFrom', 'rt', 'pPr', 'rPr', 'sdtPr', 'sdtEndPr', 'tblPr', 'tblGrid', 'tblPrEx', 'trPr', 'tcPr',
-    'sectPr')} | {_A + 'pPr', _A + 'rPr', _C + 'numCache', _C + 'numLit'}
+# Text that isn't part of the CV: deleted or moved away with Track Changes on, a
+# chart's numbers, and the reading aid above a character. So are settings: their
+# names all end in Pr.
+_SKIP = {_W + 'del', _W + 'moveFrom', _W14 + 'conflictDel', _W + 'rt', _C + 'numCache', _C + 'numLit'}
 # Other documents placed inside this one, a newer kind of chart, and shapes
 # drawn on a chart.
 _UNREADABLE = {_W + 'altChunk', _W + 'subDoc', _CX + 'chart', _C + 'userShapes'}
 # Drawings whose text is in a separate part of the file, and what points to it.
 _KEPT_ELSEWHERE = {_C + 'chart': _R + 'id', _DGM + 'relIds': _R + 'dm'}
+# A note's number on the page, and what the type of the part with its text ends in.
+_NOTES = {_W + 'footnoteReference': '/footnotes', _W + 'endnoteReference': '/endnotes'}
 
 # Objects that show as an icon or a picture, whatever their DrawAspect says.
 # Word often saves an attached file as a Package shown as "Content".
@@ -100,9 +116,10 @@ def _is_unfilled(field):
     return not set(re.findall(r'\w+', prompt)) <= _HEADING_WORDS
 
 
-def _is_floating(picture):
-    """Whether an old-style picture is placed on the page, not in the line."""
-    return any('position:absolute' in shape.get('style', '') for shape in picture)
+def _is_floating(element):
+    """Whether it is a picture or shape placed on the page, not in the line."""
+    return element.tag == _WP + 'anchor' or element.tag == _W + 'pict' and any(
+        'position:absolute' in shape.get('style', '') for shape in element.iterchildren('*'))
 
 
 def _is_unreadable(element):
@@ -155,6 +172,7 @@ class _Part:
         self.hiding = hiding   # from _hiding_styles
         self.paragraph, self.by_paragraph = None, False   # the last one, and whether its style hides text
         self.drawings = set()   # those already read
+        self.notes = set()   # the kind and number of each one pointed to
 
     def lines(self, root, tables=None):
         """The text of each paragraph and table row inside `root`. If `tables`
@@ -217,15 +235,13 @@ class _Part:
     def _walk(self, element, text, blocks):
         """Adds the text directly in `element` to `text`, and the paragraphs,
         tables, rows and cells found on the way to `blocks`."""
-        for child in element:
+        for child in element.iterchildren('*'):
             tag = child.tag
-            if tag in _GAPS or tag == _W + 'pict' and not _is_floating(child):
-                text.append(' ')
             if tag in _TEXT:
                 text.append(child.text or '')
             elif tag in _BLOCKS:
                 blocks.append(child)
-            elif tag in _SKIP or str(tag).startswith(_FILTERED_OUT):
+            elif tag in _SKIP or tag.endswith('Pr') or tag.startswith(_FILTERED_OUT):
                 continue
             elif tag in _AS_TEXT:
                 text.append(_AS_TEXT[tag])
@@ -234,30 +250,48 @@ class _Part:
             elif tag == _MC + 'AlternateContent':
                 self._walk_one_version(child, text, blocks)
             elif tag == _W + 'sdt' and _is_unfilled(child):
-                text.append(' ')
-            elif tag == _DROP_DOWN:
-                text.append(_choice(child))
+                text.append(_GAP)
+            elif tag == _W + 'fldChar':
+                text += [_choice(field) if field.tag == _DROP_DOWN else _GAP for field in child.iter(_DROP_DOWN, _TICK_BOX)]
             elif tag in _RUNS and self._is_hidden(child):
+                notes, self.notes = self.notes, set()
                 self._walk(child, [], blocks)   # Word may still show a text box placed here
+                self.notes = notes
+            elif tag in _NOTES:
+                self.notes.add((tag, child.get(_W + 'id')))
+                text.append(_GAP)
             elif tag in _KEPT_ELSEWHERE and child.get(_KEPT_ELSEWHERE[tag]):   # a chart's own part has a c:chart too
                 self._add_drawing(child.get(_KEPT_ELSEWHERE[tag]), blocks)
             elif _is_unreadable(child):
                 raise CannotReadAll(tag)
-            else:
+            elif tag in _ONE_WORD:
+                for piece in child.iterchildren('*'):
+                    self._walk(piece, text, blocks)
+            elif tag in _INVISIBLE:
                 self._walk(child, text, blocks)
+            elif _is_floating(child):
+                its_text = []
+                self._walk(child, its_text, blocks)
+                if ''.join(its_text).strip():
+                    text += [_GAP, *its_text, _GAP]
+            else:
+                text.append(_GAP)
+                self._walk(child, text, blocks)
+                text.append(_GAP)
 
     def _walk_one_version(self, element, text, blocks):
-        """Word saves a text box twice, for new and old versions of Word."""
-        its_text = []
-        for version in element:
+        """Word saves a text box or shape twice, for new and old versions of
+        Word. The first says whether it sets the words around it apart: the
+        other can place it differently."""
+        for number, version in enumerate(element.iterchildren('*')):
             its_text, its_blocks = [], []
             self._walk(version, its_text, its_blocks)
-            if ''.join(its_text).strip() or any(map(_shows_text, its_blocks)):
+            shows_text = ''.join(its_text).strip() or any(map(_shows_text, its_blocks))
+            if shows_text or number == 0:
                 text += its_text
+            if shows_text:
                 blocks += its_blocks
                 return
-        if its_text:   # an icon in the line
-            text.append(' ')
 
     def _add_drawing(self, rel_id, blocks):
         from docx.oxml.parser import parse_xml
@@ -287,18 +321,17 @@ def _headers_or_footers(doc, kind, hiding):
     return dict.fromkeys(lines)   # the first page's often repeats the others'
 
 
-def _notes(doc, hiding):
+def _notes(doc, hiding, wanted):
     """Lines of the footnotes and endnotes the page points to. Word can keep
     one after its number is deleted."""
     from docx.oxml.parser import parse_xml
-    for kind in ('footnote', 'endnote'):
-        shown = {ref.get(_W + 'id') for ref in doc.element.body.iter(f'{_W}{kind}Reference')
-                 if next(ref.iterancestors(_W + 'del', _W + 'moveFrom'), None) is None}
+    for reference, ending in _NOTES.items():
+        numbers = {number for kind, number in wanted if kind == reference}
         for rel in doc.part.rels.values():
-            if shown and rel.reltype.endswith(f'/{kind}s'):
+            if numbers and rel.reltype.endswith(ending):
                 part = _Part(rel.target_part, hiding)
                 for note in parse_xml(rel.target_part.blob):
-                    if note.get(_W + 'id') in shown:
+                    if note.get(_W + 'id') in numbers:
                         yield from part.lines(note)
 
 
@@ -313,6 +346,6 @@ def read_text(doc):
         page._read(table, lines)
     if not any(line.strip() for line in lines):
         return ''
-    lines = [*_headers_or_footers(doc, 'header', hiding), *lines, *_notes(doc, hiding),
+    lines = [*_headers_or_footers(doc, 'header', hiding), *lines, *_notes(doc, hiding, page.notes),
              *_headers_or_footers(doc, 'footer', hiding)]
     return _BREAK_BETWEEN_WORDS.sub('\n', '\n'.join(line for line in lines if line.strip()))

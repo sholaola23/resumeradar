@@ -27,6 +27,7 @@ from tests.test_uploads_stay_in_memory import product
 SPACES = {
     **nsmap, 'mc': 'http://schemas.openxmlformats.org/markup-compatibility/2006',
     'wps': 'http://schemas.microsoft.com/office/word/2010/wordprocessingShape',
+    'w14': 'http://schemas.microsoft.com/office/word/2010/wordml',
     'v': 'urn:schemas-microsoft-com:vml', 'o': 'urn:schemas-microsoft-com:office:office',
     'm': 'http://schemas.openxmlformats.org/officeDocument/2006/math',
     'c15': 'http://schemas.microsoft.com/office/drawing/2012/chart',
@@ -271,21 +272,33 @@ class EveryPlaceTests(unittest.TestCase):
 
     # What Word can put between two pieces of text in one line, and shows as a gap or as nothing.
     BREAKS = ('<w:r><w:br w:type="page"/></w:r>', '<w:r><w:br w:type="column"/></w:r>',
-              '<w:r><w:br w:type="column"/><w:br w:type="page"/></w:r>')
+              '<w:r><w:br w:type="column"/><w:br w:type="page"/></w:r>',
+              '<w:r><w:footnoteReference w:id="1"/><w:br w:type="page"/></w:r>', '<w:r><w:br w:type="page"/><w:endnoteReference w:id="1"/></w:r>',
+              '<w:r><w:object/><w:br w:type="column"/><w:object/><w:br w:type="page"/><w:object/></w:r>')
     ICON = '<w:drawing><wp:{0}><a:graphic><a:graphicData><wps:wsp/></a:graphicData></a:graphic></wp:{0}></w:drawing>'
+    # The two forms can place it differently: LibreOffice gives the old one of an icon in the line a place on the page.
     ICON_IN_BOTH_FORMS = ('<w:r><mc:AlternateContent><mc:Choice Requires="wps">' + ICON + '</mc:Choice><mc:Fallback><w:pict>'
                           '<v:rect style="{1}width:9pt"/></w:pict></mc:Fallback></mc:AlternateContent></w:r>')
+    INLINE_BOX_OLD_TEXT = (ICON_IN_BOTH_FORMS.format('inline', 'position:absolute;')
+                           .replace('width:9pt"/>', '"><v:textbox><w:txbxContent>' + para(run('Aside')) + '</w:txbxContent></v:textbox></v:rect>'))
     GAPS = ('<w:r><w:sym w:font="Wingdings" w:char="F0A7"/></w:r>',
             '<w:r><w:drawing><wp:inline><a:graphic/></wp:inline></w:drawing></w:r>',
             '<w:r><w:object><o:OLEObject Type="Embed" DrawAspect="Icon" ProgID="Package"/></w:object></w:r>',
             '<w:r><w:pict><v:shape style="width:9pt"><v:imagedata/></v:shape></w:pict></w:r>', ICON_IN_BOTH_FORMS.format('inline', ''),
-            field(run('Click to add a skill'), settings='<w:showingPlcHdr/>'))
+            ICON_IN_BOTH_FORMS.format('inline', 'position:absolute;'),
+            INLINE_BOX_OLD_TEXT,
+            field(run('Click to add a skill'), settings='<w:showingPlcHdr/>'),
+            '<w:r><w:fldChar w:fldCharType="begin"><w:ffData><w:name w:val="Tick"/><w:checkBox/></w:ffData></w:fldChar></w:r>')
     NOTHING = ('', '<w:r><w:lastRenderedPageBreak/></w:r>', '<w:r><w:softHyphen/></w:r>', '<w:proofErr w:type="spellStart"/>',
-               '<w:bookmarkStart w:id="1" w:name="a"/>', '<w:del>' + run(' old ') + '</w:del>', hidden(' old '),
+               '<w:bookmarkStart w:id="1" w:name="a"/>', '<w14:conflictDel>' + run(' old ') + '</w14:conflictDel>',
+               '<w:r><w:fldChar w:fldCharType="begin"><w:fldData>AAAA</w:fldData></w:fldChar></w:r>',
+               '<w:r><w:fldChar w:fldCharType="begin"><w:ffData><w:name w:val="Skill"/><w:textInput><w:default w:val="old"/></w:textInput>'
+               '</w:ffData></w:fldChar></w:r>', '<w:del>' + run(' old ') + '</w:del>', hidden(' old '),
                '<w:r><w:rPr><w:vanish/></w:rPr><w:br w:type="page"/></w:r>',
                text_box('<w:p><w:r><w:t>Aside</w:t></w:r></w:p>'), '<w:r><w:drawing><wp:anchor><a:graphic/></wp:anchor></w:drawing></w:r>',
                '<w:r><w:pict><v:shape style="position:absolute;width:9pt"><v:imagedata/></v:shape></w:pict></w:r>',
-               ICON_IN_BOTH_FORMS.format('anchor', 'position:absolute;'))
+               ICON_IN_BOTH_FORMS.format('anchor', 'position:absolute;'), ICON_IN_BOTH_FORMS.format('anchor', ''),
+               '<w:r><w:pict><!-- drawn --><v:shape style="position:absolute"/></w:pict></w:r>')
 
     def read_lines(self, blocks):
         text, error = resume_parser.extract_text_from_docx(io.BytesIO(saved(document(*blocks))))
@@ -308,6 +321,66 @@ class EveryPlaceTests(unittest.TestCase):
                     expected = [word for pair in parts for word in pair] if new_line else [f'{a} {b}' for a, b in parts]
                 blocks = [para(run(escape(a) + before), between, run(after + escape(b))) for a, b in parts]
                 self.assertEqual(self.read_lines(blocks), expected, (between, before, after))
+
+    # Every element that the Word format (ISO/IEC 29500-4, wml.xsd) lets a paragraph or a run hold.
+    IN_A_PARAGRAPH = """bdo bookmarkEnd bookmarkStart commentRangeEnd commentRangeStart customXml customXmlDelRangeEnd
+        customXmlDelRangeStart customXmlInsRangeEnd customXmlInsRangeStart customXmlMoveFromRangeEnd customXmlMoveFromRangeStart
+        customXmlMoveToRangeEnd customXmlMoveToRangeStart del dir fldSimple hyperlink ins moveFrom moveFromRangeEnd
+        moveFromRangeStart moveTo moveToRangeEnd moveToRangeStart pPr permEnd permStart proofErr r sdt smartTag subDoc""".split()
+    IN_A_RUN = """annotationRef br commentReference contentPart continuationSeparator cr dayLong dayShort delInstrText delText
+        drawing endnoteRef endnoteReference fldChar footnoteRef footnoteReference instrText lastRenderedPageBreak monthLong
+        monthShort noBreakHyphen object pgNum pict ptab rPr ruby separator softHyphen sym t tab yearLong yearShort""".split()
+    # The ones that take up room on the page.
+    SEEN = """br contentPart continuationSeparator cr dayLong dayShort endnoteRef endnoteReference footnoteRef footnoteReference
+        monthLong monthShort object pgNum pict ptab separator sym tab yearLong yearShort""".split()
+
+    def test_every_element_word_allows_between_two_words(self):
+        for name in self.IN_A_PARAGRAPH + self.IN_A_RUN:
+            element = f'<w:{name}/>' if name in self.IN_A_PARAGRAPH else f'<w:r><w:{name}/></w:r>'
+            doc = document(para(run('Java'), element, run('Script')))
+            with self.subTest(name):
+                if name == 'subDoc':
+                    self.assertIsNotNone(resume_parser.extract_text_from_docx(io.BytesIO(saved(doc)))[1])
+                    continue
+                text = resume_parser.extract_text_from_docx(io.BytesIO(saved(doc)))[0]
+                self.assertEqual(text.split(), ['Java-Script'] if name == 'noBreakHyphen' else
+                                 ['Java', 'Script'] if name in self.SEEN else ['JavaScript'])
+
+    def test_a_wrapper_inside_a_word_leaves_it_whole(self):
+        for name in ('w:hyperlink', 'w:ins', 'w:moveTo', 'w:smartTag', 'w:customXml', 'w:fldSimple', 'w:dir', 'w:bdo', 'w14:conflictIns'):
+            self.assertEqual(self.read_lines([para(run('Java'), f'<{name}>{run("Script")}</{name}>')]), ['JavaScript'], name)
+        self.assertEqual(self.read_lines([para(run('Java'), field(run('Script')))]), ['JavaScript'])
+        ruby = f'<w:r><w:ruby><w:rubyPr/><w:rt>{run("aid")}</w:rt><w:rubyBase>{run("Script")}</w:rubyBase></w:ruby></w:r>'
+        self.assertEqual(self.read_lines([para(run('Java'), ruby)]), ['JavaScript'])
+
+    def test_an_element_nobody_has_thought_of_sets_words_apart(self):
+        inside = ('<{0}/>', '<w:r><{0}/></w:r>', '<w:r><w:drawing><{0}/></w:drawing></w:r>', '<w:ins><{0}/></w:ins>',
+                  '<w:hyperlink><w:r><{0}/></w:r></w:hyperlink>', field('<w:r><{0}/></w:r>'), '<w:r><{0}><a:graphic/></{0}></w:r>',
+                  '<w:r><mc:AlternateContent><mc:Choice Requires="new"><{0}/></mc:Choice></mc:AlternateContent></w:r>',
+                  '<m:oMath><m:r><{0}/></m:r></m:oMath>')
+        for name in ('w:new', 'wp:new', 'wps:new', 'a:new', 'v:new', 'o:new', 'm:new', 'c15:new'):
+            for element in inside:
+                self.assertEqual(self.read_lines([para(run('Java'), element.format(name), run('Script'))]), ['Java Script'],
+                                 (name, element))
+        shape = '<a:p><a:r><a:t>Java</a:t></a:r><a:r><a:t>Script</a:t></a:r></a:p>'
+        drawn = f'<w:r><w:drawing><wp:inline>{shape}</wp:inline></w:drawing></w:r>'
+        self.assertEqual(self.read_lines([para(run('Led'), drawn)]), ['Led', 'JavaScript'])
+        for name in ('w:new', 'v:new', 'wp:anchor'):   # with the second word in it
+            wrapped = f'<{name}>{run("Script")}</{name}>'
+            self.assertEqual(self.read_lines([para(run('Java'), wrapped, run('Go'))]), ['Java Script Go'], name)
+
+    def test_only_raised_and_lowered_text_in_an_equation_joins(self):
+        e, sup, sub, num, den, deg = (f'<m:{name}><m:r><m:t>{{}}</m:t></m:r></m:{name}>'.format for name in ('e', 'sup', 'sub', 'num', 'den', 'deg'))
+        for equation, expected in (
+                (f'<m:sSup><m:sSupPr/>{e("R")}{sup("2")}</m:sSup>', 'fit R2 of'), (f'<m:sSub>{e("R")}{sub("t")}</m:sSub>', 'fit Rt of'),
+                *((f'<m:sSup><m:e><m:{name}>{e("R")}</m:{name}></m:e>{sup("2")}</m:sSup>', 'fit R2 of')
+                  for name in ('acc', 'bar', 'box', 'borderBox', 'groupChr', 'phant')),
+                (f'<m:sSubSup>{e("R")}{sub("t")}{sup("2")}</m:sSubSup>', 'fit Rt2 of'), (f'<m:f>{num("SQL")}{den("Go")}</m:f>', 'fit SQL Go of'),
+                (f'<m:eqArr>{e("SQL")}{e("Go")}</m:eqArr>', 'fit SQL Go of'), (f'<m:d>{e("SQL")}{e("Go")}</m:d>', 'fit SQL Go of'),
+                (f'<m:m><m:mr>{e("SQL")}{e("Go")}</m:mr></m:m>', 'fit SQL Go of'), (f'<m:rad>{deg("SQL")}{e("Go")}</m:rad>', 'fit SQL Go of')):
+            self.assertEqual(self.read_lines([para(run('fit '), f'<m:oMath>{equation}</m:oMath>', run(' of'))]), [expected])
+        # The equation may hold only the raised 2.
+        self.assertEqual(self.read_lines([para(run('fit R'), f'<m:oMath><m:sSup><m:e/>{sup("2")}</m:sSup></m:oMath>')]), ['fit R2'])
 
     def test_a_gap_at_either_end_of_a_line_adds_nothing(self):
         for gap in self.BREAKS + self.GAPS:
@@ -387,12 +460,18 @@ class EveryPlaceTests(unittest.TestCase):
     def test_footnotes(self):
         for kind, reltype in (('footnote', RT.FOOTNOTES), ('endnote', RT.ENDNOTES)):
             number = f'<w:r><w:{kind}Reference w:id="{{}}"/></w:r>'.format
-            doc = document(para(run('Published two papers'), number(1), f'<w:del>{number(2)}</w:del>'))
+            doc = document(
+                para(run('Published two papers'), number(1), f'<w:del>{number(2)}</w:del>', f'<w:moveFrom>{number(4)}</w:moveFrom>',
+                     number(5).replace('<w:r>', '<w:r><w:rPr><w:vanish/></w:rPr>')),
+                table(row(cell(para(run('Talks'), number(6)))),
+                      row(cell(para(run('Old'), number(7))), settings='<w:del w:id="9" w:author="a"/>')),
+                para(text_box(para(run('Aside'), number(8))).replace('<w:r>', '<w:r><w:rPr><w:vanish/></w:rPr>', 1)))
             note = f'<w:{kind} w:id="{{}}">{{}}</w:{kind}>'.format
             add_part(doc, f'{kind}s.xml', f'<w:{kind}s><w:{kind} w:type="separator" w:id="0">' + para('<w:r><w:separator/></w:r>')
                      + f'</w:{kind}>' + note(1, para(run('Journal of Kubernetes'))) + note(2, para(run('Deleted')))
-                     + note(3, para(run('Nothing points here'))) + f'</w:{kind}s>', reltype)
-            self.assertReads(doc, 'Published two papers', 'Journal of Kubernetes')
+                     + note(3, para(run('Nothing points here')))
+                     + ''.join(note(n, para(run(f'Note {n}'), hidden(' hidden'))) for n in range(4, 9)) + f'</w:{kind}s>', reltype)
+            self.assertReads(doc, 'Published two papers', 'Aside', 'Talks', 'Journal of Kubernetes', 'Note 6', 'Note 8')
 
     def test_headers_come_first_and_footers_last(self):
         doc = document(para(run('Led a team')), table(row(cell(para(run('Python'))))))
