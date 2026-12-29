@@ -25,6 +25,8 @@ import secrets
 import threading
 from datetime import datetime, timezone
 
+from backend.keyword_engine import CERTIFICATIONS, TECHNICAL_SKILLS
+
 COOKIE_NAME = "rr_clinic"
 
 # Per device, per UTC day.
@@ -286,18 +288,18 @@ _PASSPORT_RE = re.compile(
 # in groups ("1234 5678", "12.345.678") or letters among them ("C01X00T47").
 # It stops before a range of years.
 _ID_NUMBER = (
-    r"(?:[A-Za-z]{0,2}[- ]?\d(?:(?:[ \-–]{0,3}(?!(?:19|20)\d\d ?[\-–] ?(?:19|20)\d\d)|[./])\d){4,19}(?:[A-Za-z]|[ \-][A-Z])?"
+    r"(?:[A-Za-z]{0,2}[- ]?\d(?:(?:[ \-–]{0,3}(?!(?:19|20)\d\d ?[\-–] ?(?:19|20)\d\d)|[./])\d){4,19}(?:[A-Za-z]|[ \-][A-Z](?![+#]))?"
     r"|(?![A-Za-z]{3})(?=(?:[A-Za-z]{0,9}\d){5})[A-Za-z0-9]{6,24}(?:[\-./]\d{1,9}){0,4})(?![A-Za-z0-9%])")
 # One spread over table cells ("1 | 2 | 3"), for straight after a label only: a
 # row of skills and ratings looks much the same.
 _SPREAD_ID_NUMBER = (
     r"(?:[A-Za-z]{1,2}[ \t]*+\|[ \t]*+)?+\d{1,4}(?:[ \t]*+\|[ \t]*+\d{1,4}(?![A-Za-z0-9.%])){1,24}+"
-    r"(?:[ \t]*+\|[ \t]*+[A-Za-z](?![A-Za-z0-9]))?+")
+    r"(?:[ \t]*+\|[ \t]*+[A-Za-z](?![A-Za-z0-9+#]))?+")
 # The label, such as "Passport No:", "NRIC" or "I.C. number (if any)".
 # "Digital identity" isn't one.
-_ID_NAME = (r"(?:passport|nric|mykad|kad\s++pengenalan|i/c(?=\s*+(?:no|num|card|[:|]))|nino?|national\s++insurance|ni(?=\s*+(?:no|num))"
+_ID_NAME = (r"(?:passport|nric|mykad|kad\s++pengenalan|i/c(?=\s*+(?:no|num|card|[:|]))|nino?|national\s++insurance|ni(?=\s*+(?:no|num)|[\s:|]*+[a-z]{2} ?\d\d ?\d\d ?\d\d ?[a-d]\b)"
             r"|identification(?=\s*+:)|(?:identity|identification)(?=[\s|]*+(?:card|document|no|num|\#)))")
-_NEW_WORD = r"(?![a-z]{3}|[a-z]{1,2}(?!\d))"   # or a number straight after: "IDA1234567"
+_NEW_WORD = r"(?![a-z]{3}|[a-z]{1,2}+(?!\d| \d\d \d\d))"   # or a number straight after: "IDA1234567"
 _ID_LABEL = (
     r"(?i:\b(?:" + _ID_NAME + r"|i\.?[cd](?:(?=card|no|num)|" + _NEW_WORD + r")\.?)(?:\s*+(?:card|document|details))?+"
     r"(?:[ \t]*+\([^()|\n]{1,40}\))?+"
@@ -308,19 +310,17 @@ _LABELLED_ID_RE = re.compile(
     "(" + _ID_LABEL + r"(?:\s++is\b)?+[\s|:.#=\-–]*+(?:\((?=[^()\n]{5,40}\)))?+)(" + _SPREAD_ID_NUMBER + "|" + _ID_NUMBER + ")")
 # With a country between them: "Passport: United Kingdom, 1234567".
 _COUNTRY_THEN_ID_RE = re.compile(
-    "(" + _ID_LABEL + r"[ \t]*+[:|\-–][ \t]*+(?:[A-Za-z]{2,20}+[ ,:|\-–]{1,3}+){1,3})(" + _ID_NUMBER + ")")
-# A number that starts a line or table cell, for when its label is in another
-# one: a table with the labels along the top, or a filled-in form. A
-# nationality may follow it.
-_LONE_ID_RE = re.compile(r"(?m)((?:^|(?<=\|))[ \t:]*+)(" + _ID_NUMBER +
-                         r")(?=\.?[ \t]*+(?:$|[|,;(])|[ \t]++[A-Z][a-z]++[ \t]*+(?:$|\|))")
+    "(" + _ID_LABEL + r"[ \t]*+[:\-–][ \t]*+(?:[A-Za-z]{2,20}+[ ,:\-–]{1,3}+){1,3})(" + _ID_NUMBER + ")")
+# A number that fills a line or table cell, for when its label is in another
+# one: a table with the labels along the top, or a filled-in form.
+_LONE_ID_RE = re.compile(r"(?m)((?:^|(?<=\|))[ \t:]*+)(" + _ID_NUMBER + r")(?=\.?[ \t]*+(?:$|\|))")
 # What says such a number may be an ID number: a label with "No" or "card", or
 # one that ends its line or cell. "ID" and "IC" have other meanings, so without
 # "No" or "card" they count only in a cell of their own.
 _HAS_ID_LABEL_RE = re.compile(
     r"(?im)\b(?:" + _ID_NAME + r"|i\.?[cd])\b\.?(?:[ \t]*+\([^()|\n]{1,40}\))?+[\s|]*+(?:(?:card|details|no|number|num)\b|\#)"
     r"|(?:\b" + _ID_NAME + r"|(?:^|\|)[ \t]*+(?:national[ \t]++)?+i\.?[cd])\b\.?"
-    r"(?:[ \t]*+\([^()|\n]{1,40}\))?+[ \t]*+(?::|$|\|)")
+    r"(?:[ \t]*+\([^()|\n]{1,40}\))?+[ \t]*+(?::|[\-–][ \t]|$|\|)")
 # Runs of digits with spaces, dashes, dots or brackets on one line,
 # optionally after "+".
 _PHONE_RE = re.compile(r"(?<![\w+])\+?\(?\d[\d \t().\-]{6,}\d(?!\w)")
@@ -330,8 +330,8 @@ _DAY = r"(?:0?[1-9]|[12]\d|3[01])"
 _DATE = (r"(?:(?:(?:" + _DAY + r"[/. \-])?" + _MONTH + r"[/. \-])?(?:19|20)\d\d"
          r"|(?:19|20)\d\d[/.\-]" + _MONTH + r"(?:[/.\-]" + _DAY + r")?|(?:19|20)\d\d[/\-–]\d\d)")
 _DATES_RE = re.compile(_DATE + r"(?: ?[\-–|/] ?" + _DATE + ")*")
-_LIST_OF_DATES_RE = re.compile(_DATE + r"(?:[ \-–|/]{1,3}" + _DATE + ")*")
 _SCORES_RE = re.compile(r"\d{1,3}\.\d{1,2}(?: \d{1,3}\.\d{1,2})*")
+_KNOWN_TERMS = TECHNICAL_SKILLS | CERTIFICATIONS | {"ml"}   # ML is read as machine learning
 
 
 def _is_dates_or_scores(text):
@@ -340,22 +340,44 @@ def _is_dates_or_scores(text):
     return all(len(g) <= 2 or _YEAR_RE.fullmatch(g) for g in re.findall(r"\d+", text))
 
 
+def _is_known_term(text, beside_label=False):
+    """Whether it is a skill or certification with figures beside it, such as
+    "EC2 5486" or "R | 10 | 8", and not an ID number such as "R 1234567".
+    Straight after a label, "R 123 4567" and "R | 1 | 2 | 3 ..." are ID numbers too."""
+    if not any(word.lower() in _KNOWN_TERMS for word in re.split(r"[\s|]+", text)):
+        return False
+    figures = re.split(r"[\s|]+", text)[1:]
+    if not beside_label:
+        return not (len(figures) == 1 and re.fullmatch(r"\d{7,}", figures[0]))
+    if "|" in text:   # one digit to a box
+        return not (len(figures) >= 7 and all(len(f) == 1 for f in figures))
+    return not (re.fullmatch(r"[A-Za-z]{2} \d\d \d\d \d\d(?: ?[A-Za-z])?", text)
+                or re.fullmatch(r"\d{7,}|\d{3,4} \d{3,4}(?: \d{1,4})?", " ".join(figures))
+                and not any(_YEAR_RE.fullmatch(f) for f in figures))
+
+
 def _id_number_or_keep(match):
     before, number = match.groups()
     digits = re.sub(r"\D", "", number)
     # 5 or more digits, so "IC design 2" is kept. Dates are kept too.
     if len(digits) < 5 or _DATES_RE.fullmatch(re.sub(r"^[A-Za-z| ]+", "", number)):
         return match.group(0)
+    # The next line or cell may be about something else.
+    if re.search(r"[\n|]", before) and _is_known_term(number, beside_label=True):
+        return match.group(0)
     return before + REMOVED
 
 
-def _probable_id_or_keep(match):
-    """The same, further from the label: only 7 or more characters, as other
-    figures and course codes ("200-301") are mostly shorter, and not round
-    numbers, scores or lists of years."""
-    number = match.group(2)
-    if (len(re.sub(r"\W", "", number)) < 7 or number.isdigit() and number.endswith("000")
-            or _SCORES_RE.fullmatch(number) or _LIST_OF_DATES_RE.fullmatch(number)):
+def _full_id_or_keep(match):
+    """The same, further from the label, for a whole ID number only."""
+    before, number = match.groups()
+    groups = re.findall(r"[A-Za-z0-9]+", number)
+    if (len("".join(groups)) < 7                               # "200-301", a course code
+            or number.isdigit() and number.endswith("000")     # "1500000", a budget
+            or any(_YEAR_RE.fullmatch(g) for g in groups)      # "CS50 2021", "2015-16"
+            or _SCORES_RE.fullmatch(number)
+            or re.fullmatch(r"[A-Za-z]{2}-\d{3}(?: \d{1,3})+", number)   # "SC-900 850", an exam and its mark
+            or _is_known_term(number)):
         return match.group(0)
     return _id_number_or_keep(match)
 
@@ -383,9 +405,9 @@ def remove_identifiers(text):
     text = _EMAIL_RE.sub(REMOVED, text)
     text = _ID_CARD_RE.sub(REMOVED, text)
     text = _LABELLED_ID_RE.sub(_id_number_or_keep, text)
-    text = _COUNTRY_THEN_ID_RE.sub(_probable_id_or_keep, text)
+    text = _COUNTRY_THEN_ID_RE.sub(_full_id_or_keep, text)
     if _HAS_ID_LABEL_RE.search(text):
-        text = _LONE_ID_RE.sub(_probable_id_or_keep, text)
+        text = _LONE_ID_RE.sub(_full_id_or_keep, text)
     text = _PASSPORT_RE.sub(REMOVED, text)
     return _PHONE_RE.sub(_phone_or_keep, text)
 
