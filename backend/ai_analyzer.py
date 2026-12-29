@@ -43,7 +43,8 @@ NO_THINKING = {"thinking": {"type": "disabled"}}
 # keyword_engine, so a change there needs a new suffix too.
 # v2: trustworthy score (PR 90); v3: "not required" terms left out; v4: prompt items kept short
 # v5: only checked replies are stored (#143), so a badly shaped v4 answer is never reused
-SCAN_CACHE_TOOL = "scan_suggestions:v5"
+# v7: degree levels, other scripts and wrapped skills read correctly (#207, #208). v6 is taken by PR #195
+SCAN_CACHE_TOOL = "scan_suggestions:v7"
 # The same for cover letters. v2: the letter is checked and says what was left out.
 LETTER_CACHE_TOOL = "cover_letter:v2"
 # Set on a writing tool's result when it came from the 1-hour cache, so the

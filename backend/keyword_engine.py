@@ -113,26 +113,43 @@ EDUCATION_FIELDS = {
 _FIELD_NAMES = "|".join(re.escape(field) for field in sorted(EDUCATION_FIELDS))
 # BA, BS, MA and MS are degrees only before "in", "degree", "hons", "or" or a
 # subject ("BS Computer Science"), so "Boston, MA" and "50 ms" are not.
-# "or" counts only when another degree name follows ("BA or BSc", "MA or MS in"),
+# "or", "/" and "," count only when another degree name follows ("BA or BSc", "BS/MS", "BS, MS or PhD"),
 # not in "Boston, MA or remote" or "the BA or PM".
 _SHORT_DEGREE_CONTEXT = (r"(?=[ \t]+(?:in|degree|hons)\b|[ \t]*\(hons\)|,?[ \t]+(?:" + _FIELD_NAMES + r")\b|"
-                         r"[ \t]+or[ \t]+(?:[bm]\.?(?:sc|eng|tech|[as])\.?|ph\.?d|mba|bachelor|master)\b)")
+                         r"(?:[ \t]+or[ \t]+|[ \t]*/[ \t]*|,[ \t]+(?:or[ \t]+)?)(?:[bm]\.?(?:sc|eng|tech|[as])\.?|ph\.?d|mba|bachelor|master)\b)")
 # Degree names that are not keywords of their own count as their level, so a
 # BEng meets "bachelor's degree" and an MS meets "master's".
 _BACHELOR_DEGREE = re.compile(
-    r"\bbachelor(?=['’]?s\b|\b)|(?<!\w)(?:b\.?eng|b\.?tech|b\.?com|ll\.?b)\b|\bb[as]" + _SHORT_DEGREE_CONTEXT,
+    r"\bbachelor(?=['’]?s\b|\b)(?!['’]?s?\s+students?\b)|(?<!\w)(?:b\.?eng|b\.?tech|b\.?com|ll\.?b)\b|\bb[as]" + _SHORT_DEGREE_CONTEXT,
     re.IGNORECASE)
 # "master" is the degree only as "master's", "masters", "master of <subject>",
 # "master in" or "master degree", never in "Scrum Master(s)", "master data"
 # or "mastering".
 _MASTER_DEGREE = re.compile(
-    r"(?<!scrum\s)\bmaster(?:['’]?s\b|\s+in\b|\s+degree\b|\s+of\s+(?:science|arts|engineering|"
-    r"business|philosophy|research|laws|public|education|fine|computer|data|information)\b)|"
-    r"(?<!\w)(?:m\.?eng|m\.?tech)\b|(?<!\d)(?<!\d\s)\bm[as]" + _SHORT_DEGREE_CONTEXT,
+    r"(?<!scrum\s)\bmaster(?:['’]?s\b(?!\s+students?\b)|\s+in\b(?!-)|\s+degree\b|\s+of\s+(?:science|arts|engineering|"
+    r"business|philosophy|research|laws|public|education|fine|computer|data|information|"
+    r"architecture|commerce|economics|finance|management|music|nursing|social\s+work)\b)|"
+    r"(?<!\w)(?:m\.?eng|m\.?tech|m\.?phil|m\.?res|mchem|mphys|mmath)\b|(?<!\w)m\.ed\b|"
+    r"\bmsci" + _SHORT_DEGREE_CONTEXT + r"|(?<!\w)ll\.m\b|"
+    # An LLM is a law degree only when the law follows it, not in "LLM tools for law firms".
+    r"\bllm,?\s+(?:in\s+)?(?:(?:international|commercial|corporate|criminal|employment|european|maritime|medical|"
+    r"business|human\s+rights)\s+){0,2}law\b(?!\s+firms?)|"
+    # "Postgraduate degree" asks for a master's or higher; "undergraduate or postgraduate degree" does not.
+    r"(?<!or\s)(?<!and\s)(?<!/)\bpost-?graduate\s+degree\b|(?<!\d)(?<!\d\s)\bm[as]" + _SHORT_DEGREE_CONTEXT,
     re.IGNORECASE)
 # "degree" is not "a high degree of autonomy" or "360-degree feedback".
 _DEGREE_WORD = re.compile(r"(?<![\w-])degrees?\b(?!\s+of\b)", re.IGNORECASE)
-_DOCTORATE = re.compile(r"\bdoctora(?:te|l)s?\b", re.IGNORECASE)
+_DOCTORATE = re.compile(r"\bdoctora(?:te|l)s?\b(?!\s+students?\b)", re.IGNORECASE)
+# The dotted and spelt-out forms count as the short name. "Supervise PhD
+# students" names other people's degree, not one the job or the person has.
+_DEGREE_SPELLINGS = {
+    "bsc": r"bscs?|b\.sc\.?",
+    "msc": r"mscs?|m\.sc\.?",
+    "mba": r"mbas?|m\.b\.a\.?|master(?:['’]?s)?\s+(?:of|in)\s+business\s+administration",
+    "phd": r"phds?|ph\.\s?d\.?|d\.?phil|doctor\s+of\s+philosophy",
+}
+_DEGREE_SPELLINGS = {term: re.compile(r"(?<!\w)(?:" + forms + r")(?!\w)(?!\s+students?\b)", re.IGNORECASE)
+                     for term, forms in _DEGREE_SPELLINGS.items()}
 
 # Words that show a sentence is about a qualification.
 _DEGREE_CUE = re.compile(
@@ -161,7 +178,12 @@ _CV_SHORT_DEGREE = {
 }
 # Levels offered as a choice: "MS or PhD", "Bachelor's or Master's", "BS/MS".
 EDUCATION_LEVELS = {"bachelor", "master", "phd", "doctorate", "mba", "bsc", "msc", "b.s.", "m.s.", "b.a.", "m.a."}
-_LEVEL_JOIN = re.compile(r"(?:['’]?s)?\s*(?:,\s*)?(?:or\s+|/\s*)?", re.IGNORECASE)
+# Also "Bachelor's degree in Maths or a Master's degree" and "BSc with 5 years'
+# experience, or an MSc": the words just before the next level are "or".
+_LEVEL_JOIN = re.compile(r"(?:['’]?s)?(?:\s+degree)?\s*(?:,\s*)?(?:or\s+|/\s*)?"
+                         r"|[^.;\n]{0,80}?\bor\s+(?:an?\s+)?", re.IGNORECASE)
+_UNDERGRADUATE_OPTION = re.compile(r"\bundergraduate(?=\s*(?:,|/|or\b))", re.IGNORECASE)
+_DEGREE_AFTER_LEVEL = re.compile(r"(?:['’]?s)?\s*", re.IGNORECASE)
 
 # Sentence units for job descriptions. Abbreviations such as "B.S." and "e.g."
 # do not end a sentence, so "B.S. in Computer Science" stays together.
@@ -255,14 +277,19 @@ def keyword_display_map(*keyword_groups):
     return {term: KEYWORD_DISPLAY[term] for term in sorted(terms) if term in KEYWORD_DISPLAY}
 
 
-# Education terms that are equivalent for matching purposes.
-# If a JD says "bachelor" and a resume says "bsc", that's a match.
-EDUCATION_EQUIVALENCES = [
-    {"bachelor", "bsc", "b.s.", "b.a.", "ba", "bs", "beng", "btech", "bcom", "llb", "degree"},
-    {"master", "msc", "m.s.", "m.a.", "ma", "ms", "meng", "mtech", "degree"},
-    {"phd", "doctorate", "ph.d.", "degree"},
-    {"mba", "degree"},
-]
+# Which degree requirements each qualification meets. A higher level meets a
+# lower one ("MSc" meets "bachelor's degree"), never the other way round, and
+# only an MBA meets a request for an MBA. A plain "degree" is read as a first
+# degree: it meets "bachelor's", not "master's".
+_FIRST_DEGREE = {"degree", "bachelor", "bsc", "b.s.", "b.a."}
+_SECOND_DEGREE = {"master", "msc", "m.s.", "m.a."}
+_DOCTORAL_DEGREE = {"phd", "doctorate"}
+EDUCATION_MEETS = {
+    **dict.fromkeys(_FIRST_DEGREE, _FIRST_DEGREE),
+    **dict.fromkeys(_SECOND_DEGREE, _SECOND_DEGREE | _FIRST_DEGREE),
+    "mba": {"mba"} | _SECOND_DEGREE | _FIRST_DEGREE,
+    **dict.fromkeys(_DOCTORAL_DEGREE, _DOCTORAL_DEGREE | _SECOND_DEGREE | _FIRST_DEGREE),
+}
 
 # Skills, tools and registrations from common non-technical jobs (issue #30).
 # They score as technical skills or certifications, so a nursing or teaching
@@ -857,6 +884,162 @@ ACTION_VERBS = {
 }
 
 
+# Chinese, Japanese and other scripts are often written right up against
+# English terms ("熟练使用Python和SQL"). Their characters count as letters, so
+# "Python" there looked like part of a longer word. To the matcher each such
+# letter reads as "/", which ends a word and separates items in a list.
+# One character stays one character, so positions still line up.
+_OTHER_SCRIPT = re.compile("[\u0590-\u1cff\u2e80-\ua63f\uac00-\ud7ff\uf900-\ufdff\ufe70-\ufefc"
+                           "\uff01-\uffdc\U00020000-\U0003ffff]")
+_OTHER_SCRIPT_MARKS = {
+    "\u3000": " ", "。": ";", "！": ";", "？": ";",  # sentences there end with no space after
+    **dict.fromkeys("、・،和与與及跟と", ","),  # list commas and "and"
+    **dict.fromkeys("「『【《〈", "("), **dict.fromkeys("」』】》〉", ")"),
+}
+
+
+def _fold_character(match):
+    char = match.group(0)
+    if char in _OTHER_SCRIPT_MARKS:
+        return _OTHER_SCRIPT_MARKS[char]
+    if "\uff01" <= char <= "\uff5e":  # full-width "Ｐｙｔｈｏｎ", "，", "："
+        return chr(ord(char) - 0xFEE0)
+    return "/" if char.isalnum() else char
+
+
+def _fold_scripts(text):
+    """`text` as the English-language patterns can read it, the same length."""
+    return _OTHER_SCRIPT.sub(_fold_character, text)
+
+
+# Written Chinese and Japanese has no spaces. About two characters say what
+# one English word does (1,000 words come to 1,600 to 2,500 characters).
+_UNSPACED = "\u3005\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff\uff66-\uff9f\U00020000-\U0003ffff"
+_UNSPACED_LETTER = re.compile(f"[{_UNSPACED}]")
+_UNSPACED_TEXT = re.compile(f"[{_UNSPACED}\u3000-\u303f\uff01-\uff0f\uff1a-\uff20\uff3b-\uff40\uff5b-\uff65]+")
+
+
+def count_words(text):
+    """How many words long `text` is. Chinese and Japanese are estimated."""
+    letters = len(_UNSPACED_LETTER.findall(text))
+    if not letters:
+        return len(text.split())
+    return len(_UNSPACED_TEXT.sub(" ", text).split()) + (letters + 1) // 2
+
+
+def _wrapped_phrases():
+    """{(word, next word): [(phrase words, how many come before the break)]}."""
+    phrases = {term for vocabulary in (TECHNICAL_SKILLS, SOFT_SKILLS, CERTIFICATIONS, EDUCATION_KEYWORDS)
+               for term in vocabulary} | {"google cloud", "google cloud platform"}
+    for aliases in TERM_ALIASES.values():
+        for alias in aliases:
+            # Only aliases that are plain words, such as "amazon web services".
+            alias = alias.replace("[sz]", "s")
+            phrases |= {re.sub(r"\w\?", "", alias), alias.replace("?", "")}
+    pairs = {}
+    for phrase in sorted(phrases):
+        words = tuple(phrase.split(" "))
+        if len(words) > 1 and not re.search(r"[\\()\[\]{}|?*]", phrase):
+            for before in range(1, len(words)):
+                pairs.setdefault((words[before - 1].rpartition("/")[2], words[before]), []).append((words, before))
+    return pairs
+
+
+_WRAPPED_PHRASES = _wrapped_phrases()
+_LINE_BREAK = re.compile(r"(?<=\S)[^\S\n]*\n[^\S\n]*(?=\S)")
+_LINE_WORD = re.compile(r"[\w&+#'’.-]*[\w+#]")
+_ITEM_END = ",;:|/•·(-–"
+_SHORT_LINE = 40
+
+
+_PHRASE_WORDS = {words for found in _WRAPPED_PHRASES.values() for words, _ in found} | {
+    (term,) for vocabulary in (TECHNICAL_SKILLS, SOFT_SKILLS, CERTIFICATIONS) for term in vocabulary}
+
+
+def _wrapped_breaks(text):
+    """(start, end) of each line break that falls inside a recognised phrase.
+
+    "machine" at the end of one line and "learning" at the start of the next
+    is one skill. Two list items that happen to meet ("Time Management" then
+    "Accounts Payable") are not, so a break stays when it looks like one.
+    """
+    breaks = []
+    # 80 characters on each side hold any phrase and keep long lines quick.
+    for match in _LINE_BREAK.finditer(text):
+        line_start = text.rfind("\n", 0, match.start()) + 1
+        line_end = text.find("\n", match.end())
+        left = text[max(line_start, match.start() - 80):match.start()]
+        right = text[match.end():min(line_end if line_end != -1 else len(text), match.end() + 80)]
+        left_words = [(m.start(), m.group(0)) for m in _LINE_WORD.finditer(left)]
+        right_words = [m.group(0) for m in _LINE_WORD.finditer(right)]
+        if not left_words or not right_words or not left.endswith(left_words[-1][1]) or not right.startswith(right_words[0]):
+            continue
+        for words, before in _WRAPPED_PHRASES.get((left_words[-1][1].lower(), right_words[0].lower()), ()):
+            if _is_wrapped(words, before, left, left_words, right, right_words):
+                breaks.append(match.span())
+                break
+    return breaks
+
+
+def _is_wrapped(words, before, left, left_words, right, right_words):
+    after = len(words) - before
+    # The words must follow each other with only a space between them.
+    if not re.search(r"(?<!\w)" + r"\s+".join(map(re.escape, words[:before])) + r"$", left, re.IGNORECASE):
+        return False
+    if not re.match(r"\s+".join(map(re.escape, words[before:])) + r"(?!\w)", right, re.IGNORECASE):
+        return False
+    last, first = left_words[-1][1], right_words[0]
+    if last[0].islower() and first[0].isupper() and first[1:].islower():
+        return False  # "analysed sales data", then "Entry to the sector was ..."
+    if first.isdigit() and re.match(r"\d+[.)]", right):
+        return False  # "Key Stage", then "1. Planned lessons"
+    # Another phrase owns one side: "Time Management" / "Accounts Payable".
+    lower_left, lower_right = [w.lower() for _, w in left_words], [w.lower() for w in right_words]
+    if any(tuple(lower_left[-size:]) in _PHRASE_WORDS for size in range(before + 1, min(len(lower_left), 6) + 1)):
+        return False
+    if any(tuple(lower_right[:size]) in _PHRASE_WORDS for size in range(after + 1, min(len(lower_right), 6) + 1)):
+        return False
+    lead = left[:left_words[-before][0]].rstrip()
+    starts_item = not lead or lead[-1] in _ITEM_END
+    if starts_item and words[:before] in _PHRASE_WORDS:
+        return False  # "AWS" is a whole item, then "Certified ..."
+    # "Team Management" is a whole short line, not the start of "management
+    # accounts". "Worked on Google" and "BSc Computer" do run on.
+    whole_line = len(left) < _SHORT_LINE and last[0].isupper() and re.search(r"\b[A-Z][\w'’-]*$", lead)
+    return starts_item or not whole_line or " ".join(words) in EDUCATION_FIELDS
+
+
+def _close_breaks(text, breaks):
+    parts, cursor = [], 0
+    for start, end in breaks:
+        parts += [text[cursor:start], " "]
+        cursor = end
+    return "".join(parts) + text[cursor:]
+
+
+def _as_read(text):
+    """(shown, reading, breaks): `text` with wrapped phrases closed up.
+
+    `reading` is what the patterns match and `shown` the same text in the
+    person's own characters; positions in the two line up. `breaks` are the
+    line breaks that became one space, for _original_position.
+    """
+    reading = _fold_scripts(text)
+    breaks = _wrapped_breaks(reading)
+    if not breaks:
+        return text, reading, breaks
+    return _close_breaks(text, breaks), _close_breaks(reading, breaks), breaks
+
+
+def _original_position(position, breaks):
+    """Where `position` in the closed-up text falls in the text as given."""
+    for start, end in breaks:
+        if position <= start:
+            break
+        position += end - start - 1
+    return position
+
+
 def extract_keywords_from_text(text, *, strict=False):
     """
     Extract all identifiable keywords from a piece of text.
@@ -995,6 +1178,7 @@ def _extract(text, *, strict=False):
     returns. evidence maps (category, term) to {"how", "text"}: the first
     wording that counted, preferring the term's own words.
     """
+    text = _as_read(text)[1]
     if strict:
         # Headings such as "Helpful but not essential" are read as written.
         as_written = _strip_jd_boilerplate(text)
@@ -1199,6 +1383,13 @@ def _field_alternatives(text):
 def _alternatives(text, terms, join):
     spans = sorted((start, end, term) for term in terms
                    for start, end in _job_education_spans(term, text))
+    if terms is EDUCATION_LEVELS:
+        # "A degree or MBA" and "undergraduate or master's degree" offer a plain
+        # degree too. The word in "master's degree" is not one.
+        spans = sorted(spans + [(start, end, "degree") for start, end in _job_education_spans("degree", text)
+                                if not any(level_end <= start and _DEGREE_AFTER_LEVEL.fullmatch(text[level_end:start])
+                                           for _, level_end, _ in spans)] +
+                       [(m.start(), m.end(), "degree") for m in _UNDERGRADUATE_OPTION.finditer(text)])
     groups, run, has_or = [], [], False
 
     def close():
@@ -1261,6 +1452,7 @@ def _certification_alternatives(text, spans):
 def _education_pattern(term):
     special = {"bachelor": _BACHELOR_DEGREE, "master": _MASTER_DEGREE, "degree": _DEGREE_WORD,
                "doctorate": _DOCTORATE}
+    special.update(_DEGREE_SPELLINGS)
     if term in special:
         return special[term]
     return re.compile(r'(?<!\w)' + re.escape(term) + r's?(?!\w)', re.IGNORECASE)
@@ -1268,18 +1460,15 @@ def _education_pattern(term):
 
 def _has_degree_cue(text):
     return any(pattern.search(text) for pattern in
-               (_DEGREE_CUE, _BACHELOR_DEGREE, _MASTER_DEGREE, _DEGREE_WORD, _DOCTORATE))
+               (_DEGREE_CUE, _BACHELOR_DEGREE, _MASTER_DEGREE, _DEGREE_WORD, _DOCTORATE, *_DEGREE_SPELLINGS.values()))
 
 
-def _expand_education(keywords):
-    """Expand education keywords with equivalences.
-    E.g., if 'bachelor' is in the set, also add 'bsc', 'b.s.', 'b.a.' so
-    that a resume with 'bsc' matches a JD requiring 'bachelor'."""
-    expanded = set(keywords)
-    for group in EDUCATION_EQUIVALENCES:
-        if expanded & group:  # any overlap
-            expanded |= group
-    return expanded
+def _requirements_met(keywords):
+    """The education terms a CV with these education terms meets."""
+    met = set(keywords)
+    for keyword in keywords:
+        met |= EDUCATION_MEETS.get(keyword, set())
+    return met
 
 
 # How much a term listed only under "Desirable" counts against an essential one.
@@ -1323,24 +1512,22 @@ def calculate_match(resume_keywords, job_keywords):
         job_set = job_keywords.get(category, set())
         resume_set = resume_keywords.get(category, set())
 
-        # Education: expand both sets with equivalences so "bsc" matches "bachelor".
-        # Keep originals for display; use expanded sets for scoring.
+        # Education: a CV's "bsc" also meets "bachelor" and "degree".
         if category == "education":
             original_job_edu = set(job_set)
             original_resume_edu = set(resume_set)
             # One field from an "X or Y" list meets the requirement, so the
             # other fields in that list are no longer asked for.
-            resume_edu_expanded = _expand_education(original_resume_edu)
+            resume_edu_met = _requirements_met(original_resume_edu)
             for group in job_keywords.get("education_alternatives", []):
-                met = group & resume_edu_expanded
+                met = group & resume_edu_met
                 if met:
                     # One option meets the choice: keep it, preferring what the
                     # CV names itself, and drop the rest so it counts once.
                     keep = min(met & original_resume_edu or met)
                     original_job_edu -= group - {keep}
-            job_set = set(original_job_edu)
-            job_set = _expand_education(job_set)
-            resume_set = _expand_education(resume_set)
+            job_set = original_job_edu
+            resume_set = resume_edu_met
 
         # Action verbs are special: we check if the RESUME uses strong verbs,
         # not whether the JD mentions them (JDs don't use action verbs).
@@ -1426,14 +1613,12 @@ def calculate_match(resume_keywords, job_keywords):
 
         # For education, display only the original terms and fix score counts
         if category == "education":
-            edu_matched_display = sorted(
-                original_job_edu - (original_job_edu - _expand_education(original_resume_edu)))
-            edu_missing_display = sorted(
-                original_job_edu - _expand_education(original_resume_edu))
+            edu_matched_display = sorted(original_job_edu & resume_edu_met)
+            edu_missing_display = sorted(original_job_edu - resume_edu_met)
             results["matched_keywords"][category] = edu_matched_display
             results["missing_keywords"][category] = edu_missing_display
             results["extra_keywords"][category] = sorted(
-                original_resume_edu - _expand_education(original_job_edu))
+                term for term in original_resume_edu if not _requirements_met({term}) & original_job_edu)
             # Fix score to use original JD term count, not expanded
             # Fields offered as a choice ask for one subject, not each of them.
             orig_total = len(original_job_edu) - sum(
@@ -1527,6 +1712,7 @@ def _positive_evidence(text):
     words = [re.escape(word) for word in sorted(vocabulary, key=len, reverse=True)]
     words += [alias for aliases in TERM_ALIASES.values() for alias in aliases]  # "No K8s experience"
     words += [pattern.pattern.lower() for pattern in _CASED_ALIASES.values()]  # "No ML experience"
+    words += [r"ph\.\s?d\.?", r"[bm]\.sc\.?", r"m\.b\.a\.?"]
     term = r'(?<!\w)(?:' + '|'.join(words) + r')(?!\w)'
     # "AZ-104 (Azure Administrator)" names one thing twice, so a bracket also joins terms.
     terms = term + r'(?:\s*(?:,\s*(?:or\s+|and\s+)?|and\s+|or\s+|/|\()\s*' + term + r')*'
@@ -1544,7 +1730,7 @@ def _positive_evidence(text):
               # Plans and courses are not experience yet: "keen to grow into X", "Learning: X".
               r"|\b(?:keen|eager|hoping|hope|want(?:ing)?|looking|plan(?:ning)?|beginning|starting)\s+to\s+(?:learn|grow\s+into|"
               r"get\s+into|move\s+into|pick\s+up|gain|develop|study|train\s+in)\s+" + article +
-              r"|(?<!machine\s)(?<!deep\s)\b(?:currently\s+)?(?:learning|studying)\s*:?\s+"
+              r"|(?<!machine\s)(?<!deep\s)\b(?:currently\s+)?(?:learning|studying)\s*:?\s+(?:for\s+(?:(?:an?|my)\s+)?)?"
               r"|\b(?:working|work)\s+(?:towards|through)\s+" + article + r"(?:\w+\s+)?"
               r"|\b(?:route|course|programme|training)\s+leading\s+to\s+" + article +
               r"|\bbuild(?:ing)?\s+up\s+(?:my|more|some)\s+"
@@ -1602,11 +1788,11 @@ def analyze_requirements(resume_text, job_description, match_results):
     # "e.g.", "i.e." and "B.S." do not end a sentence (see _JD_SENTENCE_SPLIT).
     # Terms come from the copy with "not required" blanked; the quote shown
     # with the advice comes from the ad as written (positions line up).
-    shown = _strip_jd_boilerplate(job_description)
-    reading = _job_requirement_text(job_description)
+    shown, folded, _ = _as_read(job_description)
+    reading = _job_requirement_text(folded)
     evidence = []
     section_priority = "unspecified"
-    for start, end in _sentence_bounds(shown):
+    for start, end in _sentence_bounds(folded[:len(reading)]):
         sentence = reading[start:end].strip()
         if not sentence:
             continue
@@ -1708,6 +1894,10 @@ _HOW_LABELS = {
 }
 
 
+def _letters(text):
+    return re.sub(r"[^a-z]", "", text.lower())
+
+
 def explain_match(resume_text, job_description, match_results):
     """Why each job term is matched or missing: the "why" behind the score.
 
@@ -1720,8 +1910,9 @@ def explain_match(resume_text, job_description, match_results):
     """
     _, cv_evidence = _extract(resume_text)
     _, job_evidence = _extract(job_description, strict=True)
-    resume_education = _expand_education(extract_keywords_from_text(resume_text)["education"])
-    reading = _job_requirement_text(job_description)
+    resume_education = extract_keywords_from_text(resume_text)["education"]
+    resume_reading = _as_read(resume_text)[1]
+    reading = _job_requirement_text(_as_read(job_description)[1])
     explained = {}
     for status, key in (("matched", "matched_keywords"), ("missing", "missing_keywords")):
         for category, terms in match_results.get(key, {}).items():
@@ -1736,16 +1927,21 @@ def explain_match(resume_text, job_description, match_results):
                         entry["job_wording"] = reading[spans[0][0]:spans[0][1]]
                 if status == "matched":
                     found = cv_evidence.get((category, term))
-                    direct = _education_pattern(term).search(resume_text) if category == "education" else None
+                    direct = _education_pattern(term).search(resume_reading) if category == "education" else None
                     if found:
                         entry["cv_wording"] = found["text"]
                         entry["how"] = _HOW_LABELS[found["how"]]
                     elif direct:
-                        same = direct.group(0).lower().startswith(term[:4])
+                        same = _letters(direct.group(0)).startswith(_letters(term)[:4])
                         entry["cv_wording"] = direct.group(0)
                         entry["how"] = "same words" if same else "equivalent qualification"
-                    elif category == "education" and term in resume_education:
+                    elif category == "education":
                         entry["how"] = "equivalent qualification"
+                        held = [found for found in map(lambda own: _education_pattern(own).search(resume_reading),
+                                                       sorted(own for own in resume_education
+                                                              if term in EDUCATION_MEETS.get(own, ()))) if found]
+                        if held:
+                            entry["cv_wording"] = held[0].group(0)
                 explained.setdefault(category, {})[term] = entry
     return explained
 
@@ -1770,7 +1966,8 @@ def locate_job_terms(job_description, match_results):
                 for keyword in keywords:
                     status[(category, keyword)] = label
 
-    scanned = _job_requirement_text(job_description)
+    _, reading, breaks = _as_read(job_description)
+    scanned = _job_requirement_text(reading)
     spans = []
     for (category, keyword), label in status.items():
         if category == "education":
@@ -1788,6 +1985,9 @@ def locate_job_terms(job_description, match_results):
     # Longest term wins where two overlap ("google cloud" over "cloud"). A
     # term inside it ("aws" in "aws certified") gets its own mark within that
     # one, so it keeps its own status.
+    # From here on, positions are in the job description as given.
+    spans = [(_original_position(start, breaks), _original_position(end, breaks), *rest)
+             for start, end, *rest in spans]
     spans.sort(key=lambda span: (span[0], span[0] - span[1]))
     marks, cursor = [], 0
     for start, end, keyword, category, label in spans:
@@ -1806,7 +2006,7 @@ def locate_job_terms(job_description, match_results):
             # Overlaps only partly ("cloud computing" after "Google Cloud"):
             # mark the part not already marked, so it keeps its own status.
             rest = cursor
-            while rest < end and scanned[rest].isspace():
+            while rest < end and job_description[rest].isspace():
                 rest += 1
             marks.append({"span": (rest, end), "keyword": keyword, "category": category,
                           "status": label, "inner": []})
@@ -1877,7 +2077,7 @@ def analyze_ats_formatting(resume_text):
     checklist.append({"label": "Standard section headings", "passed": len(missing_sections) == 0, "points": section_points, "detail": f"{len(required_sections) - len(missing_sections)}/{len(required_sections)} required sections"})
 
     # --- Check 3: Word count in range (20 pts) ---
-    word_count = len(resume_text.split())
+    word_count = count_words(resume_text)
     if word_count < 150:
         issues.append({
             "type": "warning",
@@ -1922,7 +2122,8 @@ def analyze_ats_formatting(resume_text):
     checklist.append({"label": "Contact information", "passed": contact_count == 3, "points": contact_points, "detail": ", ".join(contact_parts) if contact_parts else "None found"})
 
     # --- Check 5: Action verbs (20 pts) ---
-    action_verb_count = sum(1 for verb in ACTION_VERBS if _keyword_in_text(verb, resume_text.lower()))
+    readable = _fold_scripts(resume_text).lower()
+    action_verb_count = sum(1 for verb in ACTION_VERBS if _keyword_in_text(verb, readable))
     if action_verb_count < 3:
         issues.append({
             "type": "warning",
@@ -2052,9 +2253,9 @@ def calculate_recruiter_tips_score(resume_text, job_description=""):
     })
 
     # --- Action verb density (25 pts) ---
-    resume_lower = resume_text.lower()
+    resume_lower = _fold_scripts(resume_text).lower()
     verb_count = sum(1 for verb in ACTION_VERBS if _keyword_in_text(verb, resume_lower))
-    word_count = len(resume_text.split())
+    word_count = count_words(resume_text)
 
     if verb_count >= 10:
         av_points = 25
@@ -2094,7 +2295,7 @@ def calculate_recruiter_tips_score(resume_text, job_description=""):
     # --- Job title alignment (25 pts) ---
     jt_points = 15  # default when can't assess
     if job_description:
-        jd_first_lines = ' '.join(job_description.split('\n')[:3]).lower()
+        jd_first_lines = ' '.join(_fold_scripts(job_description).split('\n')[:3]).lower()
         stopwords = {'the', 'and', 'for', 'are', 'our', 'you', 'will', 'with', 'this', 'that', 'have', 'from', 'your', 'about', 'who', 'can', 'all', 'has', 'not', 'but', 'what', 'been', 'looking', 'seeking', 'role', 'position', 'join', 'team'}
         title_words = [w for w in re.findall(r'\b[a-z]{3,}\b', jd_first_lines) if w not in stopwords][:10]
 

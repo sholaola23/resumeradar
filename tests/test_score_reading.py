@@ -1,0 +1,224 @@
+"""Skills and degrees the score used to read wrongly (#207, #208, #205).
+
+A lower degree met a higher requirement, English skills written against
+Chinese or Japanese text were missed, and so was a skill split over two lines.
+Every CV and job ad here is made up.
+"""
+import random
+import unittest
+
+from backend import keyword_engine as engine
+
+SKILLS = ('technical_skills', 'soft_skills', 'certifications', 'education')
+
+
+def score(cv, jd):
+    return engine.calculate_match(engine.extract_keywords_from_text(cv),
+                                  engine.extract_keywords_from_text(jd, strict=True))
+
+
+def terms(result, key):
+    return {term for category in SKILLS for term in result[key].get(category, [])}
+
+
+def cv_with(qualification):
+    return f'Education\n{qualification}, Example University, 2019\nSkills: SQL, Python'
+
+
+def ad_for(qualification):
+    return f'We need SQL, Python and {qualification}.'
+
+
+class DegreeLevels(unittest.TestCase):
+    ADS = {'degree': 'a degree', 'bachelor': "a bachelor's degree", 'master': "a master's degree",
+           'mba': 'an MBA', 'phd': 'a PhD'}
+    HELD = {
+        'BSc Mathematics': {'degree', 'bachelor'},
+        'B.Sc. Mathematics': {'degree', 'bachelor'},
+        'BA (Hons) History': {'degree', 'bachelor'},
+        'Degree in Mathematics': {'degree', 'bachelor'},
+        'MSc Statistics': {'degree', 'bachelor', 'master'},
+        'MPhys Physics': {'degree', 'bachelor', 'master'},
+        'MPhil History': {'degree', 'bachelor', 'master'},
+        'LLM International Law': {'degree', 'bachelor', 'master'},
+        'MBA': {'degree', 'bachelor', 'master', 'mba'},
+        'Master of Business Administration': {'degree', 'bachelor', 'master', 'mba'},
+        'PhD Physics': {'degree', 'bachelor', 'master', 'phd'},
+        'Ph.D. in Physics': {'degree', 'bachelor', 'master', 'phd'},
+        'DPhil Physics': {'degree', 'bachelor', 'master', 'phd'},
+        'Diploma in Baking': set(),
+    }
+
+    def test_each_degree_meets_its_own_level_and_below(self):
+        for held, meets in self.HELD.items():
+            for level, wording in self.ADS.items():
+                with self.subTest(cv=held, ad=wording):
+                    result = score(cv_with(held), ad_for(wording))
+                    key = 'matched_keywords' if level in meets else 'missing_keywords'
+                    self.assertIn(level, result[key]['education'])
+
+    def test_a_higher_requirement_lowers_the_score(self):
+        cv = cv_with('BSc Mathematics')
+        self.assertEqual([score(cv, ad_for(wording))['overall_score'] for wording in self.ADS.values()],
+                         [100.0, 100.0, 90.0, 88.9, 88.9])
+
+    def test_other_spellings_ask_for_the_same_level(self):
+        for wording, term in (('a Ph.D.', 'phd'), ('a DPhil', 'phd'), ('an M.Sc.', 'msc'),
+                              ('an M.B.A.', 'mba'), ('a postgraduate degree', 'master')):
+            with self.subTest(wording=wording):
+                self.assertIn(term, score(cv_with('BSc Mathematics'), ad_for(wording))['missing_keywords']['education'])
+
+    def test_a_choice_that_includes_the_degree_held_is_met(self):
+        for wording in ("a bachelor's or master's degree", "a Bachelor's degree or a Master's degree",
+                        "a BSc with 5 years' experience, or an MSc", 'a BS/MS', 'a BS, MS or PhD in Biology',
+                        "a bachelor's degree, master's degree or PhD", 'a degree or MBA', 'a B.Sc. (Hons) or M.Sc.',
+                        "an undergraduate or master's degree", 'an undergraduate or postgraduate degree'):
+            with self.subTest(wording=wording):
+                result = score(cv_with('BSc Mathematics'), ad_for(wording))
+                self.assertEqual(terms(result, 'missing_keywords'), set())
+
+    def test_separate_levels_are_not_a_choice(self):
+        for wording, missing in (('a BSc. MSc or PhD preferred', {'msc', 'phd'}),
+                                 ('a BSc in Maths or Physics, MSc preferred', {'msc'}),
+                                 ("a bachelor's degree (master's preferred)", {'master'})):
+            with self.subTest(wording=wording):
+                result = score(cv_with('BSc Mathematics'), ad_for(wording))
+                self.assertEqual(terms(result, 'missing_keywords') & {'msc', 'phd', 'master'}, missing)
+
+    def test_other_peoples_degrees_and_plans_do_not_count(self):
+        self.assertEqual(score('SQL', 'Supervise PhD students. SQL, Python.')['missing_keywords'].get('education', []), [])
+        for text in ('Supervised PhD students.', 'Studying for a PhD.', 'I do not have a Ph.D.',
+                     'Tracked the MSCI World index.', 'Put an LLM in production.', 'LLM tools for law firms.'):
+            with self.subTest(text=text):
+                self.assertEqual(engine.extract_keywords_from_text(text)['education'], set())
+
+    def test_the_reason_names_the_degree_on_the_cv(self):
+        cv, jd = cv_with('MSc Statistics'), ad_for("a bachelor's degree")
+        why = engine.explain_match(cv, jd, score(cv, jd))['education']['bachelor']
+        self.assertEqual((why['cv_wording'], why['how']), ('MSc', 'equivalent qualification'))
+
+    def test_the_missing_degree_gets_advice(self):
+        cv, jd = cv_with('BSc Mathematics'), ad_for('a PhD')
+        advice = engine.analyze_requirements(cv, jd, score(cv, jd))
+        self.assertEqual([item['keyword'] for item in advice], ['phd'])
+
+
+class SkillsNextToOtherScripts(unittest.TestCase):
+    JD = 'Data analyst. Requirements: Python, SQL and Tableau reports.'
+
+    def test_skills_with_no_spaces_around_them_are_found(self):
+        for cv in ('熟练使用Python和SQL，能用Tableau制作报表', 'PythonとSQLを使用。Tableauでレポート作成',
+                   'Ｐｙｔｈｏｎ、ＳＱＬ、Ｔａｂｌｅａｕ', 'Python을 사용하고 SQL과 Tableau를'):
+            with self.subTest(cv=cv):
+                self.assertEqual(score(cv, self.JD)['overall_score'], 100)
+
+    def test_short_and_punctuated_names(self):
+        result = score('熟悉Go语言、R语言和C++开发，用.NET和Node.js', 'Requirements: Go, R, C++, .NET, Node.js')
+        self.assertEqual(terms(result, 'missing_keywords'), set())
+
+    def test_a_longer_word_still_does_not_count(self):
+        self.assertNotIn('java', engine.extract_keywords_from_text('熟练使用JavaScript开发')['technical_skills'])
+
+    def test_the_job_ad_is_read_the_same_way(self):
+        jd = '要求：熟悉Python和SQL，会用Tableau或Power BI。'
+        result = score('Python, SQL', jd)
+        self.assertEqual(terms(result, 'matched_keywords'), {'python', 'sql'})
+        self.assertEqual(terms(result, 'missing_keywords'), {'tableau', 'power bi'})
+        view = engine.locate_job_terms(jd, result)
+        self.assertEqual(''.join(part['text'] for part in view), jd)
+        self.assertEqual([part['text'] for part in view if 'keyword' in part], ['Python', 'SQL', 'Tableau', 'Power BI'])
+        # The advice quotes the ad as it was written.
+        self.assertIn('熟悉Python和SQL', engine.analyze_requirements('Python, SQL', jd, result)[0]['reason'])
+
+    def test_a_full_stop_with_no_space_ends_the_sentence(self):
+        jd = '要求Python。Jenkins is not required。必须会SQL。'
+        self.assertEqual(engine.extract_keywords_from_text(jd, strict=True)['technical_skills'], {'python', 'sql'})
+        advice = engine.analyze_requirements('Java', jd, score('Java', jd))
+        self.assertEqual({item['reason'] for item in advice}, {'Job description: “要求Python”', 'Job description: “必须会SQL”'})
+
+    def test_length_is_estimated_without_spaces(self):
+        cv = '负责数据分析和报表制作。' * 100  # 1,100 characters, about 550 words
+        self.assertEqual(engine.count_words(cv), 550)
+        issues = {item['message'] for item in engine.analyze_ats_formatting(cv)['issues']}
+        self.assertNotIn('Your CV seems very short', issues)
+        length = next(item for item in engine.calculate_recruiter_tips_score(cv)['checklist'] if item['label'] == 'CV length')
+        self.assertTrue(length['passed'])
+
+    def test_a_short_chinese_cv_is_still_short(self):
+        self.assertLess(engine.count_words('熟练使用Python和SQL'), 10)
+
+    def test_other_text_counts_as_before(self):
+        for text in ('', 'Built Python - APIs • SQL', 'José Ọlúṣọlá\nПривет мир', 'Python을 사용'):
+            with self.subTest(text=text):
+                self.assertEqual(engine.count_words(text), len(text.split()))
+
+
+class SkillsSplitOverTwoLines(unittest.TestCase):
+    def found(self, text):
+        keywords = engine.extract_keywords_from_text(text)
+        return set().union(*(keywords[category] for category in SKILLS))
+
+    def test_a_wrapped_skill_counts(self):
+        for text, term in (('Built machine\nlearning models', 'machine learning'),
+                           ('Built machine \r\nlearning models', 'machine learning'),
+                           ('Machine\nLearning', 'machine learning'),
+                           ('Python, SQL, Machine\nLearning, Docker', 'machine learning'),
+                           ('prepared monthly management\naccounts', 'management accounts'),
+                           ('Wrote infrastructure\nas code', 'infrastructure as code'),
+                           ('Ran services on Google\nCloud', 'gcp'),
+                           ('Education\nBSc Computer\nScience, Example University', 'computer science'),
+                           ('使用machine\nlearning技术', 'machine learning')):
+            with self.subTest(text=text):
+                self.assertIn(term, self.found(text))
+
+    def test_neighbouring_list_items_do_not_make_a_skill(self):
+        for text, term in (('Time Management\nAccounts Payable', 'management accounts'),
+                           ('Team Management\nAccounts', 'management accounts'),
+                           ('Azure, AWS\nCertified Scrum Master', 'aws certified'),
+                           ('Cleaned sales data\nEntry to the role came later', 'data entry'),
+                           ('Taught Key Stage\n1. Planned lessons', 'key stage 1'),
+                           ('Built a machine\n\nlearning from others', 'machine learning'),
+                           ('- machine\n- learning', 'machine learning')):
+            with self.subTest(text=text):
+                self.assertNotIn(term, self.found(text))
+
+    def test_a_denied_skill_stays_denied(self):
+        self.assertNotIn('machine learning', self.found('No experience with machine\nlearning.'))
+
+    def test_the_job_ad_is_read_the_same_way(self):
+        jd = 'We need machine\r\nlearning, SQL, Python and deep \r\nlearning.'
+        result = score('SQL. Machine learning.', jd)
+        self.assertEqual(terms(result, 'missing_keywords'), {'python', 'deep learning'})
+        view = engine.locate_job_terms(jd, result)
+        self.assertEqual(''.join(part['text'] for part in view), jd)
+        self.assertEqual([part['text'] for part in view if 'keyword' in part],
+                         ['machine\r\nlearning', 'SQL', 'Python', 'deep \r\nlearning'])
+        advice = {item['keyword'] for item in engine.analyze_requirements('SQL. Machine learning.', jd, result)}
+        self.assertEqual(advice, {'python', 'deep learning'})
+
+
+class AlwaysTrue(unittest.TestCase):
+    PIECES = ('machine', 'learning', 'Management', 'Accounts', 'AWS', 'Certified', 'SQL', 'Go', 'R', 'PhD', "Master's",
+              'degree', 'BSc', 'or', 'not required', '和', 'を使用', 'ＳＱＬ', '。', '，', '\n', '\r\n', ' \n ', '\n\n', ' ', ', ', '. ', 'İ', '🚀')
+
+    def test_the_job_view_and_lists_hold_for_messy_text(self):
+        rng = random.Random(207)
+        for _ in range(250):
+            cv, jd = (''.join(rng.choice(self.PIECES) + rng.choice((' ', '')) for _ in range(25)) for _ in range(2))
+            with self.subTest(cv=cv, jd=jd):
+                shown, reading, _ = engine._as_read(jd)
+                self.assertEqual(len(shown), len(reading))
+                result = score(cv, jd)
+                view = engine.locate_job_terms(jd, result)
+                self.assertEqual(''.join(part['text'] for part in view), jd)
+                marked = {mark['keyword'] for part in view for mark in [part, *part.get('parts', [])] if 'keyword' in mark}
+                self.assertEqual(marked, terms(result, 'matched_keywords') | terms(result, 'missing_keywords'))
+                engine.explain_match(cv, jd, result)
+                engine.analyze_requirements(cv, jd, result)
+                for category in SKILLS:
+                    self.assertLessEqual(result['category_scores'][category]['matched'],
+                                         result['category_scores'][category]['total'])
+
+
+if __name__ == '__main__':
+    unittest.main()
