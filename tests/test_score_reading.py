@@ -111,6 +111,20 @@ class SkillsNextToOtherScripts(unittest.TestCase):
         self.assert_python(self.lines(('{}',), ('実務未経験', 'は使えません', 'の知識はありません', 'の実務経験なし', '：なし')), False)
         self.assert_python(self.lines(('{}',), ('미경험', '실무 경험 없음', ': 없음', '경험이 없습니다', '못함')), False)
 
+    def test_a_denial_covers_only_its_own_skill(self):
+        for cv, held in (('Python，SQL Server，Java不会', {'python', 'sql', 'sql server'}), ('Python，Java没用过', {'python'}), ('Python, Java 경험 없음', {'python'}),
+                         ('从没用过Python', set()), ('不会Java，Python开发', {'python'}), ('无Python经验但参加过培训', set()),
+                         ('Python経験なし（研修受講中）', set()), ('Python 경험 없음 교육 수강 예정', set()), ('Java経験なし、サポート業務', set()),
+                         ('其他技能：没有 Java', set()), ('编程语言：无 Python', set())):
+            with self.subTest(cv=cv):
+                self.assertEqual(engine.extract_keywords_from_text(cv)['technical_skills'], held)
+        for jd, held in (('没有学历要求 Java经验不要', set()), ('无年龄限制 Java经验不是必须', set()), ('没有Java，Python经验不要', {'java', 'python'}),
+                         ('Python経験必須ではありますが、研修もあります', {'python'}), ('Python経験は必須ではありません', set()), ('不要求Java，Python开发', {'python'}),
+                         ('无Python经验可', set()), ('没有Python经验可以申请', set()), ('没有Python经验也没有关系', set()), ('Python経験なし可', set()),
+                         ('Python経験がない方も歓迎', set()), ('Python 경험이 없으셔도 됩니다', set()), ('Python 경험이 없는 분도 지원 가능', set())):
+            with self.subTest(jd=jd):
+                self.assertEqual(engine.extract_keywords_from_text(jd, strict=True)['technical_skills'], held)
+
     def test_a_skill_the_ad_does_not_need(self):
         for jd in ('要求：熟悉Python和SQL，无需Java经验', '熟悉Python和SQL，不要求Java', '熟悉Python和SQL，不需要会Java', 'PythonとSQL。Java不要',
                    'Python、SQL。Java经验不是必须'):

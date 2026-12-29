@@ -909,31 +909,33 @@ _LATIN_COMMA_LIST = _LATIN_ITEM + r"(?:(?:" + _AND + r"|[ ]?[,，][ ]?)" + _LATI
 _CLAUSE_END = r"(?=[ ]*(?:$|[。．，、,;；)）/|\r\n]))"
 _LIST_END = r"(?=[ ]*(?:$|[。；;\r\n]))"
 _KNOWLEDGE = (r"(?:经验|經驗|経験|经历|經歷|能力|知识|知識|基础|基礎|技能|背景|认证|認證|证书|證書|スキル|資格|경험|경력|지식)")
-_ABOUT_IT = (r"(?=[ ]?(?:(?:等|的|之|方面|相关|相關|関連|実務|業務|实际|實際|开发|開發|開発|编程|編程|语言|語言|项目|項目|工作|使用){0,3}"
-             + _KNOWLEDGE + r"|(?:开发|開發|编程|編程|语言|語言)" + _CLAUSE_END + r"))")
+_EXPERIENCE_OF_IT = (r"(?=[ ]?(?:等|的|之|方面|相关|相關|関連|実務|業務|实际|實際|开发|開發|開発|编程|編程|语言|語言|项目|項目|工作|使用){0,3}"
+                     + _KNOWLEDGE + r")")
+_ABOUT_IT = r"(?:" + _EXPERIENCE_OF_IT + r"|(?=[ ]?(?:开发|開發|编程|編程|语言|語言)" + _CLAUSE_END + r"))"
 _BEYOND = r"(?![^。；;，,\r\n]{0,8}(?:以外|之外))"
 _CANNOT = r"(?:不太会|不太會|不太熟悉|不会|不會|不懂|不熟悉|不了解|不擅长|不擅長|未掌握)"
-_HAVE_NOT = (r"(?:从未|從未|没有|沒有|没|沒|未曾|未|无|無|缺乏)(?:掌握|熟悉|具备|具備|会|會|有)?(?:使用|接触|接觸|学习|學習|用|学|學|做)?[过過]?"
+_HAVE_NOT = (r"(?:从未|從未|从没(?!有)|從沒(?!有)|没有|沒有|没|沒|未曾|未|无|無|缺乏)(?:掌握|熟悉|具备|具備|会|會|有)?(?:使用|接触|接觸|学习|學習|用|学|學|做)?[过過]?"
              r"(?:任何|什么|什麼|实际|實際|相关|相關)?")
 _NONE = r"(?:没有|沒有|无|無|なし|無し|未経験|経験なし|없음)"
 
 
 def _denied(words):
     """`words` ("没有"), then the skills they are about."""
-    return (words + r"[ ]?(?:" + _LATIN_COMMA_LIST + r"(?:" + _ABOUT_IT + r"|" + _LIST_END + r")|"
+    return (words + r"[ ]?(?:" + _LATIN_COMMA_LIST + r"(?:" + _EXPERIENCE_OF_IT + r"|" + _LIST_END + r")|"
             + _LATIN_LIST + r"(?:" + _ABOUT_IT + r"|" + _CLAUSE_END + r"))" + _BEYOND)
 
 
 _CV_DENIAL = re.compile(
     _denied(_HAVE_NOT) + r"|" + _denied(_CANNOT) + r"|" + _CANNOT + r"(?:使用|用)?[ ]?" + _LATIN_LIST + _BEYOND +
-    r"|(?:(?<![^\n。；;])" + _LATIN_COMMA_LIST + r"|" + _LATIN_LIST + r")[ ]?(?:"
+    # "Java，Python経験なし", "Pythonを使ったことがない", "Pythonは使えません"
+    r"|(?:(?<![^\n。；;])" + _LATIN_COMMA_LIST + r"|" + _LATIN_LIST + r")[ ]?"
+    r"(?:に関する|[のはをがも])?[ ]?(?:(?:使用した|使用|実務|業務|開発|使った|触った){0,2}(?:経験|知識|スキル|資格|こと)[はがも]?[ ]?"
+    r"(?:ない|なし|無し|無い|無|ありません|有りません|ございません)|(?:実務|業務)?未経験|(?:使えません|使えない|できません|できない|苦手(?:です)?|未使用)" + _CLAUSE_END + r")" +
+    r"|" + _LATIN_LIST + r"[ ]?(?:"
     # "Python经验：无", "Python：なし", "Python: 없음"
     r"(?:(?:的|の)?[ ]?(?:실무[ ]?|実務|開発)?" + _KNOWLEDGE + r"[ ]?[:：]?|[:：])[ ]?" + _NONE + _CLAUSE_END +
     # "Python没有经验", "Python没用过", "Java不会"
     r"|(?:方面|完全|从未|從未)?(?:(?:没有|沒有|没|沒|无|無)(?:经验|經驗|基础|基礎|(?:使用|接触|接觸|学习|學習|用|学|學|做)[过過])|不会|不會|不熟悉|不熟|不懂|不擅长|不擅長)" + _CLAUSE_END +
-    # "Java，Python経験なし", "Pythonを使ったことがない", "Pythonは使えません"
-    r"|(?:に関する|[のはをがも])?[ ]?(?:(?:使用した|使用|実務|業務|開発|使った|触った){0,2}(?:経験|知識|スキル|資格|こと)[はがも]?[ ]?"
-    r"(?:ない|なし|無し|無い|無|ありません|有りません|ございません)|(?:実務|業務)?未経験|(?:使えません|使えない|できません|できない|苦手(?:です)?|未使用)" + _CLAUSE_END + r")"
     # "Python 경험 없음", "Python 못함". "없이", "없던" and "없으면" are "without", "had no" and "if not"
     r"|(?:에[ ]?대한|[은는을를도])?[ ]?(?:(?:관련|실무|개발|사용(?:한|해[ ]?본)?)[ ]?){0,2}(?:(?:경험|경력|지식|적)[은이도]?[ ]?(?:없(?![이던으어])|전무)|미경험|못함|못합니다|모름|모릅니다)"
     r"|(?:[은는을를])?[ ]?사용할[ ]?수[ ]?없습니다)", re.MULTILINE)
@@ -941,26 +943,34 @@ _CV_DENIAL = re.compile(
 # The same words about somebody else, about the past, or taken back.
 _TEACHES = re.compile("培训|培訓|指导|指導|辅导|輔導|帮助|幫助|协助|協助|教授|授课|授課|讲解|講解|带领|帶領|带教|培养|培養|育成|研修|"
                       "を教育|教育を|教育した|教育担当|説明|支援|サポート|向け|교육|지도|지원|멘토|설명|가르")
-_KEEPS_BEFORE = re.compile("(?:从|從|并非|並非|不是|不能|不可|不得|绝非|(?<![因以认認])[为為]|[向给給对對帮幫教带帶让讓与與])[ ]?$|"
+_SOMEBODY = re.compile(r"[ ]?(?:方面|相关|相關|开发|開發|编程|編程|项目|項目|工作|使用){0,3}" + _KNOWLEDGE + r"?[ ]?"
+                       "(?:的(?!应届|應屆)|者|学员|學員|学生|同事|客户|团队|な|の|는|新人|メンバー|社員|顧客|部下|학생|고객|팀원)")
+_KEEPS_BEFORE = re.compile("(?:并非|並非|不是|不能|不可|不得|绝非)[ ]?$|"
                            "最初|起初|原本|当初|當初|当时|當時|以前|처음")
+_FROM_NONE = (re.compile("[从從][ ]?$"), re.compile("[^。；;]{0,6}(?:到|开始|開始|起步|成长|成長)"))
 _KEEPS_AFTER = re.compile("[ ]?(?:から|[时時]|之前|以前|前)")
 _NONE_THEN_SPACE = re.compile("(?:没有|沒有|无|無)[ ]")
-_CLAUSE_START = re.compile(r"[^。；;，,\r\n]*$")
-_CLAUSE = re.compile(r"[^。；;，,\r\n]*")
+_FOR_SOMEBODY = re.compile("(?:(?<![因以])[为為]|[向给給对對帮幫教带帶让讓与與])[ ]?$")
+_SKILL_LABEL = re.compile("(?:技能|语言|語言|技术|技術|工具|软件|スキル|言語|기술|언어)[^:：]{0,6}[:：][ ]?$")
+_CLAUSE_START = re.compile(r"[^。；;，,、()（）\r\n]*$")
+_CLAUSE = re.compile(r"(?:(?!但)[^。；;，,、()（）\r\n])*")
 
 
 def _cv_denies(text, start, end):
     """Whether text[start:end], a denial, says the CV's owner lacks the skill."""
     before = _CLAUSE_START.search(text[max(0, start - 60):start]).group(0)
     after = _CLAUSE.match(text, end, end + 60).group(0)
-    if _TEACHES.search(before) or _TEACHES.search(after) or _KEEPS_BEFORE.search(before) or _KEEPS_AFTER.match(after):
+    if _KEEPS_BEFORE.search(before) or _KEEPS_AFTER.match(after) or _FROM_NONE[0].search(before) and _FROM_NONE[1].match(after):
+        return False
+    # "为没有Python经验的同事提供培训", not "无Python经验但参加过培训".
+    if _SOMEBODY.match(after) and (_FOR_SOMEBODY.search(before) or _TEACHES.search(before + after)):
         return False
     # "离职原因：无 Python, SQL": "none" answers what stands before it.
-    return not (re.search(r"[:：][ ]?$", before) and _NONE_THEN_SPACE.match(text, start) and not re.match(_ABOUT_IT, after))
+    return not (re.search(r"[:：][ ]?$", before) and not _SKILL_LABEL.search(before) and _NONE_THEN_SPACE.match(text, start) and not re.match(_ABOUT_IT, after))
 
 
 _NOT_NEEDED = r"(?:无需|無需|无须|無須|不需要|不需|不必|不要求|不用)(?:掌握|熟悉|具备|具備|会|會|有|使用|任何|相关|相關){0,2}"
-_FINE_TOO = r"(?:的|者|的人|的同学)?[ ]?[也亦](?:可(?!能)|行|没关系|沒關係|没问题|欢迎|歡迎|能)"
+_FINE_TOO = r"(?:的|者|的人|的同学)?[ ]?(?:[也亦](?:可(?!能)|行|没关系|没有关系|沒關係|没问题|不要紧|无妨|欢迎|歡迎|能)|(?:均可|可(?!能|以)|可以(?:申请|申請|投递|应聘|报名)))"
 _WELCOME = r"(?:可(?!能)|OK|ＯＫ|大丈夫|応募可|歓迎(?!し|いたし|致し))"
 _AD_WAIVER = re.compile(
     # "无需Java经验", "不要求Java"
@@ -969,18 +979,18 @@ _AD_WAIVER = re.compile(
     r"|(?:" + _HAVE_NOT + r"|" + _CANNOT + r")[ ]?" + _LATIN_LIST + r"[ ]?(?:(?:的|相关|相關|开发|開發)?" + _KNOWLEDGE + r")?" + _FINE_TOO +
     r"|" + _LATIN_LIST + r"[ ]?(?:"
     # "Java经验不是必须", "Java不要", "Java経験不問"
-    r"(?:的|の)?(?:実務|業務|開発|相关|相關)?" + _KNOWLEDGE + r"?[はがも]?[ ]?(?:不要(?=[ ]*(?:$|[。，、,;；)）\r\n\u3040-\u30ff]))|不問|(?:不是|并非|並非|非)必[需须須]|必須では)"
+    r"(?:的|の)?(?:実務|業務|開発|相关|相關)?" + _KNOWLEDGE + r"?[はがも]?[ ]?(?:不要(?=[ ]*(?:$|[。，、,;；)）\r\n\u3040-\u30ff]))|不問|(?:不是|并非|並非|非)必[需须須]|必須では(?:な|ありません|ございません))"
     # "Java未経験可", "Java経験がなくても可"
     r"|(?:の)?(?:実務|業務)?未経験(?:者|の方)?[はもで]{0,2}[ ]?" + _WELCOME +
-    r"|(?:の)?(?:使用|実務|業務|開発)?(?:経験|知識|スキル)?[はがも]?(?:なくても|なしでも)"
+    r"|(?:の)?(?:使用|実務|業務|開発)?(?:経験|知識|スキル)?[はがも]?(?:なくても|なしでも|(?:なし|無し)[ ]?" + _WELCOME + r"|(?:ない|無い)(?:方|人)で?も[ ]?(?:" + _WELCOME + r"|応募でき(?!ま(?:せ|す?か))))"
     # "Java 경험 없어도 가능", "Java 경험 무관"
-    r"|[ ]?(?:관련[ ]?|실무[ ]?)?(?:경험|경력|지식)?[은이]?[ ]?(?:없어도|무관|불필요|필수[ ]?(?:는[ ]?)?아님))", re.MULTILINE)
-_TURNED_AWAY = re.compile(r"(?:没有|沒有|没|沒|无|無|缺乏|不会|不會|不懂)[^。；;，,\r\n]{0,12}$")
+    r"|[ ]?(?:관련[ ]?|실무[ ]?)?(?:경험|경력|지식)?[은이]?[ ]?(?:없어도|없으셔도|없는[ ]?(?:분|지원자|사람)들?도|무관|불필요|필수[ ]?(?:는[ ]?)?아님))", re.MULTILINE)
+_TURNED_AWAY = re.compile(r"(?:" + _HAVE_NOT + r"|" + _CANNOT + r")[ ]?(?:" + _LATIN_ITEM + r"[ ]?[,，、][ ]?){0,12}$")
 
 
 def _ad_waives(text, start, end):
     # "没有Java经验不要" turns people away; the waiver "Java经验不要" is inside it.
-    return re.match(_HAVE_NOT + "|" + _CANNOT, text[start:end]) or not _TURNED_AWAY.search(text[max(0, start - 20):start])
+    return re.match(_HAVE_NOT + "|" + _CANNOT, text[start:end]) or not _TURNED_AWAY.search(text[max(0, start - 60):start])
 
 
 def _fold_scripts(text, ad=False):
