@@ -1358,7 +1358,11 @@ Nice to Have
         const comparison = document.getElementById('rescanComparison');
         // The example is not compared; a rescan's baseline waits for the visitor's own scan.
         const baseline = showingExample ? null : comparisonBaseline;
-        if (baseline) comparisonBaseline = null; // for one report, so a later scan is not compared with an older one
+        if (baseline) {
+            // For one report, so a later scan is not compared with an older one, nor is one promised.
+            comparisonBaseline = null;
+            document.getElementById('rescanHint').hidden = true;
+        }
         comparison.hidden = !baseline;
         document.getElementById('sharePrompt').hidden = true;
         if (baseline) {

@@ -1009,6 +1009,8 @@ test.describe('Copy report and rescan', () => {
     await page.locator('#scanBtn').click();
     await expect(page.locator('#rescanComparison')).toBeVisible();
     await expect(page.locator('#rescanComparison')).toContainText('Keyword coverage decreased by');
+    // The note promising a comparison goes with it: the next scan has none until Rescan is pressed.
+    await expect(page.locator('#rescanHint')).toBeHidden();
     await expect(page.locator('#historyList .history-entry')).toHaveCount(2);
     await checkPage(page, 'rescan comparison');
     await page.locator('#clearHistoryBtn').click();
