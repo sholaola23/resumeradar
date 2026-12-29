@@ -1,6 +1,7 @@
 """/api/scan and the cover letter reject oversized text before doing any work."""
 import io
 import os
+import re
 import unittest
 from unittest.mock import patch
 
@@ -109,6 +110,57 @@ class CoverLetterInputLimitTests(unittest.TestCase):
         resp, write, _, _ = self._post(cv, jd)
         self.assertEqual(resp.status_code, 200, resp.get_data(as_text=True)[:300])
         write.assert_called_once_with(cv, jd)
+
+
+class LineBreakTests(unittest.TestCase):
+    """Browsers send a line break in a form as two characters. Every limit
+    counts it as one, so text that is within the limit we quote is accepted."""
+
+    JOB, CV_TEXT = product.MAX_JOB_DESCRIPTION_CHARS, product.MAX_RESUME_CHARS
+    # (route, sent as JSON, field, its limit)
+    FIELDS = [
+        ('/api/scan', False, 'job_description', JOB),
+        ('/api/scan', False, 'resume_text', CV_TEXT),
+        ('/api/generate/cover-letter', True, 'job_description', JOB),
+        ('/api/generate/cover-letter', True, 'resume_text', CV_TEXT),
+        ('/api/clinic/scan', False, 'job_description', JOB),
+        ('/api/clinic/scan', False, 'resume_text', CV_TEXT),
+        ('/api/clinic/rewrite', True, 'job_description', JOB),
+        ('/api/clinic/rewrite', True, 'resume_text', CV_TEXT),
+        ('/api/tools/enhance-bullet', True, 'bullet_text', 500),
+    ]
+
+    @staticmethod
+    def _text(length):
+        """Words over many lines: length characters, counting each break once."""
+        line = 'words about work and skills\n'
+        return (line * (length // len(line) + 1))[:length - 1].replace('\n', '\r\n') + 'x'
+
+    def _refused(self, route, as_json, field, length):
+        data = {'job_description': JD, 'resume_text': CV, field: self._text(length)}
+        # Past the length checks, each route is stopped before any real work.
+        with patch.dict(os.environ, {'CV_BUILDER_ENABLED': 'true'}), \
+                patch.object(product.limiter, 'enabled', False), \
+                patch.object(product.clinic, 'is_open', return_value=True), \
+                patch.object(product, '_clinic_device', return_value='device'), \
+                patch.object(product.clinic, 'take', return_value=None), \
+                patch.object(product.ai_ratelimit, 'check_and_increment', return_value=None), \
+                patch.object(product, 'extract_keywords_from_text', side_effect=RuntimeError):
+            resp = product.app.test_client().post(route, **({'json': data} if as_json else {'data': data}))
+        self.assertIn(resp.status_code, (400, 429, 500))
+        return resp.status_code == 400
+
+    def test_a_line_break_counts_once_in_every_limited_field(self):
+        for route, as_json, field, limit in self.FIELDS:
+            with self.subTest(route=route, field=field):
+                self.assertFalse(self._refused(route, as_json, field, limit))
+                self.assertTrue(self._refused(route, as_json, field, limit + 1))
+
+    def test_every_length_limit_uses_the_same_count(self):
+        # An email address is one line, so it is left out.
+        with open(product.__file__, encoding='utf-8') as fh:
+            direct = re.findall(r'len\((?!email\))[^()]*\) *> *(?:MAX_\w+_CHARS|\d{3,})', fh.read())
+        self.assertEqual(direct, [], 'Use _too_long(), and add the field to FIELDS above.')
 
 
 if __name__ == '__main__':

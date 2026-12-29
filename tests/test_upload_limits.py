@@ -569,8 +569,7 @@ class EveryRouteTests(unittest.TestCase):
             for path in ('/api/generate/cover-letter', '/api/clinic/rewrite'):
                 with self.subTest(path=path):
                     reply = product.app.test_client().post(path, json=sent)
-                    self.assertEqual(reply.status_code, 400)
-                    self.assertIn('job', reply.get_json()['error'])
+                    self.assertEqual((reply.status_code, reply.get_json()), (413, {'error': product.TOO_MUCH_TEXT_MESSAGE}))
 
     def test_a_form_may_only_have_so_many_fields(self):
         for fields, allowed in ((900, True), (1100, False)):

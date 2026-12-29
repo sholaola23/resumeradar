@@ -7,7 +7,7 @@
     <meta name="referrer" content="no-referrer">
     <title>CV clinic | ResumeRadar</title>
     <link rel="icon" href="/static/favicon.ico" sizes="any">
-    <link rel="stylesheet" href="/static/css/clinic.css?v=2">
+    <link rel="stylesheet" href="/static/css/clinic.css?v=3">
 </head>
 <body>
 <header class="top">
@@ -48,7 +48,8 @@
             <p class="hint" id="cvHint">Paste the text, or choose a PDF or Word file instead.</p>
             <textarea id="resumeText" rows="6" maxlength="{{ max_cv }}" aria-describedby="cvHint"></textarea>
             <label class="file" for="resumeFile">Or choose a file (PDF or DOCX, up to 5 MB)</label>
-            <input id="resumeFile" type="file" accept=".pdf,.docx">
+            <input id="resumeFile" type="file" accept=".pdf,.docx" aria-describedby="fileError">
+            <p class="error" id="fileError" role="alert" hidden></p>
 
             <button type="submit" id="scanBtn" class="primary">Check my CV</button>
             <p class="hint">Up to {{ daily_scans }} checks a day on each device.</p>
@@ -95,6 +96,7 @@
                 <p class="hint">We lay your CV out in sections for this job, using only what your CV says. Up to {{ daily_rewrites }} a day.</p>
                 <button type="button" id="rewriteBtn" class="primary">Make a Canva-ready version</button>
                 <p id="rewriteStatus" role="status" aria-live="polite"></p>
+                <p class="sr-only" id="copyStatus" role="status"></p>
                 <div id="rewrite" hidden></div>
             </div>
             <button type="button" id="againBtn">Check another job</button>
@@ -142,6 +144,6 @@ JOB ADVERT:
     </details>
     <p class="hint foot">The score is a keyword match estimate against this advert, not an employer's score. It can't promise an interview.</p>
 </main>
-<script src="/static/js/clinic.js?v=4"></script>
+<script src="/static/js/clinic.js?v=10"></script>
 </body>
 </html>

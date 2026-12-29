@@ -14,7 +14,6 @@ import hmac as hmac_module
 import secrets
 import threading
 import ipaddress
-from concurrent.futures import ThreadPoolExecutor
 import html as html_module
 import re as re_module
 from datetime import datetime, timezone, timedelta
@@ -32,7 +31,7 @@ from backend.upload_reader import read_upload
 from backend.fix_ranker import rank_fixes
 from backend.transferable_skills import find_bridges
 from backend.keyword_engine import extract_keywords_from_text, calculate_match, analyze_ats_formatting, calculate_recruiter_tips_score, analyze_requirements, locate_job_terms, keyword_display_map, explain_match
-from backend.ai_analyzer import get_ai_suggestions, generate_cover_letter, enhance_bullet_point, generate_resume_summary, generate_clinic_rewrite, FROM_CACHE
+from backend.ai_analyzer import get_ai_suggestions, generate_cover_letter, enhance_bullet_point, generate_resume_summary, generate_clinic_rewrite, BILLED, FROM_CACHE
 from backend.report_generator import generate_pdf_report
 from backend.score_format import whole_percent
 from backend import report_signing
@@ -247,11 +246,12 @@ MAX_TEXT_BODY_LENGTH = 600_000  # any body that is not a file upload
 
 app.config['MAX_CONTENT_LENGTH'] = MAX_CONTENT_LENGTH
 
-# Beehiiv async subscription pool — bounded to prevent thread explosion under spike load.
-# Each Gunicorn worker gets its own pool (3 workers × 3 threads = 9 Beehiiv threads total).
-# Semaphore caps pending queue at 50 per worker to prevent unbounded growth.
-_beehiiv_executor = ThreadPoolExecutor(max_workers=3, thread_name_prefix='beehiiv')
-_beehiiv_semaphore = threading.Semaphore(50)
+# The visitor waits for Beehiiv's answer, so the page can say what really
+# happened (#159). Only one per Gunicorn worker waits on Beehiiv at a time, so a
+# slow Beehiiv holds one of its 4 to 6 threads, and another for a moment.
+_beehiiv_slots = threading.BoundedSemaphore(1)
+_BEEHIIV_SLOT_WAIT = 1  # seconds for the place, so people signing up together get in
+_BEEHIIV_TIMEOUT = (2, 4)  # seconds to connect, then to answer
 
 # ============================================================
 # SCAN COUNTER (Redis-backed, persistent across deploys)
@@ -380,6 +380,15 @@ JOB_DESCRIPTION_TOO_LONG_MESSAGE = f"The job description is too long. Please pas
 RESUME_TEXT_TOO_LONG_MESSAGE = f"Your CV text is too long. Please paste just your CV (up to {MAX_RESUME_CHARS:,} characters)."
 WRONG_FILE_TYPE_MESSAGE = "That file isn't a PDF or DOCX. Please choose one of those or paste your CV text."
 FILE_TOO_SHORT_MESSAGE = "We found almost no text in that file, so we can't score it. Please paste your CV text instead."
+FILE_TOO_LARGE_MESSAGE = "Your CV is too large. Please choose a file under 5MB or paste your CV text."
+TOO_MUCH_TEXT_MESSAGE = (f"That is too much text. Please paste just your CV (up to {MAX_RESUME_CHARS:,} characters) "
+                         f"and the job advert (up to {MAX_JOB_DESCRIPTION_CHARS:,} characters).")
+
+
+def _too_long(text, limit):
+    """Is text over a limit we quote to visitors? Browsers send each line break
+    in a form as two characters (\\r\\n), and nobody counts it as two."""
+    return len(text) - text.count('\r\n') > limit
 
 
 def allowed_file(filename):
@@ -456,6 +465,16 @@ def _cv_builder_disabled():
             or (path.startswith('/static/')
                 and posixpath.basename(posixpath.normpath(path)) in ('builder.js', 'builder.css'))):
         abort(404)
+
+
+@app.before_request
+def _refuse_too_large():
+    """Refuse an over-limit request before any route runs. Flask only notices
+    when a route first reads the body, where the route's own `except Exception`
+    can turn the refusal into "Something went wrong"."""
+    if (request.content_length or 0) > request.max_content_length:
+        abort(413)
+
 
 @app.context_processor
 def _site_copy():
@@ -715,14 +734,14 @@ def scan_resume():
         if len(job_description.split()) < 10:
             return jsonify({"error": "The job description seems too short. Please paste the full job description."}), 400
 
-        if len(job_description) > MAX_JOB_DESCRIPTION_CHARS:
+        if _too_long(job_description, MAX_JOB_DESCRIPTION_CHARS):
             return jsonify({"error": JOB_DESCRIPTION_TOO_LONG_MESSAGE}), 400
 
         # 2. Get the resume (file upload or pasted text)
         resume_text = request.form.get('resume_text', '').strip()
         resume_file = request.files.get('resume_file')
 
-        if not (resume_file and resume_file.filename) and len(resume_text) > MAX_RESUME_CHARS:
+        if not (resume_file and resume_file.filename) and _too_long(resume_text, MAX_RESUME_CHARS):
             return jsonify({"error": RESUME_TEXT_TOO_LONG_MESSAGE}), 400
 
         # 3. Parse the resume
@@ -744,7 +763,7 @@ def scan_resume():
 
         # A file passes the 5MB and page limits but can still hold far more
         # text than a CV (for example 50 dense pages), so check what came out.
-        if len(extracted_resume_text) > MAX_RESUME_CHARS:
+        if _too_long(extracted_resume_text, MAX_RESUME_CHARS):
             return jsonify({"error": f"That file holds more text than a CV usually does (over {MAX_RESUME_CHARS:,} characters). Please upload just your CV.", "bad_file": bool(resume_file)}), 400
 
         # 4. Extract keywords from both resume and job description
@@ -824,6 +843,8 @@ def scan_resume():
 
         return jsonify(response)
 
+    except RequestEntityTooLarge:
+        raise  # too_large() says what the limit is
     except Exception as e:
         print(f"Scan error: {log_safe.describe(e)}")
         return jsonify({"error": "Something went wrong during the analysis. Please try again."}), 500
@@ -833,9 +854,11 @@ def _ai_tool_response(result, use):
     """Reply for a free AI tool. The visitor's daily go (use, from
     ai_ratelimit.check_and_increment, or None for a bundle credit) is given
     back when nothing was spent on it: Claude failed, the daily budget is
-    spent, or the answer came from the 1-hour cache."""
+    spent, or the answer came from the 1-hour cache. An answer that was paid
+    for but could not be used keeps the go."""
     from_cache = result.pop(FROM_CACHE, False)
-    if "error" in result or from_cache:
+    billed = result.pop(BILLED, False)
+    if from_cache or ("error" in result and not billed):
         if use is not None:
             ai_ratelimit.release(use)
     if "error" in result:
@@ -853,9 +876,10 @@ def generate_cover_letter_endpoint():
     Bundle users bypass daily limit but are still subject to burst limiter.
     """
     try:
-        data = request.get_json()
-        if not data:
-            return jsonify({"error": "Invalid request."}), 400
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict) or not all(
+                isinstance(data.get(name) or '', str) for name in ('resume_text', 'job_description', 'bundle_token')):
+            return jsonify({"error": "We couldn't read that request. Please reload the page and try again."}), 400
 
         resume_text = (data.get('resume_text') or '').strip()
         job_description = (data.get('job_description') or '').strip()
@@ -868,10 +892,10 @@ def generate_cover_letter_endpoint():
 
         # Same limits as /api/scan. Checked before the bundle credit and the
         # daily allowance, so a refused request uses up neither.
-        if len(job_description) > MAX_JOB_DESCRIPTION_CHARS:
+        if _too_long(job_description, MAX_JOB_DESCRIPTION_CHARS):
             return jsonify({"error": JOB_DESCRIPTION_TOO_LONG_MESSAGE}), 400
 
-        if len(resume_text) > MAX_RESUME_CHARS:
+        if _too_long(resume_text, MAX_RESUME_CHARS):
             return jsonify({"error": RESUME_TEXT_TOO_LONG_MESSAGE}), 400
 
         # In-handler daily rate limit with bundle override (H6, H7)
@@ -906,8 +930,6 @@ def generate_cover_letter_endpoint():
 
         return _ai_tool_response(generate_cover_letter(resume_text, job_description), use)
 
-    except RequestEntityTooLarge:
-        return jsonify({"error": JOB_DESCRIPTION_TOO_LONG_MESSAGE}), 400
     except Exception as e:
         print(f"Cover letter endpoint error: {log_safe.describe(e)}")
         return jsonify({"error": "Something went wrong. Please try again."}), 500
@@ -931,7 +953,7 @@ def enhance_bullet_endpoint():
         if not bullet_text or len(bullet_text) < 10:
             return jsonify({"error": "Please provide a bullet point (at least 10 characters)."}), 400
 
-        if len(bullet_text) > 500:
+        if _too_long(bullet_text, 500):
             return jsonify({"error": "Bullet point is too long (max 500 characters)."}), 400
 
         # In-handler daily cap, keyed on the real visitor (_client_ip).
@@ -1285,6 +1307,9 @@ def email_report():
             if not summary:
                 summary = 'Your ATS scan report is ready.'
         summary = html_escape(summary)
+        partial_note = html_escape(str(ai.get('partial_note') or ''))
+        if partial_note:
+            partial_note = f'<p style="margin: 0 0 24px; color: #46505A;">{partial_note}</p>'
         # Only claim AI advice when the report really has it: on a no-AI day
         # the PDF holds rule-based text only.
         report_contents = ('keyword breakdowns, AI suggestions, and ATS formatting checks'
@@ -1304,6 +1329,7 @@ def email_report():
             <h1 style="margin: 24px 0 8px; font-family: Georgia, serif; font-size: 24px; font-weight: 400; line-height: 1.3;">Your job-description match estimate</h1>
             <p style="margin: 0 0 8px; font-family: Georgia, serif; font-size: 52px; line-height: 1.1; color: {score_colour};">{score_label}</p>
             <p style="margin: 0 0 24px;">{summary}</p>
+            {partial_note}
 
             <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin: 0 0 24px; background: #F4F6F5; border-radius: 8px;">
                 <tr>
@@ -1407,6 +1433,63 @@ def confirm_email():
     return render_template('confirm_email.html', state='done')
 
 
+SIGN_UP_FAILED_MESSAGE = "Your sign-up did not go through. Please try again in a few minutes."
+SIGN_UP_ERRORS = {
+    'refused': ("Your sign-up did not go through. Check your email address and try again.", 400),
+    'failed': (SIGN_UP_FAILED_MESSAGE, 503),
+    # No clear answer: Beehiiv may or may not have added the address.
+    'unsure': ("We could not confirm your sign-up. Please try again in a few minutes.", 503),
+}
+
+
+def _beehiiv_sign_up(email, first_name, utm_source, api_key, pub_id):
+    """Ask Beehiiv to add the address and say what it answered.
+
+    'received': Beehiiv took the sign-up. Anything else is a key of
+    SIGN_UP_ERRORS. An address already on the list ('active') must get the same
+    answer as a new one ('validating' or 'pending'), or anyone could type an
+    address and find out whether it is on the list.
+    """
+    import requests as http_requests
+    try:
+        resp = http_requests.post(
+            f'https://api.beehiiv.com/v2/publications/{pub_id}/subscriptions',
+            headers={
+                'Authorization': f'Bearer {api_key}',
+                'Content-Type': 'application/json',
+            },
+            json={
+                'email': email,
+                'reactivate_existing': True,
+                'send_welcome_email': True,
+                'utm_source': utm_source,
+                'automation_ids': ['b229d598-5e0b-45fc-a034-7b11a12f9588'],
+                'custom_fields': [
+                    {'name': 'source_product', 'value': 'resumeradar'},
+                    {'name': 'first_name', 'value': first_name},
+                ],
+            },
+            timeout=_BEEHIIV_TIMEOUT,
+        )
+        if resp.status_code not in (200, 201):
+            print(f"Beehiiv API error: status {resp.status_code}")
+            if resp.status_code in (400, 422):
+                return 'refused'
+            return 'failed' if resp.status_code < 500 else 'unsure'
+        status = resp.json()['data']['status']
+    except Exception as exc:
+        print(f"Beehiiv error: {log_safe.describe(exc)}")
+        return 'unsure'
+    # A status not listed here is never called a success.
+    return {
+        'active': 'received',
+        'validating': 'received',
+        'pending': 'received',
+        'invalid': 'refused',
+        'inactive': 'refused',
+    }.get(status, 'unsure')
+
+
 @app.route('/api/subscribe', methods=['POST'])
 @limiter.limit("30 per hour")
 def subscribe_newsletter():
@@ -1414,10 +1497,11 @@ def subscribe_newsletter():
     Subscribe a user to the Beehiiv newsletter.
 
     Accepts:
-        JSON body with 'email'.
+        JSON body with 'email' and 'first_name'.
 
     Returns:
-        JSON success/error response.
+        {"success": true} once Beehiiv has taken the sign-up, otherwise
+        {"error": ...} with a 4xx or 5xx.
     """
     try:
         data = request.get_json()
@@ -1438,54 +1522,21 @@ def subscribe_newsletter():
         pub_id = os.getenv('BEEHIIV_PUBLICATION_ID')
 
         if not beehiiv_key or not pub_id:
-            return jsonify({"error": "Newsletter service is not configured."}), 503
+            return jsonify({"error": SIGN_UP_FAILED_MESSAGE}), 503
 
-        # Fire-and-forget: submit Beehiiv call to bounded thread pool.
-        # Semaphore prevents unbounded queue growth under spike traffic.
-        def _beehiiv_task():
-            try:
-                import requests as http_requests
-                subscription_data = {
-                    'email': email,
-                    'reactivate_existing': True,
-                    'send_welcome_email': True,
-                    'utm_source': utm_source,
-                    'automation_ids': ['b229d598-5e0b-45fc-a034-7b11a12f9588'],
-                }
-                subscription_data['custom_fields'] = [
-                    {'name': 'source_product', 'value': 'resumeradar'}
-                ]
-                if first_name:
-                    subscription_data['custom_fields'].append(
-                        {'name': 'first_name', 'value': first_name}
-                    )
-                resp = http_requests.post(
-                    f'https://api.beehiiv.com/v2/publications/{pub_id}/subscriptions',
-                    headers={
-                        'Authorization': f'Bearer {beehiiv_key}',
-                        'Content-Type': 'application/json',
-                    },
-                    json=subscription_data,
-                    timeout=10,
-                )
-                if resp.status_code not in [200, 201]:
-                    print(f"Beehiiv API error: status {resp.status_code}")
-            except Exception as exc:
-                print(f"Beehiiv background error: {log_safe.describe(exc)}")
-            finally:
-                _beehiiv_semaphore.release()
+        if not _beehiiv_slots.acquire(timeout=_BEEHIIV_SLOT_WAIT):
+            return jsonify({"error": SIGN_UP_FAILED_MESSAGE}), 503
+        try:
+            outcome = _beehiiv_sign_up(email, first_name, utm_source, beehiiv_key, pub_id)
+        finally:
+            _beehiiv_slots.release()
 
-        if _beehiiv_semaphore.acquire(blocking=False):
-            try:
-                _beehiiv_executor.submit(_beehiiv_task)
-            except Exception:
-                _beehiiv_semaphore.release()
+        if outcome in SIGN_UP_ERRORS:
+            message, status = SIGN_UP_ERRORS[outcome]
+            return jsonify({"error": message}), status
 
         funnel_metrics.record("subscribe_completed")
-        return jsonify({
-            "success": True,
-            "message": "You're subscribed! Check your inbox."
-        })
+        return jsonify({"success": True})
 
     except Exception as e:
         print(f"Newsletter subscription error: {log_safe.describe(e)}")
@@ -1828,6 +1879,8 @@ def build_generate_from_upload():
             "storage": "client",
         })
 
+    except RequestEntityTooLarge:
+        raise  # too_large() says what the limit is
     except Exception as e:
         print(f"CV Builder upload-generate error: {log_safe.describe(e)}")
         return jsonify({"error": "Something went wrong. Please try again."}), 500
@@ -3721,7 +3774,7 @@ def clinic_scan():
         job_description = request.form.get('job_description', '').strip()
         if not job_description or len(job_description.split()) < 10:
             return _clinic_json({"error": "Please paste the full job advert."}, 400)
-        if len(job_description) > MAX_JOB_DESCRIPTION_CHARS:
+        if _too_long(job_description, MAX_JOB_DESCRIPTION_CHARS):
             return _clinic_json({"error": f"The job advert is too long (up to {MAX_JOB_DESCRIPTION_CHARS:,} characters)."}, 400)
         role = clinic.ROLES.get(request.form.get('role', ''))
 
@@ -3729,14 +3782,14 @@ def clinic_scan():
         resume_file = request.files.get('resume_file')
         if resume_file and resume_file.filename:
             if not allowed_file(resume_file.filename):
-                return _clinic_json({"error": WRONG_FILE_TYPE_MESSAGE}, 400)
+                return _clinic_json({"error": WRONG_FILE_TYPE_MESSAGE, "bad_file": True}, 400)
             if clinic.ai_slots_full():   # don't read a file only to turn it away
                 return _clinic_json({"error": CLINIC_BUSY_MESSAGE, "busy": True}, 503)
             # A whole room uploads at once, and the page queues by itself, so
             # don't hold the public site's threads while waiting.
             parse_result = _parse_upload(resume_file, clinic.reading_visitor(device), wait=1)
         elif resume_text:
-            if len(resume_text) > MAX_RESUME_CHARS:
+            if _too_long(resume_text, MAX_RESUME_CHARS):
                 return _clinic_json({"error": f"Your CV text is too long (up to {MAX_RESUME_CHARS:,} characters)."}, 400)
             parse_result = parse_resume(pasted_text=resume_text)
         else:
@@ -3744,13 +3797,14 @@ def clinic_scan():
         if parse_result.get("status") == 503:   # the page waits and tries again by itself
             return _clinic_json({"error": CLINIC_BUSY_MESSAGE, "busy": True}, 503)
         if parse_result["error"]:
-            return _clinic_json({"error": parse_result["error"]}, parse_result.get("status", 400))
+            return _clinic_json({"error": parse_result["error"], "bad_file": bool(resume_file)}, parse_result.get("status", 400))
         # Contact details are removed before anything else sees the text, but
         # the formatting check (local, rule-based) reads the original, so it
         # doesn't tell people to add details they had.
         cv_text = clinic.remove_identifiers(parse_result["text"])
-        if len(cv_text) > MAX_RESUME_CHARS:
-            return _clinic_json({"error": "That file holds more text than a CV usually does. Please paste just your CV."}, 400)
+        if _too_long(cv_text, MAX_RESUME_CHARS):
+            return _clinic_json({"error": "That file holds more text than a CV usually does. Please paste just your CV.",
+                                 "bad_file": bool(resume_file)}, 400)
 
         use = clinic.take("scan", device)
         if not use:
@@ -3790,10 +3844,12 @@ def clinic_scan():
             "ranked_fixes": ranked_fixes[:6],
             "ai_suggestions": {k: ai.get(k) for k in (
                 "summary", "strengths", "critical_improvements", "keyword_suggestions",
-                "quick_wins", "ai_powered", "api_error")},
+                "quick_wins", "ai_powered", "api_error", "partial_note")},
             # The CV text with identifiers removed, for the Canva-ready step.
             "resume_text": cv_text,
         })
+    except RequestEntityTooLarge:
+        raise  # too_large() says what the limit is
     except Exception as e:
         print(f"Clinic scan error: {log_safe.describe(e)}")
         return _clinic_json({"error": "Something went wrong. Please try again."}, 500)
@@ -3811,9 +3867,9 @@ def clinic_rewrite():
         data = request.get_json(silent=True) or {}
         resume_text = clinic.remove_identifiers(str(data.get('resume_text') or '').strip())
         job_description = str(data.get('job_description') or '').strip()
-        if len(resume_text) < 50 or len(resume_text) > MAX_RESUME_CHARS:
+        if len(resume_text) < 50 or _too_long(resume_text, MAX_RESUME_CHARS):
             return _clinic_json({"error": "Please check your CV first."}, 400)
-        if len(job_description.split()) < 10 or len(job_description) > MAX_JOB_DESCRIPTION_CHARS:
+        if len(job_description.split()) < 10 or _too_long(job_description, MAX_JOB_DESCRIPTION_CHARS):
             return _clinic_json({"error": "Please paste the full job advert."}, 400)
         role = clinic.ROLES.get(str(data.get('role') or ''))
 
@@ -3832,8 +3888,6 @@ def clinic_rewrite():
             # Paid for but unusable: keep the go and count it per IP too.
             return _clinic_json(result, 500)
         return _clinic_json(result)
-    except RequestEntityTooLarge:
-        return _clinic_json({"error": "Please paste the full job advert."}, 400)
     except Exception as e:
         print(f"Clinic rewrite error: {log_safe.describe(e)}")
         return _clinic_json({"error": "Something went wrong. Please try again."}, 500)
@@ -4115,7 +4169,13 @@ def ratelimit_handler(e):
 
 @app.errorhandler(413)
 def too_large(e):
-    return jsonify({"error": "File too large. Maximum size is 5MB."}), 413
+    # Only a multipart form can hold a file. Werkzeug also answers 413 for a
+    # pasted text field over 500 KB in a form under the 5 MB limit. One of
+    # exactly 5 MB is over it: Werkzeug refuses that too.
+    within_limit = request.content_length is not None and request.content_length < MAX_CONTENT_LENGTH
+    if within_limit or request.mimetype != 'multipart/form-data':
+        return jsonify({"error": TOO_MUCH_TEXT_MESSAGE}), 413
+    return jsonify({"error": FILE_TOO_LARGE_MESSAGE}), 413
 
 
 @app.errorhandler(404)

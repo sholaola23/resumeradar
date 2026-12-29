@@ -66,3 +66,14 @@ details summary { cursor: pointer; font-weight: 600; min-height: var(--control);
 .foot { margin-top: var(--space-24); }
 [hidden] { display: none !important; }
 @media (prefers-reduced-motion: no-preference) { button { transition: background 0.15s; } }
+
+/* Read out by screen readers, not shown. */
+.sr-only {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+}

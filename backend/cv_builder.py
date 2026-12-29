@@ -5,13 +5,15 @@ Follows same pattern as ai_analyzer.py.
 """
 
 import os
-import json
 import re
 from difflib import SequenceMatcher
 
+from backend import ai_input
 from backend import ai_budget
 from backend import ai_metrics
-from backend.ai_analyzer import make_client, first_text, NO_THINKING
+from backend import ai_reply
+from backend.ai_analyzer import make_client, NO_THINKING
+from backend.ai_reply import OPTIONAL, REQUIRED
 from backend import log_safe
 
 # Paid CV builder runs on Sonnet 5 ($2/$10 per MTok — upgraded from
@@ -443,6 +445,24 @@ def _assess_extraction_quality(resume_text, result, fallback_counts=None):
 # POLISH CV SECTIONS (form-based flow)
 # ============================================================
 
+_POLISH_SCHEMA = {
+    "summary": REQUIRED,
+    "experience": [{"title": OPTIONAL, "company": OPTIONAL, "start_date": OPTIONAL, "end_date": OPTIONAL,
+                    "bullets": [REQUIRED]}],
+    "education": [{"degree": OPTIONAL, "institution": OPTIONAL, "graduation_date": OPTIONAL, "details": OPTIONAL}],
+    "skills": [REQUIRED],
+    "projects": [{"name": OPTIONAL, "url": OPTIONAL, "technologies": OPTIONAL, "description": OPTIONAL}],
+    "certifications": [{"name": OPTIONAL, "issuer": OPTIONAL, "date": OPTIONAL}],
+    "smart_suggestions": [REQUIRED],
+}
+_EXTRACT_SCHEMA = {
+    **_POLISH_SCHEMA,
+    "personal": {"full_name": OPTIONAL, "email": OPTIONAL, "phone": OPTIONAL, "location": OPTIONAL,
+                 "linkedin": OPTIONAL},
+    "skills": {"matched": [REQUIRED], "missing": [REQUIRED], "additional": [REQUIRED]},
+}
+
+
 def polish_cv_sections(cv_data, tier="standard"):
     """
     Use Claude (MODEL / MODEL_PRO by tier) to polish all CV sections for
@@ -479,21 +499,22 @@ def polish_cv_sections(cv_data, tier="standard"):
         from datetime import datetime
         today = datetime.now().strftime('%B %Y')
 
+        sent = ai_input.PromptText()
         prompt = f"""You are an expert ATS resume writer. Today's date is {today}.
 
 Polish and optimize this CV for ATS systems, tailored to the target job description.
 
 TARGET JOB DESCRIPTION:
-{target_jd[:3000]}
+{sent.job(target_jd, 3000)}
 
 CURRENT CV DATA:
 Name: {personal.get('full_name', '')}
 Summary: {summary}
-Experience: {json.dumps(experience[:5], indent=2)[:3500]}
-Education: {json.dumps(education[:3], indent=2)[:500]}
-Skills: {', '.join(skills[:30])}
-Projects: {json.dumps(projects[:5], indent=2)[:1000]}
-Certifications: {json.dumps(certifications[:5], indent=2)[:500]}
+Experience: {sent.section("experience", experience, 5, 3500)}
+Education: {sent.section("education", education, 3, 500)}
+Skills: {sent.section("skills", skills, 30)}
+Projects: {sent.section("projects", projects, 5, 1000)}
+Certifications: {sent.section("certifications", certifications, 5, 500)}
 
 STRICT RULES — YOU MUST FOLLOW ALL OF THESE:
 1. NEVER add skills the person did not list. Only return the skills they provided. Do not insert generic claims such as leadership, communication, or problem-solving without explicit support in their input.
@@ -579,68 +600,36 @@ CRITICAL: Same number of experience and education entries as input. Do NOT inven
 
         ai_metrics.record_claude_call(TOOL)
 
-        response_text = first_text(message)
-
-        # Parse JSON -- same pattern as ai_analyzer.py
-        try:
-            clean_text = response_text.strip()
-
-            # Strip markdown code blocks
-            if "```json" in clean_text:
-                json_start = clean_text.index("```json") + 7
-                closing = clean_text.find("```", json_start)
-                if closing != -1:
-                    clean_text = clean_text[json_start:closing]
-                else:
-                    clean_text = clean_text[json_start:]
-            elif "```" in clean_text:
-                json_start = clean_text.index("```") + 3
-                closing = clean_text.find("```", json_start)
-                if closing != -1:
-                    clean_text = clean_text[json_start:closing]
-                else:
-                    clean_text = clean_text[json_start:]
-
-            clean_text = clean_text.strip()
-
-            # Repair truncated JSON
-            if clean_text.startswith("{") and not clean_text.endswith("}"):
-                last_quote = clean_text.rfind('"')
-                if last_quote > 0:
-                    last_complete = max(
-                        clean_text.rfind('}'),
-                        clean_text.rfind(']'),
-                        clean_text.rfind('"', 0, last_quote),
-                    )
-                    if last_complete > 0:
-                        clean_text = clean_text[:last_complete + 1]
-
-                clean_text += "]" * max(0, clean_text.count("[") - clean_text.count("]"))
-                clean_text += "}" * max(0, clean_text.count("{") - clean_text.count("}"))
-
-            polished = json.loads(clean_text)
-
-            # Merge polished data back with personal info (AI doesn't touch personal)
-            result = {
-                "personal": personal,
-                "summary": polished.get("summary", summary),
-                "experience": polished.get("experience", experience),
-                "education": polished.get("education", education),
-                "skills": polished.get("skills", skills),
-                "projects": polished.get("projects", projects),
-                "certifications": polished.get("certifications", certifications),
-                "smart_suggestions": polished.get("smart_suggestions", []),
-                # Keep backward compat — frontend checks both fields
-                "suggested_additions": polished.get("suggested_additions", []),
-                "ai_polished": True,
-            }
-            return result
-
-        except (json.JSONDecodeError, ValueError) as parse_error:
+        polished, missing = ai_reply.read_json(message, _POLISH_SCHEMA)
+        if missing:
+            # Log only our own field names: the reply holds CV content.
+            print(f"CV Builder AI reply could not be parsed in full (missing or cut short: {', '.join(missing)})")
+        if not any(polished.values()):
             ai_metrics.record_error(TOOL)
-            # Log only the error type and length: the reply holds CV content.
-            print(f"CV Builder AI reply could not be parsed ({type(parse_error).__name__}, {len(response_text)} chars)")
             return _get_fallback(cv_data)
+
+        def polished_or_original(field, original):
+            """Never drop an entry the person gave us: a section that came
+            back broken or shorter keeps their own wording."""
+            value = polished[field]
+            if field in missing or (isinstance(value, list) and len(value) < len(original or [])):
+                return original
+            return value
+
+        # The AI doesn't touch personal info
+        return {
+            "personal": personal,
+            "summary": polished_or_original("summary", summary),
+            "experience": polished_or_original("experience", experience),
+            "education": polished_or_original("education", education),
+            "skills": polished_or_original("skills", skills),
+            "projects": polished_or_original("projects", projects),
+            "certifications": polished_or_original("certifications", certifications),
+            "smart_suggestions": [*filter(None, [sent.note()]), *(polished["smart_suggestions"] or [])],
+            # Keep backward compat: the frontend checks both fields
+            "suggested_additions": [],
+            "ai_polished": True,
+        }
 
     except Exception as e:
         ai_metrics.record_error(TOOL)
@@ -684,12 +673,13 @@ def extract_and_polish(resume_text, job_description, scan_keywords=None, tier="s
             matched = scan_keywords.get("matched", [])
             missing = scan_keywords.get("missing", [])
             if matched:
-                keyword_context += f"\nKEYWORDS ALREADY IN RESUME: {', '.join(matched[:20])}"
+                keyword_context += f"\nKEYWORDS ALREADY IN RESUME: {', '.join(ai_input.first(matched, 20))}"
             if missing:
-                keyword_context += f"\nKEYWORDS MISSING FROM RESUME (weave these in naturally where truthful): {', '.join(missing[:20])}"
+                keyword_context += f"\nKEYWORDS MISSING FROM RESUME (weave these in naturally where truthful): {', '.join(ai_input.first(missing, 20))}"
 
         # Smart truncation: preserves education/cert sections even in long resumes
-        truncated_resume = _smart_truncate_resume(resume_text)
+        sent = ai_input.PromptText()
+        truncated_resume = sent.cv_without_middle(resume_text, _smart_truncate_resume(resume_text))
 
         prompt = f"""You are an expert ATS resume writer. Today is {today}.
 
@@ -699,7 +689,7 @@ I will give you a raw resume text and a target job description. Your job is to:
 3. Return clean, structured JSON
 
 TARGET JOB DESCRIPTION:
-{job_description[:3000]}
+{sent.job(job_description, 3000)}
 {keyword_context}
 
 IMPORTANT — SECTION HEADING RECOGNITION:
@@ -805,58 +795,28 @@ Respond with ONLY valid JSON:
 
         ai_metrics.record_claude_call(TOOL)
 
-        response_text = first_text(message)
-
-        # Parse JSON — same repair logic as polish_cv_sections
-        try:
-            clean_text = response_text.strip()
-
-            if "```json" in clean_text:
-                json_start = clean_text.index("```json") + 7
-                closing = clean_text.find("```", json_start)
-                clean_text = clean_text[json_start:closing] if closing != -1 else clean_text[json_start:]
-            elif "```" in clean_text:
-                json_start = clean_text.index("```") + 3
-                closing = clean_text.find("```", json_start)
-                clean_text = clean_text[json_start:closing] if closing != -1 else clean_text[json_start:]
-
-            clean_text = clean_text.strip()
-
-            if clean_text.startswith("{") and not clean_text.endswith("}"):
-                last_quote = clean_text.rfind('"')
-                if last_quote > 0:
-                    last_complete = max(
-                        clean_text.rfind('}'),
-                        clean_text.rfind(']'),
-                        clean_text.rfind('"', 0, last_quote),
-                    )
-                    if last_complete > 0:
-                        clean_text = clean_text[:last_complete + 1]
-                clean_text += "]" * max(0, clean_text.count("[") - clean_text.count("]"))
-                clean_text += "}" * max(0, clean_text.count("{") - clean_text.count("}"))
-
-            result = json.loads(clean_text)
-            result["ai_polished"] = True
-
-            if isinstance(result.get("smart_suggestions"), list):
-                result["smart_suggestions"] = _canonicalize_suggestion_terms(
-                    result["smart_suggestions"], job_description
-                )
-
-            # --- Post-extraction safety net ---
-            # 1. Deterministic fallback: merge missing education/certs
-            fallback_counts = _fallback_extract_education_certs(resume_text, result)
-
-            # 2. Quality assessment on merged result with section-level counts
-            warnings = _assess_extraction_quality(resume_text, result, fallback_counts)
-            result["extraction_warnings"] = warnings
-
-            return result
-
-        except (json.JSONDecodeError, ValueError) as parse_error:
+        result, missing = ai_reply.read_json(message, _EXTRACT_SCHEMA)
+        if missing:
+            print(f"CV extract+polish reply could not be parsed in full (missing or cut short: {', '.join(missing)})")
+        if not (result["experience"] or result["summary"]):
             ai_metrics.record_error(TOOL)
-            print(f"CV extract+polish JSON parse error: {log_safe.describe(parse_error)}")
             return {"error": "Failed to parse AI response.", "ai_polished": False}
+        for field, spec in _EXTRACT_SCHEMA.items():
+            if result[field] is None:
+                result[field] = ai_reply.blank(spec)
+        result["ai_polished"] = True
+        result["smart_suggestions"] = [*filter(None, [sent.note()]),
+                                       *_canonicalize_suggestion_terms(result["smart_suggestions"], job_description)]
+
+        # --- Post-extraction safety net ---
+        # 1. Deterministic fallback: merge missing education/certs
+        fallback_counts = _fallback_extract_education_certs(resume_text, result)
+
+        # 2. Quality assessment on merged result with section-level counts
+        warnings = _assess_extraction_quality(resume_text, result, fallback_counts)
+        result["extraction_warnings"] = warnings
+
+        return result
 
     except Exception as e:
         ai_metrics.record_error(TOOL)
