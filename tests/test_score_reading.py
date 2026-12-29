@@ -125,6 +125,29 @@ class SkillsNextToOtherScripts(unittest.TestCase):
             with self.subTest(jd=jd):
                 self.assertEqual(engine.extract_keywords_from_text(jd, strict=True)['technical_skills'], held)
 
+    def test_more_lines_about_others_or_the_past(self):
+        self.assert_python(self.lines(('入社時は{}未経験', '当初は{}経験なし'), ('、現在はリード',)), True)
+        self.assert_python(self.lines(('{}未経験者', '{}経験がないメンバー'), ('を採用し戦力化', 'に導入')), True)
+        self.assert_python(self.lines(('说服没有{}经验', '使不懂{}', '管理无{}经验', '没有{}经验'), ('的管理层上云', '的同事能够自助取数', '的团队')), True)
+        self.assert_python(('Python未経験のチームに導入', 'Python 경험이 없는 팀을 관리'), True)
+
+    def test_more_ads_that_say_a_skill_is_not_needed(self):
+        self.assert_python(self.lines(('没有{}经验', '无{}经验', '不懂{}'), ('没关系', '没有关系', '不要紧', '无妨')), False, strict=True)
+        self.assert_python(self.lines(('{}经验',), ('不限', '没有要求', '无要求')), False, strict=True)
+        self.assert_python(('对Python没有要求', '对Python不做要求', '没有Python要求', 'Python零基础也可'), False, strict=True)
+        self.assert_python(self.lines(('{}経験', '{}の経験'), ('は問いません', 'は必要ありません', 'は必要ない', 'を問わず')), False, strict=True)
+        self.assert_python(('Python未経験の方も歓迎します', 'Python未経験者歓迎いたします'), False, strict=True)
+        self.assert_python(self.lines(('{} 경험', '{} 경험은', '{}은'), (' 필요 없음', ' 필요 없습니다', ' 필수가 아닙니다')), False, strict=True)
+        self.assert_python(('Python 미경험자 지원 가능', 'Python 미경험자도 환영', 'Python 경험이 없는 분 지원 가능'), False, strict=True)
+        self.assert_python(('不会Python可不行', '没有Python经验可不行', 'Python经验不限于开发', 'Python未経験の方は歓迎しておりません',
+                            'Python 미경험자 지원 불가', 'Python 경험이 필요합니다', 'Python経験が必要です'), True, strict=True)
+
+    def test_more_cvs_that_say_no(self):
+        self.assert_python(self.lines(('{}', '对{}'), ('不了解', '不太了解', '一无所知', '零基础')), False)
+        self.assert_python(self.lines(('{}の経験は', '{}の知識は'), ('全くありません', 'まだありません', '全くない')), False)
+        self.assert_python(('Python未経験のため研修中', 'Python未経験なので研修中', 'Python 경험 전혀 없음', 'Python 경험이 아직 없습니다',
+                            'Python 할 줄 모름', 'Python 다룰 줄 모릅니다'), False)
+
     def test_a_skill_the_ad_does_not_need(self):
         for jd in ('要求：熟悉Python和SQL，无需Java经验', '熟悉Python和SQL，不要求Java', '熟悉Python和SQL，不需要会Java', 'PythonとSQL。Java不要',
                    'Python、SQL。Java经验不是必须'):
