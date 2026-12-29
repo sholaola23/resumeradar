@@ -134,6 +134,28 @@ class ClinicTestCase(unittest.TestCase):
         return (client or self.client).post('/api/clinic/scan', data=data)
 
 
+class JobAdvertTests(ClinicTestCase):
+    def test_a_job_advert_without_spaces_is_read(self):
+        self.enter()
+        advert = '我们正在招聘一名业务分析师，要求熟练使用SQL和Power BI，有良好的沟通能力和团队合作精神。'
+        self.assertLess(len(advert.split()), 10)
+        r = self.scan(job_description=advert)
+        self.assertEqual(r.status_code, 200, r.get_json())
+        r = self.client.post('/api/clinic/rewrite', json={'resume_text': CV, 'job_description': advert, 'role': 'ba'})
+        self.assertNotEqual(r.status_code, 400, r.get_json())
+        for path, body in (('scan', {'data': {'resume_text': CV, 'job_description': '招聘业务分析师'}}),
+                           ('rewrite', {'json': {'resume_text': CV, 'job_description': '招聘业务分析师'}})):
+            self.assertEqual(self.client.post('/api/clinic/' + path, **body).status_code, 400)
+
+    def test_hidden_characters_are_gone_before_anything_reads_the_text(self):
+        self.enter()
+        plain = self.scan().get_json()
+        for char in ('\u200b', '\u00ad', '\u200d'):
+            hidden = ' '.join(w[:len(w) // 2] + char + w[len(w) // 2:] for w in CV.split(' '))
+            result = self.scan(resume_text=hidden).get_json()
+            self.assertEqual((result['match_score'], result['resume_text']), (plain['match_score'], plain['resume_text']))
+
+
 class GateTests(ClinicTestCase):
     def test_closed_without_code_or_dates(self):
         for name in ('CLINIC_ACCESS_CODE', 'CLINIC_OPENS', 'CLINIC_CLOSES'):

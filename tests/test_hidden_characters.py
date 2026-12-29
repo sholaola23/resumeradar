@@ -1,0 +1,196 @@
+"""Hidden characters inside words (#212) and Chinese or Japanese job ads (#215).
+
+A zero-width space or soft hyphen inside a skill hid it from the score, and a
+job ad written without spaces was refused as too short. Every CV and job ad
+here is made up.
+"""
+import io
+import json
+import os
+import random
+import time
+import unittest
+from unittest.mock import patch
+
+from docx import Document
+
+with patch.dict(os.environ, {}, clear=True), patch('dotenv.load_dotenv'):
+    import app as product
+
+from backend import clinic, keyword_engine as engine
+from backend.hidden_characters import without_hidden
+
+ZERO_WIDTH_SPACE, SOFT_HYPHEN, JOINER, BYTE_ORDER_MARK = '\u200b', '\u00ad', '\u200d', '\ufeff'
+HIDDEN = (ZERO_WIDTH_SPACE, SOFT_HYPHEN, JOINER, BYTE_ORDER_MARK, '\u200c', '\u200e', '\u200f', '\u2060', '\u202a')
+CV = ('Sam Example\nExperience\nBuilt reports and services for a retail team of twelve people.\n'
+      'Skills\nMachine learning, TypeScript, Kubernetes and Python\nEducation\nBSc Mathematics, 2019')
+JOB = 'We need a developer who knows machine learning, TypeScript, Kubernetes and Python to join our small team.'
+CHINESE_JOB = '我们正在招聘一名后端工程师，负责开发和维护公司的核心服务。要求熟练使用Python和Kubernetes，了解SQL，有良好的沟通能力。'
+JAPANESE_JOB = 'バックエンドエンジニアを募集しています。PythonとKubernetesを使った開発経験があり、SQLの知識をお持ちの方を歓迎します。'
+
+
+def skills(text):
+    found = engine.extract_keywords_from_text(text)
+    return {term for terms in found.values() for term in terms}
+
+
+def broken(text, char):
+    """`text` with `char` inside every word."""
+    return ' '.join(word[:len(word) // 2] + char + word[len(word) // 2:] for word in text.split(' '))
+
+
+class WithoutHiddenTests(unittest.TestCase):
+    def test_every_listed_skill_is_whole_again(self):
+        for char in HIDDEN:
+            for term in sorted(engine.TECHNICAL_SKILLS | engine.SOFT_SKILLS | engine.CERTIFICATIONS):
+                for written in (term, term.title(), term.upper()):
+                    for at in range(1, len(written)):
+                        text = written[:at] + char + written[at:]
+                        with self.subTest(text=ascii(text)):
+                            self.assertEqual(without_hidden(text), written)
+
+    def test_a_character_between_every_letter(self):
+        for word in ('Kubernetes', 'JavaScript', 'PostgreSQL', 'Excellent', 'stakeholder', 'development'):
+            for char in (ZERO_WIDTH_SPACE, JOINER):
+                with self.subTest(word=word):
+                    self.assertEqual(without_hidden(char.join(word)), word)
+
+    def test_two_skills_with_only_a_hidden_character_between_them_both_count(self):
+        names = ['Python', 'SQL', 'TypeScript', 'JavaScript', 'Kubernetes', 'Docker', 'C++', 'C#', 'Node.js', '.NET', 'AWS']
+        for char in HIDDEN:
+            for left in names:
+                for right in names:
+                    if left != right:
+                        with self.subTest(left=left, right=right, char=ascii(char)):
+                            self.assertLessEqual(skills(f'{left} {right}'), skills(without_hidden(left + char + right)))
+
+    def test_what_comes_out(self):
+        for text, expected in {
+            'Python\u200bExperienced': 'Python Experienced',
+            'Excel\u00adlent': 'Excellent',
+            'Java\u200bScript\u200bReact': 'JavaScript React',
+            'Power BI\u200bMachine Learning\u200bExcel, SQL': 'Power BI Machine Learning Excel, SQL',
+            'Python\u200bR\u200bSQL': 'Python R SQL',
+            'R\u200bunning R\u200be\u200bact': 'Running React',
+            'Python\u200b3': 'Python 3',
+            'Project\u200bManagement': 'Project Management',
+            'problem\u00adsolving': 'problem-solving',
+            '2019\u00ad2023': '2019-2023',
+            '2019 \u00ad 2023': '2019 - 2023',
+            'machine \u200b learning': 'machine learning',
+            'machine\u200b learning': 'machine learning',
+            'CI\u200b/CD, Node\u200b.js, engineer.\u200bPython': 'CI/CD, Node.js, engineer. Python',
+            '\ufeffSam Example': 'Sam Example',
+            'McDon\u200bald': 'McDonald',
+            '使用Type\u200bScript和\u200bSQL': '使用TypeScript和SQL',
+            '没\u200b有Java经验': '没有Java经验',
+        }.items():
+            with self.subTest(text=ascii(text)):
+                self.assertEqual(without_hidden(text), expected)
+
+    def test_languages_and_emoji_that_need_them_keep_them(self):
+        for text in ('می\u200cخواهم', 'क्\u200dष', 'ภาษา\u200bไทย', '👩\u200d💻', '👩🏽\u200d💻', '❤️\u200d🔥'):
+            with self.subTest(text=ascii(text)):
+                self.assertEqual(without_hidden(text), text)
+        self.assertEqual(without_hidden('می\u200cخواهم Type\u200cScript'), 'می\u200cخواهم TypeScript')
+
+    def test_text_without_them_is_untouched(self):
+        for text in (CV, JOB, CHINESE_JOB, JAPANESE_JOB, 'a  b\r\n\r\n\n c', 'naïve café: 5–7 “years”', ''):
+            self.assertIs(without_hidden(text), text)
+
+    def test_nothing_visible_is_ever_lost(self):
+        seen = random.Random(212)
+        parts = ['Python', 'SQL', 'lent', 'Excel', ' ', '\n', '.', ',', '和', 'م', '👩', '2019', '-', '/', 'R', *HIDDEN]
+        for _ in range(3000):
+            text = ''.join(seen.choices(parts, k=12))
+            out = without_hidden(text)
+            bare = [c for c in text if c not in HIDDEN and not c.isspace() and c != '-']
+            self.assertEqual([c for c in out if c not in HIDDEN and not c.isspace() and c != '-'], bare, ascii(text))
+            self.assertEqual(without_hidden(out), out, ascii(text))
+
+    def test_the_largest_texts_are_quick(self):
+        for text in ('a\u200b' * 25_000, 'Python\u200b' * 7_000, '\u200b' * 50_000, 'a' * 50_000 + '\u200b',
+                     'م\u200b' * 25_000, ' \u200b' * 25_000, '\u200bم' * 25_000):
+            start = time.process_time()
+            without_hidden(text)
+            self.assertLess(time.process_time() - start, 2, ascii(text[:8]))
+
+
+class ScanRouteTests(unittest.TestCase):
+    def setUp(self):
+        product.app.config['TESTING'] = True
+        product.limiter.enabled = False
+        self.addCleanup(setattr, product.limiter, 'enabled', True)
+        self.ai = patch.object(product, 'get_ai_suggestions', return_value={"summary": "ok"}).start()
+        self.addCleanup(patch.stopall)
+        self.client = product.app.test_client()
+
+    def scan(self, job, cv=None, file=None):
+        data = {'job_description': job}
+        if file:
+            data['resume_file'] = (io.BytesIO(file), 'cv.docx')
+        else:
+            data['resume_text'] = cv or CV
+        response = self.client.post('/api/scan', data=data, content_type='multipart/form-data')
+        return response.status_code, response.get_json()
+
+    def test_hidden_characters_change_nothing(self):
+        _, plain = self.scan(JOB)
+        self.assertEqual(plain['missing_keywords'].get('technical_skills', []), [])
+        for char in (ZERO_WIDTH_SPACE, SOFT_HYPHEN, JOINER, BYTE_ORDER_MARK):
+            for name, job, cv in (('cv', JOB, broken(CV, char)), ('job', broken(JOB, char), CV)):
+                with self.subTest(char=ascii(char), where=name):
+                    _, result = self.scan(job, cv)
+                    for key in ('match_score', 'matched_keywords', 'missing_keywords', 'job_description_view',
+                                'match_evidence', 'priority_recommendations', 'resume_text', 'resume_word_count'):
+                        self.assertEqual(result[key], plain[key], key)
+                    cv_sent, job_sent = self.ai.call_args.args[:2]
+                    self.assertEqual((cv_sent, job_sent), (plain['resume_text'], JOB))
+
+    def test_an_uploaded_file_scores_like_the_same_text_pasted(self):
+        def word_file(text):
+            document, out = Document(), io.BytesIO()
+            for line in text.split('\n'):
+                document.add_paragraph(line)
+            document.save(out)
+            return out.getvalue()
+        _, plain = self.scan(JOB, file=word_file(CV))
+        _, result = self.scan(JOB, file=word_file(broken(CV, ZERO_WIDTH_SPACE) + '\n\u200b\n\u200b\n\u200b'))
+        for key in ('match_score', 'matched_keywords', 'resume_text', 'resume_word_count'):
+            self.assertEqual(result[key], plain[key], key)
+
+    def test_a_chinese_or_japanese_job_ad_is_scanned(self):
+        for job in (CHINESE_JOB, JAPANESE_JOB):
+            with self.subTest(job=job[:8]):
+                self.assertLess(len(job.split()), 10)
+                status, result = self.scan(job)
+                self.assertEqual(status, 200, result)
+                self.assertLessEqual({'python', 'kubernetes'}, set(result['matched_keywords']['technical_skills']))
+                self.assertIn('sql', result['missing_keywords']['technical_skills'])
+
+    def test_a_short_job_ad_is_still_refused(self):
+        for job in ('招聘后端工程师', '一二三四五六七八九十一二三四五六七八', 'One two three four five six seven eight nine',
+                    'Python \u200b \u200b \u200b \u200b \u200b \u200b \u200b \u200b \u200b \u200b developer'):
+            with self.subTest(job=job[:8]):
+                status, result = self.scan(job)
+                self.assertEqual(status, 400)
+                self.assertIn('too short', result['error'])
+
+    def test_the_limits_still_hold(self):
+        status, result = self.scan('word ' * 5_000)
+        self.assertEqual((status, result['error']), (400, product.JOB_DESCRIPTION_TOO_LONG_MESSAGE))
+        status, result = self.scan(JOB, 'a\u200b' * 26_000)
+        self.assertEqual((status, result['error']), (400, product.RESUME_TEXT_TOO_LONG_MESSAGE))
+
+    def test_the_cover_letter_takes_the_same_job_ads(self):
+        with patch.object(product, 'generate_cover_letter', return_value={'cover_letter': 'Dear team'}) as write:
+            for job, sent in ((CHINESE_JOB, CHINESE_JOB), (JAPANESE_JOB, JAPANESE_JOB), (broken(JOB, ZERO_WIDTH_SPACE), JOB)):
+                response = self.client.post('/api/generate/cover-letter', json={'resume_text': CV, 'job_description': job})
+                self.assertEqual(response.status_code, 200, response.get_json())
+                self.assertEqual(write.call_args.args[1], sent)
+            response = self.client.post('/api/generate/cover-letter', json={'resume_text': CV, 'job_description': '招聘工程师'})
+            self.assertEqual(response.status_code, 400)
+
+
+if __name__ == '__main__':
+    unittest.main()

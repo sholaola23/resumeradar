@@ -46,6 +46,14 @@ test.describe('Scan with a CV and a job description', () => {
     await checkPage(page, 'results');
   });
 
+  test('a Chinese job ad, and a skill with a hidden character inside, are read', async ({ page }) => {
+    await scanPasted(page, fixtures.chinese_job);
+    await expect(page.locator('#matchedKeywords')).toContainText('Python');
+    await checkPage(page, 'results for a Chinese job ad');
+    await scanPasted(page, fixtures.job_description.replaceAll('Python', 'Py\u200bthon'));
+    await expect(page.locator('#matchedKeywords')).toContainText('Python');
+  });
+
   test('ten past scans with a long job title fit the scan history card', async ({ page }) => {
     await scanPasted(page);
     // Nine more copies of the saved scan, at the widest label, then one real rescan.
@@ -1305,6 +1313,20 @@ test.describe('Clinic mode', () => {
     await page.reload();
     await expect(page.locator('#scanForm')).toBeVisible();
     await expect(page.locator('#codeStep')).toBeHidden();
+  });
+
+  test('a Chinese job advert is read, a few words are not', async ({ page, guard }) => {
+    guard.allowConsole.push(/status of 400/);
+    await enterClinic(page);
+    await page.locator('#resumeText').fill(fixtures.cv_text);
+    for (const short of ['Business analyst wanted', '招聘业务分析师']) {
+      await page.locator('#jobDescription').fill(short);
+      await page.locator('#scanBtn').click();
+      await expect(page.locator('#scanErrorText')).toContainText('Please paste the full job advert');
+    }
+    await page.locator('#jobDescription').fill(fixtures.chinese_job);
+    await page.locator('#scanBtn').click();
+    await expect(page.locator('#results')).toBeVisible();
   });
 
   test('scan, then a Canva-ready version with copy buttons', async ({ page }) => {
