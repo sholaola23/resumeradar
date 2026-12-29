@@ -720,6 +720,30 @@ class IdentifierTests(unittest.TestCase):
                      'Grew +20 2019\n2019 - 2023', '0.95\n12345', '06.04.10\n81629'):
             self.assertEqual(clinic.remove_identifiers(text), text, text)
 
+    def test_a_second_run_changes_nothing(self):
+        """The rewrite cleans text that the scan has already cleaned."""
+        for text in ('Passport No A1234567 (expires 2030)\nOrders\n1234567\nend', 'IC No | 900101-14-5678\nRevenue | 1250750', 'IC No:\n900101-14-5678\n1250750',
+                     'Tel: +60 12-345\n6789 linkedin.com/in/jane\nNRIC: S1234567D', 'jane@example.\ncom\nPassport: British\n1250750', '[removed]\n1250750'):
+            once = clinic.remove_identifiers(text)
+            self.assertEqual(clinic.remove_identifiers(once), once, text)
+
+    def test_contact_lines_wrapped_at_every_width(self):
+        """Whatever comes after the number on its last line."""
+        contact = ('Jane Sample{s}{p}{s}jane@example.com{s}linkedin.com/in/jane', '{p}{s}github.com/jane{s}Leeds',
+                   'Tel: {p}{s}email: jane@example.com{s}www.jane.example', '{p}{s}https://jane.example{s}open to work', '{p}{s}2019 - 2023')
+        for phone in ('+60 12-345 6789', '+65 9123 4567', '+44 7700 900123', '+44 20 7946 0958', '+91 98765 43210', '012-345 6789', '07700 900123', '+234 803 123 4567'):
+            for line in contact:
+                for between in (' ', '  ', '   ', '\t', ' | ', ', ', ' \u2022 '):
+                    text = line.format(p=phone, s=between)
+                    for at in (i for i, sign in enumerate(phone) if sign == ' ' and i > 3):
+                        left = clinic.remove_identifiers(text.replace(phone, phone[:at] + '\n' + phone[at + 1:]))
+                        # The years go too when only a space parts them, as in the first rules.
+                        self.assertIn(re.sub(r'\D', '', left), ('', '20192023') if '2019' in line else ('',), (text, at, left))
+        for text in ('+44 7700\n900123 Sales Manager', '07700\n900123 People Partner', 'Phone: 9123 4567 Sales Manager'):
+            self.assertAllGone(text)
+        for text in ('Certificate 0123456\n2019', '+15 0000\n4500 users', '012345\n1250 students', 'Project 01234\n25000 accounts migrated', 'Ref 0123456\n350 suppliers managed'):
+            self.assertEqual(clinic.remove_identifiers(text), text, text)
+
     def test_names_with_figures_kept_in_a_list_with_a_label(self):
         names = ('ISO27001', 'PRINCE2', 'AZ-104', 'ISO 27001', 'EC2')
         for mark in (' \u2022 ', ' \u00b7 ', ' / ', ' - ', ' \u2013 ', ': ', ', ', '; ', ' | ', '\n', ' '):

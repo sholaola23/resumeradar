@@ -419,9 +419,8 @@ _WRAPPED_PHONE_RE = re.compile(
     r"(?m)(?P<n>(?:(?<![\w+])\+\d{2}" + _GAP + r"\d{2,4}|(?<!\d)07\d{3})[ \t]{0,3}\n[ \t]{0,3}\d{3}[ \-]?\d{3})(?=[ \t]{0,8}$)")
 # Broken by the end of a line at a space or after a hyphen.
 _BROKEN_PHONE_RE = re.compile(
-    r"(?<![\w+])(?<!\d[.,/])(?P<n>(?P<start>(?:\+\(?|\(?0)\d(?:" + _GAP + r"\d){1,8}\)?)(?P<dash> ?-)?[ \t]{0,3}\n[ \t]{0,3}" + _NOT_YEARS
-    + r"(?P<rest>\d{2,4}(?:" + _GAP + _NOT_YEARS + r"\d){0,6}))" + _END
-    + r"(?(dash)|(?![ \t]{1,3}(?!(?:mobile|mob|cell|home|work|office|or|and)(?![a-z]))[a-z0-9]|[%/]|[.,]\d))")
+    r"(?<![\w+])(?<!\d[.,/])(?P<n>(?P<start>(?:\+\(?|\(?0)\d(?:" + _GAP + r"\d){1,8}\)?)(?P<dash> ?[." + _DASH + r"])?[ \t]{0,3}\n[ \t]{0,3}" + _NOT_YEARS
+    + r"(?P<rest>\d{1,4}(?:" + _GAP + r"\d){0,11}))" + _END + r"(?(dash)|(?![%/]|[.,]\d))")
 _TIMES_RE = re.compile(r"(?:[01]\d|2[0-4])[0-5]\d ?[" + _DASH + r"/] ?(?:[01]\d|2[0-4])[0-5]\d(?!\d)")
 
 # ID numbers.
@@ -530,15 +529,37 @@ def _is_phone(match):
     return not (_is_dates_or_scores(number) or _TIMES_RE.match(number))
 
 
+_PLAIN_WORD_RE = re.compile(r"[ \t]{1,3}(?!(?:e-?mail|mobile|mob|cell|home|work|office|tel|phone|linkedin|github|or|and)(?![a-z]))[a-z]{2,}(?![\w.:/@\-])")
+
+
 def _is_broken_phone(match):
-    start = match["start"]
-    if start[0] != "+" and (_is_dates_or_scores(start) or re.search(r"\d" + _GAP + "$", _before(match, 6))):   # the end of a number or a date
+    """Where it ends: the figures after it on its last line are not part of it."""
+    start, rest = match["start"], match["rest"]
+    while " " in rest.strip() or "\t" in rest.strip():
+        shorter, last = re.fullmatch(r"(?s)(.*\d)\D+(\d+)", rest).groups()
+        if len(_digits(start + rest)) <= 13 and not (_YEAR_RE.fullmatch(last) and len(_digits(start + shorter)) >= 9):
+            break
+        rest = shorter
+    number = {"n": start + " " + rest}
+    in_pairs = start[0] == "+" and len(re.findall(r"\d+", start + " " + rest)) > 4   # "+33 6 12", then "34 56 78"
+    if not (_is_plus_phone(number) if start[0] == "+" else _is_phone(number)) or not in_pairs and _is_dates_or_scores(start) and _is_dates_or_scores(rest):
         return False
+    if _TIMES_RE.match(start) or re.match(r"\+\d{1,3} 000", start):
+        return False
+    if _COUNTED_RE.match(_after(match, 20)):   # "4500 users"
+        return False
+    if start[0] != "+":
+        figures = re.search(r"(?:\d" + _GAP + ")*$", _before(match, 24))[0]
+        figures = re.sub(r"^(?:19|20)\d\d(?!\d)", "", figures)
+        if _is_dates_or_scores(start) or len(_digits(figures + start)) >= 9 and figures:   # a date, or the end of a full number
+            return False
+    if start.isdigit() and rest.isdigit() and (
+            _YEAR_RE.fullmatch(rest) or len(start + rest) != 11 and _PLAIN_WORD_RE.match(match.string, match.start("rest") + len(rest))):
+        return False   # "Certificate 0123456", then "2019" or "350 suppliers"
     size = len(_digits(start.replace("(0)", "")))
-    if size > 9 or size == 9 and len(match["rest"]) != 3:   # it may be all there
-        return False
-    return 9 <= len(_digits(match["n"])) <= 13 and _is_phone(match) and not (
-        _is_dates_or_scores(start) and _is_dates_or_scores(match["rest"]) or _TIMES_RE.match(start) or re.match(r"\+\d{1,3} 000", start))
+    if size > 9 or size == 9 and not (len(rest) == 3 or start[0] == "+" and re.fullmatch(r"\d{4}", rest) and not _YEAR_RE.fullmatch(rest)):
+        return False   # it may be all there
+    return 9 <= len(_digits(start + rest)) <= 13 and match.start("rest") + len(rest)
 
 
 def _is_touching_phone(match):
@@ -568,7 +589,7 @@ def _is_plus_phone(match):
     return not _is_dates_or_scores(number) or not any(_YEAR_RE.fullmatch(g) for g in groups) and len(groups) > 4
 
 
-_COUNTED_RE = re.compile(r"(?i)[ \t](?:users|downloads|installs|messages|calls|customers|visit|sessions|views|records|orders|units|sales|tickets)")
+_COUNTED_RE = re.compile(r"[ \t](?:users|downloads|installs|messages|calls|customers|visits?|sessions|views|records|orders|units|sales|tickets|staff|people|students|patients|hours|products|items|pages)(?![A-Za-z])")
 
 
 def _is_labelled_phone(match):
@@ -679,6 +700,8 @@ def _is_unanswered(label, text):
     if not answer:
         return True
     was = text[slice(*answer.span("n"))]
+    if _CUT in was:   # an earlier run took it out
+        return False
     # On the next line, figures alone may be a phone number.
     return "@" in was or bool(answer["line"]) and not re.search("[A-Za-z]", was) and not _WIDE_ID_CARD_RE.fullmatch(was)
 
@@ -730,10 +753,10 @@ def _masked(text, spans, char):
 def _spans(pattern, is_one, text):
     groups, found = pattern.groupindex, []
     for match in pattern.finditer(text):
-        last = is_one(match)   # a check can name the group that the run ends with
+        last = is_one(match)   # or the group or place where the run ends
         if last:
             start, end = match.span("m" if "m" in groups and match["m"] else "n" if "n" in groups else 0)
-            start, end = max(start, found[-1][1] if found else 0), match.end(last) if isinstance(last, str) else end
+            start, end = max(start, found[-1][1] if found else 0), match.end(last) if isinstance(last, str) else last if type(last) is int else end
             if start < end:
                 found.append((start, end))
     return found
@@ -744,6 +767,8 @@ def remove_identifiers(text):
     passport-style numbers from CV text before it goes anywhere else."""
     if not text:
         return text
+    # What an earlier run took out still answers its label.
+    text = text.replace(REMOVED, _CUT * len(REMOVED))
     plain = text.translate(_PLAIN)
     cut = bytearray(len(text))
 
