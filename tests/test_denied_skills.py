@@ -53,6 +53,40 @@ class DeniedSkillTests(unittest.TestCase):
             with self.subTest(rest=rest):
                 self.assertNotIn("kubernetes", held("Kubernetes: " + rest))
 
+    def test_other_words_for_no_experience(self):
+        for rest in ("no work experience", "no previous experience", "no relevant experience", "zero experience",
+                     "never used before", "not used before", "not yet used commercially", "nil", "N/A",
+                     "no experience in production", "no experience in my current role", "no experience in the area",
+                     "no experience in a commercial setting", "no experience with it yet"):
+            for mark in (": ", " – ", " - ", " ("):
+                with self.subTest(line=mark + rest):
+                    self.assertNotIn("kubernetes", held("Kubernetes" + mark + rest))
+        for rest in ("limited working knowledge", "limited theoretical knowledge", "limited basic knowledge",
+                     "limited to tutorials", "working towards learning it"):
+            with self.subTest(rest=rest):
+                self.assertNotIn("kubernetes", held("Kubernetes: " + rest))
+
+    def test_no_experience_in_one_place_leaves_the_skill(self):
+        for line, term in (("Customer service – no experience in the NHS", "customer service"),
+                           ("Customer service – no experience in the care sector", "customer service"),
+                           ("Customer service: no experience in an office", "customer service"),
+                           ("Teamwork and communication – no experience in a care home", "communication"),
+                           ("Teamwork, communication – no experience yet in retail", "communication"),
+                           ("Python – no experience in production Kubernetes", "python"),
+                           ("Python – not used in my current job", "python"),
+                           ("SQL: limited to SELECT queries", "sql"), ("First aid – not yet expired", "first aid")):
+            with self.subTest(line=line):
+                self.assertIn(term, held(line))
+
+    def test_no_experience_does_not_take_away_a_degree(self):
+        for line in ("BSc Computer Science – no commercial experience yet",
+                     "Bachelor's degree in Computer Science (no commercial experience yet)"):
+            with self.subTest(line=line):
+                self.assertIn("computer science", held(line))
+        for line in ("MSc Data Science – not yet completed", "MSc, PRINCE2: none", "PRINCE2, MSc – none"):
+            with self.subTest(line=line):
+                self.assertFalse(held(line) & {"msc", "prince2"})
+
     def test_a_denial_of_something_else_leaves_the_skill(self):
         for rest in ("no experience with COBOL", "no experience in COBOL", "no knowledge of COBOL",
                      "no experience with the COBOL language", "no experience of using COBOL", "no COBOL experience",
@@ -79,6 +113,29 @@ class DeniedSkillTests(unittest.TestCase):
             with self.subTest(line=line):
                 self.assertIn(term, held(line))
 
+    def test_every_denial_is_read_the_same_whatever_the_next_line_says(self):
+        denials = [("kubernetes", "Kubernetes" + mark + rest) for mark in (": ", " – ", " ", " (") for rest in (
+            "no experience", "no commercial experience", "no exposure", "not yet", "not yet used", "not used", "never used",
+            "not known", "no experience.")]
+        denials += [("kubernetes", "Kubernetes: " + rest) for rest in (
+            "none", "limited", "limited experience", "minimal knowledge", "working towards")]
+        denials += [("cscs", "CSCS" + rest) for rest in (
+            ": none", " card: none", " – not held", ": no certification", ": working towards")]
+        denials += [("prince2", "PRINCE2: not yet certified")]
+        followers = ("References on request", "Managing stock for two shops", "Building maintenance", "Training new starters",
+                     "In 2019 I moved to Leeds", "With my team I ran events", "Of note: award winner", "Docker", "- Docker",
+                     "Required travel: yes", "Using Excel daily", "On call every weekend", "For Example Ltd", "The team lead",
+                     "Yet to be decided", "Before that, a shop assistant", "(2019 to 2024)", "Reading, running and cooking")
+        for term, denial in denials:
+            # A blank line in between changes nothing, so three followers are enough there.
+            for gap, lines in (("\n", followers), ("\n\n", followers[:3])):
+                for follower in lines:
+                    with self.subTest(denial=denial, follower=follower, gap=gap):
+                        found = held(denial + gap + follower)
+                        self.assertNotIn(term, found)
+                        if "Docker" in follower:
+                            self.assertIn("docker", found)
+
     def test_the_next_line_is_about_something_else(self):
         for line in ("Python, Docker\nNo commercial experience yet", "CSCS card, Python, Docker\nNot qualified to drive",
                      "Python, Docker\n\nNo commercial experience yet, but I have built three apps."):
@@ -104,7 +161,8 @@ class DeniedQualificationTests(unittest.TestCase):
                  "ITIL v4 – none": "itil", "CCNA – not yet taken": "ccna", "CCNA – not yet passed": "ccna",
                  "PRINCE2: working towards certification": "prince2", "PRINCE2 – working towards foundation": "prince2",
                  "ACCA: working towards final papers": "acca", "CIPD – working towards membership": "cipd",
-                 "CIPD: working towards a new module": "cipd", "PRINCE2 – not yet booked": "prince2"}
+                 "CIPD: working towards a new module": "cipd", "PRINCE2 – not yet booked": "prince2",
+                 "CIPD Level 5 – not yet completed": "cipd", "CSCS test – not yet passed": "cscs"}
         for line, term in lines.items():
             with self.subTest(line=line):
                 self.assertNotIn(term, held(line))
@@ -115,7 +173,15 @@ class DeniedQualificationTests(unittest.TestCase):
                  "BSc Computer Science – working towards a career in data": "bsc", "BSc: working towards a promotion": "bsc",
                  "CSCS card | Working towards a site manager role": "cscs", "CSCS card\nNot qualified to drive": "cscs",
                  "CSCS card: not qualified for scaffolding": "cscs", "PRINCE2\nNot registered with an agency": "prince2",
-                 "CSCS card (no licence points)": "cscs",
+                 "CSCS card (no licence points)": "cscs", "CSCS card – no other cards": "cscs",
+                 # Working towards the next stage means holding this one.
+                 "CSCS card (working towards gold card)": "cscs", "CSCS green card: working towards blue card": "cscs",
+                 "CSCS labourer card – working towards skilled worker card": "cscs",
+                 "PRINCE2 Foundation – working towards Practitioner": "prince2", "CIPD – not yet chartered": "cipd",
+                 "PRINCE2 Foundation: working towards Practitioner": "prince2",
+                 "CIPD Level 3 – working towards Level 5": "cipd", "CIPD Level 5: working towards Level 7": "cipd",
+                 "ACCA part qualified – working towards chartered status": "acca",
+                 "CCNA – not yet CCNP": "ccna", "CCNA: working towards CCNP": "ccna",
                  "CSCS gold card\nNone of my sites had an accident": "cscs"}
         for line, term in lines.items():
             with self.subTest(line=line):
@@ -191,6 +257,7 @@ class LayoutTests(unittest.TestCase):
 
     def test_job_titles_and_longer_words_are_not_bullets(self):
         for line in ("Supported Living Worker, Example Care", "Managed Services Engineer, Example Ltd",
+                     "Managed Care Nurse, Example Ltd", "Supported Employment Officer, Example Ltd",
                      "managed the depot rota and stock",  # the second half of a wrapped bullet
                      "Ledger clerk at Example Ltd, Leeds"):
             with self.subTest(line=line):
