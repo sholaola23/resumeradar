@@ -56,7 +56,7 @@ def _path(uri):
 
     gunicorn accepts a line break in an address, which could fake a log line.
     """
-    return re.sub(r'[\x00-\x1f"\x7f]', lambda m: f'%{ord(m[0]):02X}', log_safe.address(uri))
+    return re.sub(r'[\x00-\x1f"\x7f-\x9f]', lambda m: f'%{ord(m[0]):02X}', log_safe.address(uri))
 
 
 class RequestLogger(Logger):
@@ -78,6 +78,8 @@ class RequestLogger(Logger):
                  for name, value in atoms.items()}
         # The cut takes the protocol off the request line too, so build it again.
         atoms['r'] = f"{atoms['m']} {_path(environ['RAW_URI'])} {atoms['H']}"
+        # The site has no sign-in, so leave the sign-in name out.
+        atoms['u'] = '-'
         atoms['q'] = atoms['{query_string}e'] = ''
         atoms['n'] = getattr(req, 'log_number', '-')
         return atoms

@@ -7,6 +7,7 @@ switches it on (its default GUNICORN_CMD_ARGS, see
 https://render.com/docs/environment-variables), sends made-up text, and reads
 everything the server wrote.
 """
+import base64
 import os
 import re
 import shlex
@@ -263,9 +264,19 @@ class AccessLogPrivacyTest(unittest.TestCase):
     def test_an_address_cannot_fake_a_log_line(self):
         with Server() as server:
             server.send(_request('/a\nfaked"line', 'Content-Length: 0', method='POST'))
+            server.send(_request('/b\x85faked', 'Content-Length: 0', method='POST'))
         self.assertRegex(server.log, r'"POST /a%0Afaked%22line" started \d+-\d+\n')
         self.assertIn('"POST /a%0Afaked%22line HTTP/1.1" 404 ', server.log)
+        self.assertEqual(server.log.count('"POST /b%85faked'), 2)
         self.assertNotIn('\nfaked', server.log)
+        self.assertNotIn('\x85', server.log)
+
+    def test_a_user_name_is_not_logged(self):
+        sent = base64.b64encode(f'{MARKER}\n{MARKER}:x'.encode()).decode()
+        with Server() as server:
+            server.send(_request('/privacy', f'Authorization: Basic {sent}'))
+        self.assertIn('127.0.0.1 - - [', server.log)
+        self.assertNotIn(MARKER, server.log)
 
     def test_another_logger_does_not_break_requests(self):
         with Server(options=['--logger-class', 'gunicorn.glogging.Logger']) as server:
