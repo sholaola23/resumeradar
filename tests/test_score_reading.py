@@ -40,11 +40,9 @@ class DegreeLevels(unittest.TestCase):
         'MSc Statistics': {'degree', 'bachelor', 'master'},
         'MPhys Physics': {'degree', 'bachelor', 'master'},
         'MPhil History': {'degree', 'bachelor', 'master'},
-        'LLM International Law': {'degree', 'bachelor', 'master'},
         'MEd Educational Leadership': {'degree', 'bachelor', 'master'},
         'MSci Physics': {'degree', 'bachelor', 'master'},
         'BSc and postgraduate degree in Law': {'degree', 'bachelor', 'master'},
-        'University of Leeds, MA English': {'degree', 'bachelor', 'master'},
         'EdD Education': {'degree', 'bachelor', 'master', 'phd'},
         'MBA': {'degree', 'bachelor', 'master', 'mba'},
         'Master of Business Administration': {'degree', 'bachelor', 'master', 'mba'},
@@ -150,46 +148,51 @@ class DegreeLevels(unittest.TestCase):
                         cv = 'Alex Example\n' + layout.format(degree) + '\nSkills\nSQL, Python'
                         self.assertEqual(terms(score(cv, level), 'missing_keywords'), set())
 
-    def test_letters_that_are_clearly_not_a_degree(self):
-        for rest in ('Skills\nPython, LLM, PyTorch', 'Experience\nBuilt LLM tools, MFA, SSO', 'Training\nMCA, DoLS, Leeds College',
-                     'Experience\nSmith College, MA Research Assistant', 'Skills\nMS Office, MS Excel', 'Experience\nDBA, Example Ltd',
-                     'LLM Engineer, University of Leeds', 'Boston University, MA  September 2015 - May 2019', 'Boston, MA',
-                     'Studying for an MFA', 'MFA (expected 2027)', 'Work Experience\nMPA project, 2020',
-                     'Skills: SQL, Python, LLM, PyTorch', 'Technical Skills: SQL, Python, MFA, SSO', 'Profile\nBuilt LLM tools',
-                     'Positions of Responsibility\nMFA rollout', 'IT Proficiency\nSQL, MS Visual Studio', 'Supervised MFA students',
-                     'Master of Science, MSc (expected 2027)', "Master's degree, MSc Physics (expected 2027)",
-                     'Harvard University – Cambridge, MA', 'Jackson State University, Jackson, MS Graduated 2019'):
+    def test_letters_that_may_be_a_degree_get_the_benefit_of_the_doubt(self):
+        """Found by QA over three rounds: no reading of the layout got all of these right."""
+        for line in ('MS Project Management, Northeastern University, 2021', 'MA Project Management, University of Leeds, 2021',
+                     'MSN, Family Nurse Specialist, University of Leeds', 'MPA, Center for Public Policy, University of Leeds',
+                     'MHA, Health Services, University of Leeds', 'MA — University of Leeds — 2021', 'University of Leeds MA 2021',
+                     'MS Access and Inclusion, University of Leeds', 'MS Office Management, University of Leeds', 'MA HRM', 'M.F.A.', 'M. A. English',
+                     "Awards: Dean's list\nMFA, University of York, 2021", 'Projects: river survey\nLLM, University of York, 2021', 'mfa, university of york'):
+            for heading in ('Education', 'Education and Awards', 'Education Details', 'Graduate Education', 'Academic Profile', 'Skills'):
+                with self.subTest(line=line, heading=heading):
+                    cv = f'Experience\nAnalyst, Example Ltd\n{heading}\nBSc Biology, University of Leeds, 2018\n{line}\nSkills\nSQL, Python'
+                    self.assertEqual(terms(score(cv, ad_for("a master's degree")), 'missing_keywords'), set())
+
+    def test_learning_as_a_heading_is_not_a_plan(self):
+        for held in ('MSc Physics', 'MPH', 'MFA', 'MA History'):
+            cv = f'SQL, Python\nLearning\n{held}, University of Leeds, 2021\nBSc Biology, University of Leeds, 2018'
+            self.assertEqual(terms(score(cv, ad_for("a master's degree")), 'missing_keywords'), set())
+        self.assertNotIn('python', engine.extract_keywords_from_text('SQL\nLearning\nPython')['technical_skills'])
+
+    def test_letters_alone_never_prove_a_degree(self):
+        for text in ('Rolled out MFA and SSO', 'Built LLM tools at a University', 'MFA, SSO, SQL', 'No DBA', 'Studying for an MFA',
+                     'Education and Training\nMCA, Leeds College, 2021', 'Education\nMHA, Leeds College, 2021', 'DBA, Oracle University, 2020',
+                     'Education\nMFA, University of Leeds, 2021', 'Master of Ceremonies at events', 'Boston College, MA Research Assistant'):
+            with self.subTest(text=text):
+                self.assertEqual(engine.extract_keywords_from_text(text)['education'], set())
+                for wanted in ("a master's degree", "a bachelor's degree"):
+                    self.assertTrue(terms(score(text + '\nSQL, Python', ad_for(wanted)), 'missing_keywords') & {'master', 'bachelor'})
+
+    def test_no_doubt_without_the_letters(self):
+        for rest in ('MS Office, MS Excel', 'MS Project, MS Teams', 'MS Dynamics 365', 'MS Project', 'MS Power BI', 'MS SQL Server', 'MS Visual Studio',
+                     'Boston, MA 02139', 'Supervised MFA students', 'MFA (expected 2027)', '70 ms latency',
+                     'MS-Office, MS-Word', 'Excel, MS OneNote', 'MS Exchange Server', 'MS Dynamics CRM', 'Taught MA English students', 'Supervised MA and MSc students',
+                     'Studying for an MFA', 'Working towards an MPA', 'No MFA', 'I do not have an MA', 'Studying MA History',
+                     'Master of Science, MSc (expected 2027)', "Master's degree, MSc Physics (expected 2027)"):
             with self.subTest(rest=rest):
                 cv = 'Education\nBSc Biology\n' + rest + '\nSkills\nSQL, Python'
                 self.assertEqual(terms(score(cv, ad_for("a master's degree")), 'missing_keywords'), {'master'})
+        self.assertEqual(terms(score('BSc Biology, Baltimore, MD 21201\nSQL, Python', ad_for('a PhD')), 'missing_keywords'), {'phd'})
 
-    def test_a_town_or_a_job_is_not_a_doctorate(self):
-        for cv in ('Alex Example\nBaltimore, MD 21201\nEducation\nBSc Biology', 'Alex Example | DBA\nEducation\nBSc Biology',
-                   'Education\nBSc Biology, Towson University, Towson, MD, 2019', 'DBA, Example Ltd\nEducation\nBSc Biology',
-                   'Education\nBSc Biology\nWork Experience (2015-2020)\nDBA, Example Ltd', 'Education\nBSc Biology\nExperience: 2015 to 2020\nDBA'):
-            with self.subTest(cv=cv):
-                self.assertEqual(terms(score(cv + '\nSkills\nSQL, Python', ad_for('a PhD')), 'missing_keywords'), {'phd'})
-
-    def test_letters_beside_another_degrees_university_are_not_certain(self):
-        cv = 'Education\nBSc Biology, University of Leeds\nMFA\nSSO'
-        self.assertEqual(engine.extract_keywords_from_text(cv)['education'], {'bsc'})
-
-    def test_the_same_letters_elsewhere_are_not_a_degree(self):
-        for text in ('Rolled out MFA and SSO at University of Leeds', 'DBA, University of Leeds, 2019', 'Built LLM tools at a University',
-                     'Education\nTraining\nMCA, DoLS, Leeds College', 'Master of Ceremonies at events', 'MFA, SSO, SQL',
-                     'Education\nExperience\nMCA lead, University College Hospital', 'Studying for an MFA', 'No DBA',
-                     'Education\nLLM Engineer, University of Leeds', 'Education\nMFA Rollout, University of Leeds',
-                     'Education\nMCA Training, Leeds College', 'Education\nDBA (Oracle), University of Leeds'):
-            with self.subTest(text=text):
-                self.assertEqual(engine.extract_keywords_from_text(text)['education'], set())
+    def test_letters_for_a_masters_do_not_meet_a_doctorate(self):
+        cv = 'Education\nMFA, University of Leeds\nBSc Biology\nSQL, Python'
+        self.assertEqual(terms(score(cv, ad_for('a PhD')), 'missing_keywords'), {'phd'})
 
     def test_master_of_as_praise_is_not_a_degree(self):
         for jd in ('We want a master of marketing automation.', 'You are a master of technology.', 'Be a master of design systems.'):
             self.assertEqual(engine.extract_keywords_from_text(jd, strict=True)['education'], set())
-
-    def test_an_ma_in_any_subject_after_a_university(self):
-        for text in ('University of York, MA Business Analytics', '• MA Medieval Studies', 'University of Leeds - MA Applied Linguistics'):
-            self.assertIn('master', engine.extract_keywords_from_text(text)['education'])
 
     def test_other_peoples_degrees_over_a_line_break(self):
         for text in ('Mentored MSc\nstudents on projects', 'Taught undergraduate and Masters\nstudents', 'Supervised Ph.D.\nstudents'):

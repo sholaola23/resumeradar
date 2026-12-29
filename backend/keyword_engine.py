@@ -167,103 +167,35 @@ _CV_DEGREES = {
         r"environmental|european|finance|health|human|international|journalism|landscape|library|management|marketing|mathematics|"
         r"music|nursing|pharmacy|physics|professional studies|psychology|social work|statistics|studies|teaching|technology|"
         r"theology|urban)\b|"
-        r"\b[Pp]ost[ -]?[Gg]raduate\s+[Dd]egree\b|(?<!\w)M\.? Sc\b|"
-        # LLM is the law degree only as an entry of its own, not in "built LLM law search".
-        r"(?:^|[,;|•(])[ \t]*LLM,?[ \t]+(?:in[ \t]+)?(?:[A-Za-z]+[ \t]+){0,3}Law\b(?=[ \t]*(?:$|[,;.()|–-]))",
-        re.MULTILINE),
+        r"\b[Pp]ost[ -]?[Gg]raduate\s+[Dd]egree\b|(?<!\w)M\.? Sc\b"),
     "doctorate": re.compile(r"(?<!\w)(?:EdD|Ed\.D|EngD|DClinPsy|DSc)\b(?![ \t]+students?\b)|"
                             r"\bDoctor of (?:Education|Engineering|Science|Business Administration|Clinical Psychology|Theology)\b"),
 }
-# "Boston College, MA Research Assistant" and "Boston University, MA September
-# 2018" name a state. MA is the degree after a university or a dash only when
-# a subject ends the entry: "University of Leeds, MA English".
-_MA_SUBJECT = (r"(?:Accounting|Acting|Advertising|African|American|Ancient|Animation|Anthropology|Applied|Arabic|Archaeology|"
-               r"Architecture|Art|Arts|Asian|Broadcast|Business|Celtic|Childhood|Chinese|Classical|Classics|"
-               r"Communications?|Comparative|Conflict|Contemporary|Counselling|Creative|Criminology|Cultural|Dance|Design|"
-               r"Development|Digital|Drama|Early|Economics|Education|Educational|English|Environmental|Ethics|European|"
-               r"Fashion|Film|Finance|Fine|French|Games?|Gender|Geography|German|Global|Graphic|Health|Heritage|Hispanic|"
-               r"History|Human|Illustration|Inclusive|Industrial|Innovation|Interior|International|Islamic|Italian|"
-               r"Japanese|Jewish|Journalism|Latin|Law|Leadership|Library|Linguistics|Literature|Management|Marketing|Media|"
-               r"Medieval|Middle|Migration|Modern|Museum|Music|Performance|Philosophy|Photography|Political|Politics|"
-               r"Popular|Product|Psychology|Public|Publishing|Religious|Renaissance|Russian|Screen|Security|Social|"
-               r"Sociology|Spanish|Special|Sports?|Sustainable|Teaching|TESOL|Theatre|Theology|Translation|Urban|Victorian|"
-               r"Visual|War|World|Writing|Youth)")
-_MA_AFTER_PLACE = re.compile(
-    r"(?:(?:University|College|School|Institute)\b[^,;\n]{0,40}(?:,|[ \t][-–|])|[-–|•(])[ \t]+MA[ \t]+(?:in[ \t]+)?"
-    + _MA_SUBJECT + r"\b(?:[ \t]+(?:and|of|&|[A-Z][a-z]+)){0,4}+(?=[ \t]*(?:$|[,;.()|\d–-]))", re.MULTILINE)
-_JOB_TITLE_WORD = re.compile(r"\b(?:Assistant|Teacher|Tutor|Lecturer|Manager|Officer|Director|Coordinator|Editor|Designer|"
-                             r"Worker|Researcher|Consultant|Specialist|Lead|Head|Department|Office|Center|Centre|Analyst|Engineer|Developer|"
-                             r"Representative|Associate|Advis[eo]r|Services|Rollout|Training|Project)\b")
-_PLACE = r"(?:University|College|School of|Institute|Polytechnic)"
-_PLACE_OF_STUDY = re.compile(r"\b" + _PLACE + r"\b")
-_YEAR_FIRST = r"[ \t•*–-]*(?:(?:19|20)\d\d(?:[ \t]*[-–][ \t]*(?:(?:19|20)\d\d|\d\d))?[ \t,:|–-]*)?"
-_ENTRY_ENDS = (r"\b[ \t]*(?:$|(?:[(:–-][ \t]*|,[ \t]*|in[ \t]+)?(?:" + _MA_SUBJECT + r"|Commercial|Computer|Corporate|Nursing|Software|Tax|Family)\b|"
-               r"[,(|–-][ \t]*(?:(?:19|20)\d\d\b|(?:[A-Z][\w.'’&-]*[ \t]+){0,5}?" + _PLACE + r"\b))")
-# These letters mean other things too (multi-factor authentication, the Mental
-# Capacity Act, a database administrator). An entry of its own under an
-# education heading, beside the place of study, is the degree.
-_CV_DEGREE_ENTRIES = {
-    "master": re.compile(_YEAR_FIRST + r"(?:(?:MFA|MPA|MPP|MCA|MSN|MHA|LLM)" + _ENTRY_ENDS + r"|"
-                         r"(?:MA|MS(?![ \t]*(?:Security|Project|Visual)))[ \t]*[:–-]?[ \t]*" + _MA_SUBJECT + r"\b)"),
-    "doctorate": re.compile(_YEAR_FIRST + r"DBA" + _ENTRY_ENDS),
+# These letters may be a degree or something else: Massachusetts, multi-factor
+# authentication, a database administrator. No layout settles it, so they never
+# prove a degree. They only give the benefit of the doubt: a CV that has another
+# degree is not told the higher one is missing (Shola, 29 Dec 2026).
+def _with_dots(names):
+    return "|".join(r"\.?".join(name) for name in names.split())
+
+
+# Never a degree: Microsoft products, a US postcode, other people's degrees.
+_MS_PRODUCT = (r"(?![ \t-]*(?i:Excel|Word|OneNote|OneDrive|Intune|Copilot|Outlook|PowerPoint|SQL|Azure|Visio|SharePoint|Windows|365|Power[ \t]?BI|Visual[ \t]Studio|"
+               r"Office(?![ \t]+(?:Management|Administration))|"
+               r"(?:Project|Teams|Access|Exchange|Dynamics)(?=[ \t]*(?:$|[,;/|)(•&.\d]|(?:Server|CRM|Online|databases?)\b)))\b)")
+_NOT_STUDENTS = r"\.?(?!\w)(?![ \t]+(?:(?i:student\b|(?:\w+[ \t]+){0,2}students\b)|\d{5}\b))"
+_MAYBE_DEGREES = {
+    "master": re.compile(
+        r"(?<![\w.])(?:(?i:" + _with_dots("MFA MPA MPP MCA MSN MHA LLM PGDM") + r"|Magister|PG[ \t]Degree)|"
+        + _with_dots("MPH MSW MPS MIM MIB MLA MSCS MSBA") + r"|MFin|MProf|MSEd|MAEd|MHSc|MDiv|MVSc|MJur|"
+        r"(?:MA|M\.[ \t]?A)|(?:MS|M\.[ \t]?S)" + _MS_PRODUCT + r")" + _NOT_STUDENTS, re.MULTILINE),
+    "doctorate": re.compile(
+        r"(?<![\w.])(?:" + _with_dots("DBA MD JD DNP DPT DVM SJD") + r"|Pharm\.?D|Psy\.?D|DrPH|DClinPsych|DProf|DEng|Th\.?D|Sc\.?D)"
+        + _NOT_STUDENTS),
 }
-# Anywhere else the letters may or may not be a degree. Then the CV's other
-# degree meets the higher requirement, as it did before levels were read:
-# telling someone they lack a degree they hold is the worse mistake.
-_NOT_AFTER_MA = (r"(?!(?:January|February|March|April|May|June|July|August|September|October|November|December|Jan|Feb|Mar|Apr|Jun|Jul|"
-                 r"Aug|Sept?|Oct|Nov|Dec|USA?|United|State|Licensed|Certified|Bachelor|Office|Excel|Word|Outlook|PowerPoint|Teams|Project|"
-                 r"Access|SQL|Azure|Dynamics|Security|Visual|Visio|SharePoint|Exchange|Windows)\b)")
-_UNCLEAR_DEGREES = {
-    "master": re.compile(r"(?<![\w.])(?:MFA|MPA|MPP|MCA|MSN|MHA|LLM|PGDM|Magister|PG Degree)(?![\w.])|"
-                         r"(?<![\w.])(?:M[AS]|M\.[AS]\.)[ \t]*[,:–-]?[ \t]+(?:in[ \t]+)?" + _NOT_AFTER_MA + r"[A-Z][a-z]{2,}"),
-    "doctorate": re.compile(r"(?<![\w.])(?:DBA|MD|JD|PharmD|PsyD|DrPH|DNP)(?![\w.])"),
-}
-# "MA, 2021" or "University of Leeds, MA" with no subject, but not "Boston, MA".
-_BARE_MA = re.compile(_YEAR_FIRST + r"(?:[^\n]{0,80}?(?:" + _PLACE + r"\b[^,|\n]{0,40}[,|–-]|[|•–])[ \t]*)?"
-                      r"M\.?[AS]\.?[ \t]*(?:$|[,(|–-]|(?:19|20)\d\d)")
-_IN_MASSACHUSETTS = re.compile(r"\b(?:Boston|Massachusetts)\b|\bMA[ \t]*,?[ \t]*(?:USA?\b|United)")
-# "Cambridge, MA", "Jackson, MS" and "Baltimore, MD" are places.
-_AFTER_TOWN = re.compile(r"(?:^|[,|•(–-])[ \t]*(?P<town>[A-Z][a-z]+(?:[ \t]+[A-Z][a-z]+){0,2}),[ \t]*$")
-_STATE_CODES = {"MA", "MS", "MD"}
-_JOB_LETTERS = {"DBA", "LLM", "MCA", "MD", "JD"}  # outside an education section, only beside a place of study
-_OTHER_PEOPLE = re.compile(r"\bstudents\b|\b(?:supervised|mentored|taught)\b", re.IGNORECASE)
-_UNCLEAR_ALONE = re.compile(r"(?:^|[,|(•–:-]|\b(?:19|20)\d\d)[ \t]*$")  # what stands before an entry of its own
-_JOINING_WORDS = r"(?:and|of|my|the|other|key|core|main|relevant|additional|professional|personal|technical|selected|recent)"
-_CV_EDUCATION_HEADING = re.compile(
-    r"(?:(?:" + _JOINING_WORDS + r"|background|history|training|certifications?|development|summary|record|achievements?|higher|formal)\s+)*"
-    r"(?:education(?:al)?|academics?|qualifications?|degrees?|studies|university)"
-    r"(?:\s+(?:" + _JOINING_WORDS + r"|education|qualifications?|background|history|training|certifications?|certificates?|courses?|"
-    r"development|summary|record|achievements?|credentials|studies|skills|experience))*", re.IGNORECASE)
-_CV_OTHER_HEADING = re.compile(
-    r"(?:(?:" + _JOINING_WORDS + r"|work|working|employment|career|clinical|industry|volunteer(?:ing)?|voluntary|job|history|soft|hard|it|"
-    r"experience|skills?|projects?|training|tools|technologies|certifications?|certificates?|licen[cs]es|courses?|interests?|hobbies|"
-    r"languages?|awards?|publications?|references?|achievements?|competenc(?:ies|e)|practice|placements?|expertise|"
-    r"summary|profile|objective|statement|about|me|roles?|positions?|responsibilit(?:y|ies)|proficienc(?:y|ies))\s*)+", re.IGNORECASE)
-
-
-def _cv_sections(text):
-    """(section, line) for each line: "education", "other" or None before any heading."""
-    section = None
-    for line in text.split("\n"):
-        bare = re.sub(r"&|/|\+|,", " and ", line[:80]).strip(" \t:#*•_-–=|.")
-        inline = re.match(r"[ \t]*(?:education|academic background|qualifications?)[ \t]*[:–-][ \t]*(?=\S)", line, re.IGNORECASE)
-        if inline:
-            section, line = "education", line[inline.end():]
-        elif 0 < len(bare) < 80:
-            # "Work Experience (2015 to 2020)" and "Skills: SQL, Python" are headings too.
-            bare = " ".join(re.split(r"[(\[:]|\b(?:19|20)\d\d\b", bare)[0].strip(" -–").split())
-            if _CV_EDUCATION_HEADING.fullmatch(bare):
-                section = "education"
-            elif _CV_OTHER_HEADING.fullmatch(bare):
-                section = "other"
-        yield section, line
-
-
-def _names_a_place(line, start, letters):
-    """Whether the state code at `start` follows a town: "Baltimore, MD"."""
-    town = _AFTER_TOWN.search(line[max(0, start - 60):start]) if letters.replace(".", "")[:2] in _STATE_CODES else None
-    return bool(town) and not re.match(_MA_SUBJECT + r"\b", town["town"]) and town["town"].lower() not in EDUCATION_FIELDS \
-        and not _PLACE_OF_STUDY.search(town["town"])
+# "Studying for an MFA" and "No MA" are not in doubt.
+_NOT_HELD = re.compile(r"\b(?:no|not[ \t]+have|don['’]t[ \t]+have|study(?:ing)?(?:[ \t]+for)?|work(?:ing)?[ \t]+towards|apply(?:ing)?[ \t]+for)"
+                       r"[ \t]+(?:(?:an?|my|the)[ \t]+)?$", re.IGNORECASE)
 
 
 def _cv_degree_levels(text):
@@ -272,49 +204,21 @@ def _cv_degree_levels(text):
     `unclear` holds the levels that letters such as "MFA" or "DBA" may stand for.
     """
     levels = {level for level, pattern in _CV_DEGREES.items() if pattern.search(text)}
-    if any(not _JOB_TITLE_WORD.search(match.group(0)) for match in _MA_AFTER_PLACE.finditer(text)):
-        levels.add("master")
-    unclear = set()
-    lines = list(_cv_sections(text))
-    for index, (section, line) in enumerate(lines):
-        if section == "other" or _JOB_TITLE_WORD.search(line) or _OTHER_PEOPLE.search(line):
-            continue
-        # The place of study may be on the next line or the one above, unless that line is another degree's.
-        near = " ".join([line] + [other for _, other in lines[max(0, index - 1):index] + lines[index + 1:index + 2]
-                                  if not _DEGREE_NAMED.search(other)])
-        for level, pattern in _UNCLEAR_DEGREES.items():
-            for match in pattern.finditer(line[:1000]):
-                if _names_a_place(line, match.start(), match.group(0)):
-                    continue
-                own_entry = _UNCLEAR_ALONE.search(line[max(0, match.start() - 40):match.start()])
-                if match.group(0) in _JOB_LETTERS and not _PLACE_OF_STUDY.search(line):
-                    own_entry = None
-                if section == "education" or own_entry:
-                    unclear.add(level)
-                    break
-        if section != "education":
-            continue
-        bare = _BARE_MA.match(line)
-        if bare and not _names_a_place(line, re.search(r"M\.?[AS]\.?[^A-Za-z]*$", bare.group(0)).start(), "MA") and not _IN_MASSACHUSETTS.search(line):
-            unclear.add("master")
-        for level, entry in _CV_DEGREE_ENTRIES.items():
-            # Care training is often listed as "MCA" and "MHA" near a college.
-            beside = line if re.search(r"\b(?:MCA|MHA)\b", line) else near
-            if level not in levels and entry.match(line) and _PLACE_OF_STUDY.search(beside):
-                levels.add(level)
+    unclear = {level for level, pattern in _MAYBE_DEGREES.items()
+               if any(not _NOT_HELD.search(text[max(0, match.start() - 40):match.start()]) for match in pattern.finditer(text))}
     return levels, unclear
 
 
 # Every way of writing a degree that a "no" or "studying for" may be about.
 _DEGREE_FORMS = (r"ph\.\s?d\.?|d\.?phil|doctor\s+of\s+\w+|[bm]\.sc\.?|m\.b\.a\.?|m\.ed\.?|ll\.m\.?|m\.com|"
                  r"(?:m\.?phil|m\.?res|m\.?eng|m\.?tech|b\.?eng|b\.?tech|mchem|mphys|mmath|med|msci|msw|mph|mlitt|march|"
-                 r"mbiol|mbiochem|mgeol|mmus|mpharm|mtheol|mcom|mdes|mst|macc|masc|mlis|mfa|mpa|mpp|mca|msn|mha|"
-                 r"edd|engd|dclinpsy|dsc|dba)")
+                 r"mbiol|mbiochem|mgeol|mmus|mpharm|mtheol|mcom|mdes|mst|macc|masc|mlis|"
+                 r"edd|engd|dclinpsy|dsc)")
 _DOTTED_DEGREE = re.compile(r"(?<!\w)(?:ph\.\s?d|[bm]\.sc|m\.b\.a|m\.ed|ll\.m|[bm]\.[as])\.?(?!\w)")
 
 # "Studying for an MBA, BSc Biology 2019" and "MSc Biology 2015, PhD (in
 # progress)": the comma beside a dated degree ends that entry.
-_DATED = (r"(?<!\w)(?:[bm]sc|mba|phd|llm|[bm][as]|(?:bachelor|master)(?:['’]?s)?|"
+_DATED = (r"(?<!\w)(?:[bm]sc|mba|phd|llm|mfa|mpa|mpp|mca|msn|mha|dba|[bm][as]|(?:bachelor|master)(?:['’]?s)?|"
           + _DEGREE_FORMS.replace("|march", "") + r")(?!\w)")  # "March 2024" is a date
 _DEGREE_NAMED = re.compile(_DATED, re.IGNORECASE)
 _NEXT_DEGREE = re.compile(r"[^()]*\)[ \t]*(?P<next>,)[ \t]*" + _DATED, re.IGNORECASE)
@@ -356,7 +260,7 @@ _CV_EDUCATION_LINES = 3
 # degree in any subject, not only the fields listed above.
 # "MS Office" and the like are software, not degrees.
 _NOT_A_SUBJECT = (r"(?!(?:office|excel|word|outlook|powerpoint|teams|project|access|sql|azure|dynamics|"
-                  r"visio|sharepoint|exchange|windows|365|"
+                  r"visio|sharepoint|exchange|windows|365|power[ \t]?bi|visual[ \t]+studio|"
                   # "MA, USA" and "MA September 2018" are a state.
                   r"usa?|united|jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|"
                   r"sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?|research\s+assistant)\b)")
@@ -2014,7 +1918,9 @@ def _positive_evidence(text):
               # Plans and courses are not experience yet: "keen to grow into X", "Learning: X".
               r"|\b(?:keen|eager|hoping|hope|want(?:ing)?|looking|plan(?:ning)?|beginning|starting)\s+to\s+(?:learn|grow\s+into|"
               r"get\s+into|move\s+into|pick\s+up|gain|develop|study|train\s+in)\s+" + article +
-              r"|(?<!machine\s)(?<!deep\s)\b(?:currently\s+)?(?:learning|studying)\s*:?\s+(?:for\s+(?:(?:an?|my)\s+)?)?"
+              r"|(?<!machine\s)(?<!deep\s)\b(?:currently\s+)?(?:learning|studying)"
+              # "Learning" on a line of its own above a degree is a heading, not a plan.
+              r"(?!(?<=\nlearning)[ \t]*:?[ \t]*\n[ \t]*" + _DATED.replace("|llm", "") + r")\s*:?\s+(?:for\s+(?:(?:an?|my)\s+)?)?"
               r"|\b(?:working|work)\s+(?:towards|through)\s+" + article + r"(?:\w+\s+)?"
               r"|\b(?:route|course|programme|training)\s+leading\s+to\s+" + article +
               r"|\bbuild(?:ing)?\s+up\s+(?:my|more|some)\s+"
