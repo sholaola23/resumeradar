@@ -1198,6 +1198,8 @@ Nice to Have
         }
         // Their own press of Send, which had focus. Anything else came by itself.
         const pressedSend = sendEmailBtn.disabled;
+        // Disabling Send can drop its focus to the page. Anywhere else, the visitor moved it.
+        const movedOn = ![sendEmailBtn, document.body].includes(document.activeElement);
         if (emailFormStep.hidden) emailInput.value = email;
         clearEmailError();
         showEmailStep('form');
@@ -1212,7 +1214,7 @@ Nice to Have
         emailSendError.hidden = false;
         announce(emailSendError, msg);
         sendEmailBtn.disabled = false; // it can't take focus while disabled
-        if (document.activeElement !== emailInput) sendEmailBtn.focus({ preventScroll: true });
+        if (!movedOn) sendEmailBtn.focus({ preventScroll: true });
         setTimeout(() => emailSendError.scrollIntoView({ block: 'center' }), 60);
     }
 

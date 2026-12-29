@@ -1081,6 +1081,31 @@ test.describe('Report: download and email', () => {
     await expect.poll(async () => (await coveredInBox(page)).filter((id) => id !== 'closeModal')).toEqual([]);
   });
 
+  for (const mode of ['lost', 'down'] as const) {
+    test(`focus moved to Cancel while a send is ${mode === 'lost' ? 'lost' : 'refused'} stays there`, async ({ page, guard }) => {
+      guard.allowConsole.push(/status of 500/);
+      await scanPasted(page);
+      await page.request.post(`/__user-check/resend/${mode}`);
+      let sends = 0;
+      let release = () => {};
+      const held = new Promise<void>((done) => { release = done; });
+      await page.route(isRoute, async (route) => { sends += 1; await held; await route.continue(); });
+      await askForReport(page, `cancel.${mode}.${test.info().project.name}@example.com`);
+      await expect.poll(() => sends).toBe(1);
+      const cancel = page.locator('#cancelModal');
+      for (let i = 0; i < 8 && !(await cancel.evaluate((el) => el === document.activeElement)); i += 1) await page.keyboard.press('Tab');
+      await expect(cancel).toBeFocused();
+      release();
+      await expect(page.locator('#emailSendError')).toHaveText(mode === 'lost' ? NOT_CONFIRMED : NOT_SENT);
+      await expect(page.locator('#sendEmailBtn')).toBeEnabled();
+      await expect(cancel).toBeFocused();
+      await page.keyboard.press('Space');
+      await expect(page.locator('#emailModal')).toBeHidden();
+      await page.waitForTimeout(500);
+      expect(sends).toBe(1);
+    });
+  }
+
   test('a report that fails while the box waits puts focus on the reason, not on Send', async ({ page, guard }) => {
     guard.allowConsole.push(/status of 500/);
     const address = `waiting.${test.info().project.name}@example.com`;
