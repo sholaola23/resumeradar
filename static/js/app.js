@@ -979,19 +979,10 @@ Nice to Have
             return;
         }
         showEmailStep('form');
+        emailInput.value = '';
         clearEmailError();
-        const missed = missedSendError && missedSendError.scan === lastScanData ? missedSendError : null;
-        missedSendError = null;
-        emailInput.value = missed ? missed.email : '';
-        emailSendError.hidden = !missed;
-        if (missed) {
-            // The box says it now, so the message over the page has done its job.
-            if (document.getElementById('toastMessage').textContent === missed.said) {
-                hideToast();
-                emailModal.style.removeProperty('--toast-room');
-            }
-            announce(emailSendError, missed.msg);
-        }
+        emailSendError.hidden = true;
+        showMissedError();
         emailInput.focus();
     }
 
@@ -999,13 +990,18 @@ Nice to Have
     // box below it if the two would still overlap.
     function clearToast() {
         const toast = document.getElementById('toast');
+        const dialog = emailModal.querySelector('.modal');
+        emailModal.style.removeProperty('--toast-room');
+        dialog.style.scrollPaddingTop = '';
         if (toast.style.display !== 'flex' || toastClose.hidden) return;
         toast.classList.add('toast-top');
         const message = toast.getBoundingClientRect();
-        const box = emailModal.querySelector('.modal').getBoundingClientRect();
-        if (message.bottom > box.top && message.left < box.right && message.right > box.left) {
-            emailModal.style.setProperty('--toast-room', `${message.bottom - emailModal.getBoundingClientRect().top}px`);
-        }
+        const box = dialog.getBoundingClientRect();
+        if (message.bottom <= box.top || message.left >= box.right || message.right <= box.left) return;
+        const room = message.bottom - emailModal.getBoundingClientRect().top;
+        if (emailModal.offsetHeight - room >= 200) emailModal.style.setProperty('--toast-room', `${room}px`);
+        // Above a phone's keyboard there is no space for both: only keep the field clear of it.
+        else dialog.style.scrollPaddingTop = `${message.bottom - box.top}px`;
     }
 
     function showEmailStep(step) {
@@ -1026,9 +1022,14 @@ Nice to Have
         // ends now. "Email the newest instead" (shown with Cancel request) keeps the earlier
         // request until the newer one's link goes out (startConfirmWait). Go by what the button
         // says: another scan can finish while the box is open.
-        if (emailDropBtn.hidden) stopWait(shownWait);
         clearEmailError();
         emailSendError.hidden = true; // it was about another try
+        if (emailDropBtn.hidden) {
+            stopWait(shownWait);
+            dropMissedError();
+        } else {
+            showMissedError();
+        }
         showEmailStep('form');
         emailInput.focus();
     });
@@ -1088,6 +1089,7 @@ Nice to Have
         }
         emailModal.style.setProperty('--modal-top', `${visualViewport.offsetTop}px`);
         emailModal.style.setProperty('--modal-height', `${visualViewport.height}px`);
+        clearToast();
         // The keyboard has just shrunk the dialog: keep the field being typed in on screen.
         if (document.activeElement === emailInput) keepTypingInView();
     }
@@ -1150,6 +1152,21 @@ Nice to Have
     // Why the email didn't go, above the buttons until the next try or a changed address.
     const emailSendError = document.getElementById('emailSendError');
     let missedSendError = null; // { email, msg, scan, said }: it came while the box was closed
+    function dropMissedError() {
+        // Gone from the page too, or it would contradict what happens next.
+        if (missedSendError && document.getElementById('toastMessage').textContent === missedSendError.said) hideToast();
+        missedSendError = null;
+    }
+    // Puts it in the form. An earlier scan's is not about the report this form sends.
+    function showMissedError() {
+        if (!missedSendError || missedSendError.scan !== lastScanData) return;
+        const { email, msg } = missedSendError;
+        dropMissedError();
+        clearToast();
+        emailInput.value = email;
+        emailSendError.hidden = false;
+        announce(emailSendError, msg);
+    }
     function showSendError(email, msg) {
         if (emailModal.style.display !== 'flex') {
             // Never open the box by itself: the visitor may be typing on the page, and their
@@ -1422,7 +1439,7 @@ Nice to Have
         }
 
         if (!lastScanData) return;
-        missedSendError = null;
+        dropMissedError();
         // Paused while this try runs, so the report can't be sent twice.
         const paused = stopUnconfirmedWait();
 
@@ -1512,7 +1529,10 @@ Nice to Have
         announce(document.getElementById('toastLive'), message);
 
         toastClose.hidden = kind !== 'keep';
-        if (emailModal.style.display === 'flex') clearToast();
+        if (emailModal.style.display === 'flex') {
+            clearToast();
+            if (document.activeElement === emailInput) keepTypingInView();
+        }
 
         clearTimeout(toastTimer); // or the last message's timer would hide this one early
         if (kind === 'progress' || kind === 'keep') return;

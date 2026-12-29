@@ -966,6 +966,96 @@ test.describe('Report: download and email', () => {
     });
   }
 
+  // Send is pressed and the box closed before the answer comes.
+  const closeWhileSending = async (page: Page, address: string, mode: 'lost' | 'down') => {
+    await page.request.post(`/__user-check/resend/${mode}`);
+    await page.route(isRoute, async (route) => {
+      await new Promise((done) => setTimeout(done, 700));
+      await route.continue();
+    }, { times: 1 });
+    await page.locator('#emailInput').fill(address);
+    await page.locator('#sendEmailBtn').click();
+    await page.locator('#closeModal').click();
+    await expect(page.locator('#toastMessage')).toHaveText(mode === 'down' ? NOT_SENT : NOT_CONFIRMED);
+    await page.request.post('/__user-check/resend/ok');
+  };
+  const newerScan = async (page: Page) => {
+    await page.locator('#rescanUpdatedBtn').click();
+    await page.locator('#demoScanBtn').click();
+    await expect(page.locator('#exampleNote')).toBeVisible();
+  };
+
+  test('an address the visitor turned down does not come back', async ({ page, guard }) => {
+    guard.allowConsole.push(/status of 500/);
+    await scanPasted(page);
+    await page.locator('#emailReportBtn').click();
+    await closeWhileSending(page, `mistyped.${test.info().project.name}@example.com`, 'lost');
+    await page.locator('#emailReportBtn').click();
+    await page.locator('#emailChangeBtn').click();
+    await expect(page.locator('#toast')).toBeHidden();
+    await page.locator('#cancelModal').click();
+    await page.locator('#emailReportBtn').click();
+    await expect(page.locator('#emailInput')).toHaveValue('');
+    await expect(page.locator('#emailSendError')).toBeHidden();
+  });
+
+  test('a message about an older try goes once a newer one is sent', async ({ page, guard }) => {
+    guard.allowConsole.push(/status of 500/);
+    const address = `newertry.${test.info().project.name}@example.com`;
+    await scanPasted(page);
+    await page.locator('#emailReportBtn').click();
+    await closeWhileSending(page, address, 'down');
+    await newerScan(page);
+    await expect(page.locator('#toast')).toBeVisible();
+    await askForReport(page, address);
+    await expect(page.locator('#emailWaitText')).toContainText(address);
+    await expect(page.locator('#toast')).toBeHidden();
+  });
+
+  test('"Email the newest instead" still says why the newest did not go', async ({ page, guard }) => {
+    guard.allowConsole.push(/status of 500/);
+    const address = `why.${test.info().project.name}@example.com`;
+    await scanPasted(page);
+    await askForReport(page, `first.${address}`);
+    await expect(page.locator('#emailWaitText')).toContainText(address);
+    await page.locator('#closeModal').click();
+    await newerScan(page);
+    await page.locator('#emailReportBtn').click();
+    await page.getByRole('button', { name: 'Email the newest instead' }).click();
+    await closeWhileSending(page, address, 'down');
+    await page.locator('#emailReportBtn').click();
+    await page.getByRole('button', { name: 'Email the newest instead' }).click();
+    await expect(page.locator('#emailSendError')).toBeVisible();
+    await expect(page.locator('#emailSendError')).toHaveText(NOT_SENT);
+    await expect(page.locator('#emailInput')).toHaveValue(address);
+  });
+
+  test('a message that arrives above a phone keyboard leaves the field in view', async ({ page, guard }) => {
+    guard.allowConsole.push(/status of 500/);
+    const address = `keys.${test.info().project.name}@example.com`;
+    await page.setViewportSize({ width: 375, height: 667 });
+    await scanPasted(page);
+    await askForReport(page, address);
+    await expect(page.locator('#emailWaitText')).toContainText(address);
+    await page.locator('#closeModal').click();
+    await newerScan(page);
+    await page.locator('#emailReportBtn').click();
+    await page.getByRole('button', { name: 'Email the newest instead' }).click();
+    await page.setViewportSize({ width: 375, height: 300 }); // the keyboard is up
+    await page.locator('#emailInput').pressSequentially('sam');
+    await page.request.post('/__user-check/resend/down');
+    const token = /confirm-email\?t=([^\s"&]+)/.exec((await outboxFor(page, address)).at(-1).text)?.[1] ?? '';
+    await page.request.post('/confirm-email', { form: { t: token } });
+    await expect(page.locator('#toastClose')).toBeVisible({ timeout: 20_000 });
+    await expect(page.locator('#emailInput')).toBeFocused();
+    expect((await coveredInBox(page)).filter((id) => id !== 'closeModal')).toEqual([]);
+    // And when the keyboard comes up after the message.
+    await page.setViewportSize({ width: 375, height: 667 });
+    await expect.poll(() => coveredInBox(page)).toEqual([]);
+    await page.setViewportSize({ width: 375, height: 300 });
+    await expect.poll(async () => (await coveredInBox(page)).filter((id) => id !== 'closeModal')).toEqual([]);
+  });
+
   test('a report that fails while the box waits puts focus on the reason, not on Send', async ({ page, guard }) => {
     guard.allowConsole.push(/status of 500/);
     const address = `waiting.${test.info().project.name}@example.com`;
