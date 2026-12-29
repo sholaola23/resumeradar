@@ -41,6 +41,11 @@ class DegreeLevels(unittest.TestCase):
         'MPhys Physics': {'degree', 'bachelor', 'master'},
         'MPhil History': {'degree', 'bachelor', 'master'},
         'LLM International Law': {'degree', 'bachelor', 'master'},
+        'MEd Educational Leadership': {'degree', 'bachelor', 'master'},
+        'MSci Physics': {'degree', 'bachelor', 'master'},
+        'BSc and postgraduate degree in Law': {'degree', 'bachelor', 'master'},
+        'University of Leeds, MA English': {'degree', 'bachelor', 'master'},
+        'EdD Education': {'degree', 'bachelor', 'master', 'phd'},
         'MBA': {'degree', 'bachelor', 'master', 'mba'},
         'Master of Business Administration': {'degree', 'bachelor', 'master', 'mba'},
         'PhD Physics': {'degree', 'bachelor', 'master', 'phd'},
@@ -72,7 +77,7 @@ class DegreeLevels(unittest.TestCase):
         for wording in ("a bachelor's or master's degree", "a Bachelor's degree or a Master's degree",
                         "a BSc with 5 years' experience, or an MSc", 'a BS/MS', 'a BS, MS or PhD in Biology',
                         "a bachelor's degree, master's degree or PhD", 'a degree or MBA', 'a B.Sc. (Hons) or M.Sc.',
-                        "an undergraduate or master's degree", 'an undergraduate or postgraduate degree'):
+                        "an undergraduate or master's degree", "an undergraduate or master's qualification", 'an undergraduate or postgraduate degree'):
             with self.subTest(wording=wording):
                 result = score(cv_with('BSc Mathematics'), ad_for(wording))
                 self.assertEqual(terms(result, 'missing_keywords'), set())
@@ -80,7 +85,11 @@ class DegreeLevels(unittest.TestCase):
     def test_separate_levels_are_not_a_choice(self):
         for wording, missing in (('a BSc. MSc or PhD preferred', {'msc', 'phd'}),
                                  ('a BSc in Maths or Physics, MSc preferred', {'msc'}),
-                                 ("a bachelor's degree (master's preferred)", {'master'})):
+                                 ("a bachelor's degree (master's preferred)", {'master'}),
+                                 ("a bachelor's degree\nMaster's or PhD preferred", {'master', 'phd'}),
+                                 ("a bachelor's degree, Master's or PhD preferred", {'master', 'phd'}),
+                                 ("a bachelor's degree is required, PRINCE2 or a master's desirable", {'master'}),
+                                 ('a degree and experience of Python or an MSc is desirable', {'msc'})):
             with self.subTest(wording=wording):
                 result = score(cv_with('BSc Mathematics'), ad_for(wording))
                 self.assertEqual(terms(result, 'missing_keywords') & {'msc', 'phd', 'master'}, missing)
@@ -88,9 +97,20 @@ class DegreeLevels(unittest.TestCase):
     def test_other_peoples_degrees_and_plans_do_not_count(self):
         self.assertEqual(score('SQL', 'Supervise PhD students. SQL, Python.')['missing_keywords'].get('education', []), [])
         for text in ('Supervised PhD students.', 'Studying for a PhD.', 'I do not have a Ph.D.',
-                     'Tracked the MSCI World index.', 'Put an LLM in production.', 'LLM tools for law firms.'):
+                     'Supervised Ph.D. students.', 'Taught M.Sc. students.', 'No DPhil.', 'No MPhil.', 'Working towards an MRes.',
+                     'Studying MPhil', 'Ph.D. Physics (in progress, due 2027)', 'M.Sc. Data Science, expected 2027', 'No MEd',
+                     'Built LLM law search.', 'Limited to 70 MPH', 'Tracked the MSCI World index.', 'Put an LLM in production.', 'LLM tools for law firms.'):
             with self.subTest(text=text):
                 self.assertEqual(engine.extract_keywords_from_text(text)['education'], set())
+
+    def test_a_state_code_is_not_a_masters(self):
+        self.assertEqual(engine.extract_keywords_from_text('Boston, MA, BSc Physics')['education'], {'bsc'})
+        self.assertNotIn('master', engine.extract_keywords_from_text('Boston, MA, PhD or BSc needed', strict=True)['education'])
+
+    def test_an_undergraduate_option_stays_in_the_lists(self):
+        for held in ('BSc Mathematics', 'MSc Statistics'):
+            result = score(cv_with(held), ad_for("an undergraduate or master's qualification"))
+            self.assertEqual(len(result['matched_keywords']['education']), 1)
 
     def test_the_reason_names_the_degree_on_the_cv(self):
         cv, jd = cv_with('MSc Statistics'), ad_for("a bachelor's degree")
@@ -118,6 +138,17 @@ class SkillsNextToOtherScripts(unittest.TestCase):
 
     def test_a_longer_word_still_does_not_count(self):
         self.assertNotIn('java', engine.extract_keywords_from_text('熟练使用JavaScript开发')['technical_skills'])
+
+    def test_a_skill_the_cv_denies_does_not_count(self):
+        for cv in ('没有Python经验，不会Java', '沒有AWS经验', '无Python、Java经验', 'Pythonの経験はありません', 'Java未経験', 'Python 경험 없음'):
+            with self.subTest(cv=cv):
+                self.assertEqual(engine.extract_keywords_from_text(cv)['technical_skills'], set())
+        self.assertIn('kubernetes', engine.extract_keywords_from_text('没有停机地部署Kubernetes')['technical_skills'])
+
+    def test_and_is_not_read_as_or(self):
+        for jd, choices in (('CIMA와 ACCA 필수', []), ('需要CIMA和ACCA', []), ('CIMA或ACCA', [frozenset({'cima', 'acca'})])):
+            with self.subTest(jd=jd):
+                self.assertEqual(engine.extract_keywords_from_text(jd, strict=True)['certification_alternatives'], choices)
 
     def test_the_job_ad_is_read_the_same_way(self):
         jd = '要求：熟悉Python和SQL，会用Tableau或Power BI。'
@@ -174,6 +205,8 @@ class SkillsSplitOverTwoLines(unittest.TestCase):
     def test_neighbouring_list_items_do_not_make_a_skill(self):
         for text, term in (('Time Management\nAccounts Payable', 'management accounts'),
                            ('Team Management\nAccounts', 'management accounts'),
+                           ('Operated the milling machine\nlearning new skills', 'machine learning'),
+                           ('Machine\nLearning and Development Manager', 'machine learning'),
                            ('Azure, AWS\nCertified Scrum Master', 'aws certified'),
                            ('Cleaned sales data\nEntry to the role came later', 'data entry'),
                            ('Taught Key Stage\n1. Planned lessons', 'key stage 1'),
