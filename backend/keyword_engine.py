@@ -1551,15 +1551,12 @@ _MARK = r"(?:\s*:\s*|[^\S\n]*[(\[|–—‑−-]+\s*)"
 _CLAUSE_END = r"(?=[^\S\n]*(?:\.(?!\s*\d)|[,;)\]|•·\n]|$)|[^\S\n]+[–—-])"
 _SO_FAR = (r"(?:" + _CLAUSE_END + r"|(?=[^\S\n]*[(/!])|(?=" + _GAP + r"(?:yet|so\s+far|as\s+yet|to\s+date|"
            r"at\s+(?:present|all|the\s+moment)|currently|for\s+now|held|and|but|however|though|although)\b))")
-_KNOWN = (r"(?:" + "|".join(re.escape(name) for name in sorted(TECHNICAL_SKILLS | CERTIFICATIONS, key=len, reverse=True)) +
-          r")(?!\w)")
-# "in production systems", "in live systems", "of any kind": how or where, not what.
-# "in production Kubernetes" names another skill, so it isn't one of these.
-_WHERE = (r"(?:(?:in|on|at|for|of)" + _GAP + r"(?:"
-          r"(?:(?:a|the|our)" + _GAP + r")?(?:my|our|any|this|production|use)\b(?!(?:" + _GAP + r"\w+)?" + _GAP + _KNOWN + r")"
-          r"|(?:(?:an?|the)" + _GAP + r")?(?:(?:current|last|previous|live|commercial|professional|real(?:[- ](?:world|life))?|paid|"
-          r"work|business|client|customer)" + _GAP + r"){0,2}(?:practice|work|industry|roles?|jobs?|positions?|projects?|"
-          r"settings?|environments?|contexts?|systems?|clusters?|servers?|workplace|past|real[- ](?:world|life))\b" + _SO_FAR + r"))")
+# "in production systems", "in my last job", "of any kind": how or where, not what.
+_WHERE = (r"(?:(?:in|on|at|for|of)" + _GAP + r"(?:(?:my|this|use)\b|(?:(?:an?|the|our|any)" + _GAP + r")?(?:(?:current|last|"
+          r"previous|production|live|commercial|professional|real(?:[- ](?:world|life))?|paid|work|business|client|customer)" +
+          _GAP + r"){0,2}(?:production|practice|work|industry|roles?|jobs?|positions?|projects?|settings?|environments?|"
+          r"contexts?|systems?|clusters?|servers?|estates?|workplace|past|kind|sort|type|use|real[- ](?:world|life))\b" +
+          _SO_FAR + r"))")
 _TOPIC = r"(?:area|field|tool|platform|software|system|technology|subject|language)s?\b"
 _THE_SAME = (r"(?:(?:it|them|those|either|both)\b|(?:this|that|these|any)(?:" + _SO_FAR + r"|" + _GAP +
              r"(?:in|at|on|for|outside|of)\b)|(?:the|this|that|these)" + _GAP + _TOPIC + r")")
@@ -1568,7 +1565,8 @@ _ONLY_STUDY = r"(?:tutorials?|courses?|reading|theory|study|training|university|
 _OF_SOMETHING_ELSE = (
     r"(?:(?!" + _GAP + _WHERE + r")" + _GAP + r"(?:yet" + _GAP + r")?(?:with|of|using|on|in)" + _GAP + r"(?:using" + _GAP + r")?(?!" + _THE_SAME + r")"
     r"|" + _GAP + r"(?:beyond|outside)" + _GAP + r"(?!(?:of" + _GAP + r")?(?:" + _THE_SAME + r"|" + _ONLY_STUDY + r"))"
-    r"|" + _GAP + r"(?:needed|required|necessary|gaps?|like)\b"
+    r"|" + _GAP + r"(?:needed|required|necessary|gaps?)\b"
+    r"|" + _GAP + r"like" + _GAP + r"(?!" + _THE_SAME + r")"
     r"|" + _GAP + r"(?!using\b)\w+ing" + _GAP + r"(?!(?:(?:with|in|on)" + _GAP + r")?" + _THE_SAME + r"))")
 _NOW_QUALIFIED = r"(?:certified|qualified|accredited|registered|licensed|chartered)\b"
 # "CCNA – not yet CCNP": the next certificate is missing, not this one.
@@ -1577,22 +1575,22 @@ _NAMED = r"(?:" + "|".join(re.escape(name) for name in sorted(CERTIFICATIONS, ke
 # and "not used in my current role" says it was used in another.
 _NOT_NOW = _GAP + r"in" + _GAP + r"(?:(?:my|the|this)" + _GAP + r")?(?:current|present|last|latest|previous)\b"
 _USED = (r"(?:known|used|learn(?:ed|t))(?:" + _SO_FAR + r"|" + _GAP + r"(?:" + _THE_SAME +
-         r"|(?:in|at(?!" + _GAP + r"(?:school|college|uni\w*)\b)|on|as|outside|much|directly|personally|(?:professional|commercial)ly|for\s+work)\b|before" + _SO_FAR + r"))")
+         r"|(?:in|at(?!" + _GAP + r"school\b)|on|as|outside|much|directly|personally|(?:professional|commercial)ly|for\s+work)\b|before" + _SO_FAR + r"))")
 _NOT_YET = (r"not\s+yet\b(?:" + _GAP + _USED + r"|(?!" + _GAP + r"(?:" + _NOW_QUALIFIED +
-            r"|known\b|used\b|learn(?:ed|t)\b|practitioner\b|expert\b|advanced\b|fluent\b|expired\b|an?" + _GAP + r"(?:expert|specialist)\b|\d|" + _NAMED + r"|(?:confident|proficient|familiar|comfortable|experienced|trained|skilled)" + _OF_SOMETHING_ELSE + r"))(?:" + _GAP + r"\w+" + _CLAUSE_END + r")?)")
+            r"|known\b|used\b|learn(?:ed|t)\b|practitioner\b|expert\b|advanced\b|fluent\b|expired\b|an?" + _GAP + r"(?:expert|specialist)\b|\d|" + _NAMED + r"|(?!covered|taught)\w+" + _OF_SOMETHING_ELSE + r"))(?:" + _GAP + r"\w+" + _CLAUSE_END + r")?)")
 _NOT_ANY = r"(?:no|zero)\s+" + _KIND + r"{%s}" + _HELD + r"\b(?!" + _OF_SOMETHING_ELSE + r")"
-_NONE = (r"(?:none\b(?!" + _GAP + r"(?:of|lost|missed|reported|failed|overspent|overdue|outstanding|late|refused|missing|injured|open)\b)"
+_NONE = (r"(?:none\b(?!" + _GAP + r"(?:of|lost|missed|reported|failed|overspent|overdue|outstanding|late|refused|missing|injured|open|(?:needed|required)(?!" + _GAP + r"so\b))\b)"
          r"|(?:no|nil|never|n/a)" + _CLAUSE_END + r")")
 # Keeping these small is an achievement: "Kubernetes: minimal downtime".
-_KEPT_LOW = (r"(?:downtime|disruption|budgets?|resources?|funding|supervision|guidance|support|waste|wastage|errors?|defects?|"
-             r"complaints?|staff\w*|time|notice|sizes?|images?|impact|risks?|delays?|costs?|space|turnover)\b")
+_KEPT_LOW = (r"(?:downtime|disruption|budgets?|resources?|funding|supervision|guidance|waste|wastage|errors?|defects?|"
+             r"complaints?|staff\w*|notice|sizes?|access|outages?|overspend\w*|loss(?:es)?|rework|latency|defects?|bugs?|issues?|images?|impact|risks?|delays?|costs?|space|turnover)\b")
 NOT_HELD = (
     r"(?:(?:" + _GAP + _HELD + r")?(?:"
     r"(?:" + _MARK + r"|\s+)(?:" + _NOT_ANY % "0" + r"|" + _NOT_YET + r"|(?:never|not(?!\s+\w+" + _NOT_NOW + r"))\s+" + _USED + r")"
     r"|(?:" + _MARK + r"|" + _GAP + r")" + _NOT_ANY % "1,3" +
     r"|" + _MARK + r"(?:" + _NONE + r"|working\s+towards(?:" + _SO_FAR + r"|" + _GAP + r"(?:it\b|this\b|learning\b|my\s+first\b|"
     r"(?:(?:the|my|an?)\s+)?(?:exams?|assessments?|proficiency|competen\w+|fluency)\b)))"
-    r"|\s*:\s*(?:limited|minimal)\b(?!" + _GAP + r"(?:(?:\w+" + _GAP + r")?" + _KEPT_LOW + r"|" + _KIND + r"{0,3}" + _HELD +
+    r"|\s*:\s*(?:limited|minimal)\b(?!" + _GAP + r"(?:(?:(?!practi|training|commercial|hands|use)\w+" + _GAP + r")?" + _KEPT_LOW + r"|" + _KIND + r"{0,3}" + _HELD +
     r"\b(?!" + _GAP + r"in\b)" + _OF_SOMETHING_ELSE + r"))))")
 # A card or qualification can also be denied by its own name ("CSCS gold card:
 # none") or as a qualification ("PRINCE2 – not yet certified"). "AWS – no
@@ -1602,12 +1600,12 @@ NOT_HELD = (
 _QUALIFICATION = r"(?:cards?|certificat(?:es?|ions?)|qualifications?|licen[cs]es?)"
 _NO_QUALIFICATION = (r"no\s+(?:(?:formal|current|valid|such|official|relevant)\s+)?" +
                      _QUALIFICATION + r"\b(?:" + _SO_FAR + r"|" + _GAP + r"(?:in|for)" + _GAP + _THE_SAME + r")")
-_NO_STAGE = _MARK + r"no\s+(?:foundation|practitioner|professional)\s+" + _QUALIFICATION + r"\b" + _SO_FAR
+_NO_STAGE = r"(?:" + _MARK + r"|" + _GAP + r")no\s+(?:foundation|practitioner|professional)\s+" + _QUALIFICATION + r"\b" + _SO_FAR
 _WHEN = (r"(?:\d|early|mid|late|spring|summer|autumn|winter|this|next|jan|feb|mar(?:ch)?\b|apr|may\b|june?\b|july?\b|"
          r"aug|sep|oct|nov|dec)")
 _WHOLE_GOAL = (r"(?:" + _SO_FAR + r"|" + _GAP + r"(?:it\b|this\b|(?:(?:the|my|its|full|final|an?(?=" + _GAP + r"(?:distinction|merit|first|pass)\b))" + _GAP + r"){0,2}"
-               r"(?:exams?|assessments?|certification|qualification|accreditation|membership|completion|finals|papers?|"
-               r"distinction|merit|first|pass)\b(?!" + _GAP + r"(?:in|as|of|for|with|at|by|from|to)\b(?!" + _GAP + _WHEN + r"))))")
+               r"(?:exams?|assessments?|certification|qualification|accreditation|membership|completion|finals|final(?=" + _SO_FAR + r")|papers?|"
+               r"distinction|merit|first|pass)\b(?!" + _GAP + r"(?:(?:in|as|of|for)\b|(?:with|by|from)" + _GAP + _NAMED + r")(?!" + _GAP + _WHEN + r"))))")
 _FIRST_STAGE = (_GAP + r"(?:(?:the|my|full)" + _GAP + r")?(?:(?:foundation|practitioner|level|chartered)\b"
                 r"|(?:\w+" + _GAP + r"){0,2}card\b)")
 # "MSc: working towards" anything but a job or another certificate.
@@ -1616,7 +1614,10 @@ _TOWARDS_IT = (
     r"|(?:\w+" + _GAP + r"){0,3}(?:career|promotion|role|job|position)\b))")
 # "PRINCE2 – no commercial experience" still holds PRINCE2, so experience isn't one of these.
 _NOT_THERE = (r"(?:(?:" + _MARK + r"|\s+)(?:" + _NOT_YET + r"|(?:not|never)\s+used" + _SO_FAR + r")|" + _MARK + _NONE +
-              r"|\s*:\s*(?:limited|minimal)" + _SO_FAR + r")")
+              r"|(?:" + _MARK + r"|" + _GAP + r")(?:no|zero)\s+" + _KIND + r"{0,3}(?!experience)" + _HELD + r"\b(?!" + _OF_SOMETHING_ELSE + r")"
+              r"|\s*:\s*(?:limited|minimal)(?:" + _SO_FAR + r"|" + _GAP + r"(?!experience)" + _HELD + r"\b(?!" + _OF_SOMETHING_ELSE + r")))")
+# "PRINCE2, Kubernetes – none" denies the whole list, so the qualification too.
+_ALL_OF_IT = (_MARK + r"(?:" + _NONE + r"|(?:not\s+yet(?:" + _GAP + r"started)?|working\s+towards)" + _SO_FAR + r")")
 _NOT_QUALIFIED = (
     r"(?:(?:" + _GAP + r"(?:\w+" + _GAP + r"){0,2}" + _QUALIFICATION +
     r"|" + _GAP + r"(?:foundation|practitioner|associate|professional|v?\d\w*))?(?:" + _NOT_THERE + r"|(?:" + _MARK + r"|" + _GAP + r")(?:"
@@ -1630,7 +1631,8 @@ _NOT_QUALIFIED = (
 _NOT_GRADUATED = (
     r"(?:(?:" + _GAP + r"\w+){0,4}" + _MARK + r"(?:working\s+towards" + _WHOLE_GOAL +
     r"|not\s+(?:yet\s+)?(?:started|held|obtained|achieved|passed|completed|finished|awarded|graduated|submitted)\b"
-    r"(?!" + _GAP + r"(?:for|to|with|in|as|by|my|the|an?)\b)|not\s+yet" + _SO_FAR + r"|no\s+qualification\b" + _SO_FAR + r")"
+    r"(?!" + _GAP + r"(?:for|to|with|in|as|by)\b)(?<!passed(?=" + _GAP + r"(?:my|the)" + _GAP +
+    r"(?!final|last|exam|course|degree|year|module)))|not\s+yet" + _SO_FAR + r"|no\s+qualification\b" + _SO_FAR + r")"
     r"|" + _MARK + _NONE + r"|" + _TOWARDS_IT + r")")
 
 
@@ -1642,17 +1644,18 @@ def _blank_denied_lists(text, words, term, join, suffix):
     position leads, so nothing is read twice.
     Every reading of a term still counts: "ECS/CSCS gold card: none" is one
     denied card, although "ECS" and "CSCS" are terms too.
+    Returns the text, and for each blanked list where it, its denial and its end are.
     """
     joined, denied = re.compile(join, re.I), re.compile(suffix, re.I)
     words = [(word, _whole_word(word)) for word in words]
-    ends = {}  # where a denied list can start -> where its denial ends
+    ends = {}  # where a denied list can start -> where its denial starts and ends
     leads = {}  # where a term can end -> the same, or None
 
     def leads_to(end):
         if end not in leads:
             joiner = joined.match(text, end)
             denial = denied.match(text, end)
-            leads[end] = (joiner and ends.get(joiner.end())) or (denial and denial.end())
+            leads[end] = (joiner and ends.get(joiner.end())) or (denial and denial.span())
         return leads[end]
 
     def denial_from(start):
@@ -1676,12 +1679,14 @@ def _blank_denied_lists(text, words, term, join, suffix):
         end = denial_from(start)
         if end:
             ends[start] = end
-    pieces, cursor = [], 0
+    pieces, cursor, spans = [], 0, []
     for start in sorted(ends):
         if start >= cursor:
-            pieces += [text[cursor:start], ' ' * (ends[start] - start)]
-            cursor = ends[start]
-    return ''.join(pieces) + text[cursor:]
+            denial, end = ends[start]
+            pieces += [text[cursor:start], ' ' * (end - start)]
+            spans.append((start, denial, end))
+            cursor = end
+    return ''.join(pieces) + text[cursor:], spans
 
 
 def _positive_evidence(text):
@@ -1714,8 +1719,9 @@ def _positive_evidence(text):
               r"|\b(?:keen|eager|hoping|hope|want(?:ing)?|looking|plan(?:ning)?|beginning|starting)\s+to\s+(?:learn|grow\s+into|"
               r"get\s+into|move\s+into|pick\s+up|gain|develop|study|train\s+in)\s+" + article +
               r"|(?<!machine\s)(?<!deep\s)\b(?:currently\s+)?(?:learning|studying)(?:\s*:)?\s+"
-              r"|\b(?:working|work)\s+(?:towards|through)\s+" + article + r"(?:my\s+)?(?:(?:exams?|accreditation|certification|"
-              r"qualification|membership|registration)\s+(?:with|of|in|from)\s+|\w+\s+)?"
+              r"|\b(?:working|work)\s+(?:towards|through)\s+" + article + r"(?:\w+\s+)?"
+              r"|\bworking\s+towards\s+" + article + r"(?:my\s+)?(?:exams?|accreditation|certification|"
+              r"qualification|membership|registration)\s+(?:with|of|in|from)\s+"
               r"|\b(?:route|course|programme|training)\s+leading\s+to\s+" + article +
               r"|\bbuild(?:ing)?\s+up\s+(?:my|more|some)\s+"
               # A career change names where the person is heading, not what they have done.
@@ -1736,7 +1742,7 @@ def _positive_evidence(text):
         text = text[:start] + " " * (end - start) + text[end:]
     # "2023 – present" is a date range, not presentation skills.
     text = re.sub(r"(?<=\d)\s*(?:[–—-]|to)\s*present\b", blank, text, flags=re.I)
-    skills_read = _blank_denied_lists(text, words, term, join, NOT_HELD)
+    skills_read, denied = _blank_denied_lists(text, words, term, join, NOT_HELD)
     read = {}
     degrees = EDUCATION_KEYWORDS - TECHNICAL_SKILLS
     # "MSc, PRINCE2: none" is one list, so certificates are read with degrees too.
@@ -1744,23 +1750,26 @@ def _positive_evidence(text):
         names = [re.escape(word) for word in sorted(group, key=len, reverse=True)]
         names += [alias for word in sorted(group) for alias in TERM_ALIASES.get(word, ())]
         any_name = r'(?<!\w)(?:' + '|'.join(names) + r')(?!\w)'
-        read[suffix] = _blank_denied_lists(text, names, any_name, join, suffix)
-    # A qualification is only denied as one, whatever the CV says about experience.
-    skills_read, kept = list(skills_read), False
-    for name in re.finditer(any_name, text, re.I):
-        if name.group(0).lower() not in TECHNICAL_SKILLS:
-            kept = kept or "".join(skills_read[name.start():name.end()]) != name.group(0)
-            skills_read[name.start():name.end()] = name.group(0)
-    # "MSc, Kubernetes: none" denies all of it. Only needed when a qualification was put back.
-    if kept:
-        read["none"] = _blank_denied_lists(text, words, term, join, _MARK + r"(?:" + _NONE + r"|not\s+yet" + _SO_FAR + r")")
+        read[suffix], _ = _blank_denied_lists(text, names, any_name, join, suffix)
+    # A qualification is only denied as one, whatever the CV says about experience,
+    # unless the whole list is: "PRINCE2, SQL – none".
+    skills_read = list(skills_read)
+    whole = re.compile(_ALL_OF_IT, re.I)
+    for start, denial, end in denied:
+        if whole.match(text, denial):
+            continue
+        for name in re.finditer(any_name, text[start:end], re.I):
+            if name.group(0).lower() not in TECHNICAL_SKILLS:
+                skills_read[start + name.start():start + name.end()] = name.group(0)
     # A denied word is held as "\0", which isn't a space, until the lead-ins are read:
     # "Learning SQL – no experience" and "SQL: never used" both stop at their own line.
     text = "".join("\0" if any(char != original for char in chars) else original
                    for original, *chars in zip(text, skills_read, *read.values()))
     # "Learning: SQL – not yet used, Python" is still one list.
+    study = r"(?<!machine\s)(?<!deep\s)\b(?:learning|studying)(?:\s*:)?\s+"
     listed = r'(?:' + term + r'|\0+(?:' + _GAP + r'\0+)*\)?)'
-    terms = listed + r'(?:' + join + listed + r')*'
+    text = re.sub(study + listed + r'(?:' + join + listed + r')*', blank, text, flags=re.I)
+    terms = term + r'(?:' + join + term + r')*'
     text = re.sub(r'(?:' + prefix + r')' + terms + r'(?:\s+' + experience + r')?', blank, text, flags=re.I).replace("\0", " ")
     # "I have not yet held a site role or managed trades": everything up to
     # the end of that clause is something the person has not done.

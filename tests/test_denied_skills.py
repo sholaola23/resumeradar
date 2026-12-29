@@ -64,7 +64,8 @@ class DeniedSkillTests(unittest.TestCase):
         for rest in ("no experience in live projects", "no experience in a real-world setting", "no experience in my last two roles",
                      "never used in my current role", "not yet used in my current role", "not yet a strong skill",
                      "no experience in production systems", "no experience of any kind", "limited real-world experience",
-                     "limited experience in a team", "limited to basics", "limited to one course", "limited awareness",
+                     "limited experience in a team", "limited to basics", "limited practice time", "limited commercial support",
+                     "no experience like this", "never used at Unilever", "never used at university", "limited to one course", "limited awareness",
                      "not yet covered in training", "limited working knowledge", "limited theoretical knowledge", "limited basic knowledge",
                      "limited to tutorials", "working towards learning it"):
             with self.subTest(rest=rest):
@@ -77,6 +78,13 @@ class DeniedSkillTests(unittest.TestCase):
                            ("Teamwork and communication – no experience in a care home", "communication"),
                            ("Teamwork, communication – no experience yet in retail", "communication"),
                            ("Python – no experience in production Kubernetes", "python"),
+                           ("Python: no experience in our legacy COBOL", "python"),
+                           ("Python: no experience in any web framework", "python"),
+                           ("Python: no experience in production K8s", "python"),
+                           ("Python: not yet working with Django", "python"), ("Python – none needed", "python"),
+                           ("Python: never used at school, 5 years at work", "python"),
+                           ("Python – no experience like shipping to a million users", "python"),
+                           ("Tutor: work through exams in Python with students", "python"),
                            ("Python – not used in my current job", "python"), ("Python: not used before 2020", "python"),
                            ("Testing: nil defects", "testing"), ("Payroll: nil errors in 3 years", "payroll"),
                            ("First aid – not yet expired", "first aid")):
@@ -96,7 +104,10 @@ class DeniedSkillTests(unittest.TestCase):
                      "Currently learning Kubernetes (no commercial experience) and Python"):
             with self.subTest(line=line):
                 self.assertFalse(held(line) & {"kubernetes", "python"})
-        self.assertIn("python", held("Learning: Kubernetes – not yet used\nPython"))
+        for line in ("Learning: Kubernetes – not yet used\nPython", "No Docker (none), Python used daily",
+                     "Moving into Kubernetes – no experience, Python"):
+            with self.subTest(line=line):
+                self.assertIn("python", held(line))
 
     def test_no_experience_never_takes_away_a_qualification(self):
         lines = {"CSCS green card": "cscs", "CSCS card": "cscs", "PRINCE2 Practitioner": "prince2", "NEBOSH": "nebosh",
@@ -108,7 +119,13 @@ class DeniedSkillTests(unittest.TestCase):
                     with self.subTest(line=line + mark + rest):
                         self.assertIn(term, held(line + mark + rest))
         self.assertEqual(held("PRINCE2, Kubernetes – no experience") & {"prince2", "kubernetes"}, {"prince2"})
-        self.assertFalse(held("PRINCE2, Kubernetes – none") & {"prince2", "kubernetes"})
+        for rest in ("none", "not yet", "not yet started", "working towards"):
+            with self.subTest(rest=rest):
+                self.assertFalse(held("PRINCE2, Kubernetes – " + rest) & {"prince2", "kubernetes"})
+        for line in ("PRINCE2: no knowledge", "PRINCE2 – no expertise", "PRINCE2: limited knowledge",
+                     "PRINCE2 no foundation certificate"):
+            with self.subTest(line=line):
+                self.assertNotIn("prince2", held(line))
 
     def test_a_degree_stays_while_a_professional_exam_is_open(self):
         for rest in ("working towards the final ACCA exams", "working towards my exams with ACCA",
@@ -125,7 +142,8 @@ class DeniedSkillTests(unittest.TestCase):
             with self.subTest(line=line):
                 self.assertIn("computer science", held(line))
         for line in ("MSc Data Science – not yet completed", "MSc, PRINCE2: none", "PRINCE2, MSc – none", "MSc (not yet graduated)",
-                     "MSc – not yet submitted", "MSc: no qualification", "PRINCE2: no qualifications",
+                     "MSc – not yet submitted",
+                     "MSc – not yet completed the dissertation", "MSc – not yet passed the final year", "MSc: no qualification", "PRINCE2: no qualifications",
                      "MSc Data Science – working towards a distinction", "MSc Data Science – working towards completion in 2027",
                      "PRINCE2 – no certificates", "PRINCE2 – no practitioner certificate", "PRINCE2 – no certification in this",
                      "PRINCE2 – working towards certification in June"):
@@ -152,6 +170,7 @@ class DeniedSkillTests(unittest.TestCase):
     def test_a_small_number_or_budget_is_an_achievement(self):
         for line, term in (("Kubernetes: minimal downtime across 40 releases", "kubernetes"),
                            ("Project management: limited budget of £5k", "project management"),
+                           ("Kubernetes: minimal outages", "kubernetes"), ("Stock control: minimal losses", "stock control"),
                            ("Excel: limited knowledge of macros", "excel"),
                            ("Teamwork: working towards shared goals", "teamwork"),
                            ("Health and safety: none of my sites had an incident", "health and safety")):
@@ -207,6 +226,7 @@ class DeniedQualificationTests(unittest.TestCase):
                  "PRINCE2: working towards certification": "prince2", "PRINCE2 – working towards foundation": "prince2",
                  "ACCA: working towards final papers": "acca", "CIPD – working towards membership": "cipd",
                  "CIPD: working towards a new module": "cipd", "PRINCE2 – not yet booked": "prince2",
+                 "ACCA – working towards exams with Kaplan": "acca", "ACCA – working towards the final": "acca",
                  "CIPD Level 5 – not yet completed": "cipd", "CSCS test – not yet passed": "cscs", "CSCS: no cards": "cscs", "CSCS card: not yet a holder": "cscs",
                  "CSCS card – working towards my green card": "cscs", "NEBOSH – not yet a member": "nebosh"}
         for line, term in lines.items():
