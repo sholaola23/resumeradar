@@ -393,6 +393,10 @@ def clean_text(text):
     # Remove leading/trailing whitespace from each line
     lines = [line.strip() for line in text.split('\n')]
     text = '\n'.join(lines)
+    # Lines that held only spaces are empty now, so a long gap can still be left.
+    # Cut it to 300 line breaks: more than any reader looks across, so no result
+    # changes.
+    text = re.sub(r'\n{300,}', '\n' * 300, text)
     # Remove leading/trailing whitespace from the whole text
     text = text.strip()
     return text
