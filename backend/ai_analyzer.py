@@ -43,10 +43,12 @@ NO_THINKING = {"thinking": {"type": "disabled"}}
 # keyword_engine, so a change there needs a new suffix too.
 # v2: trustworthy score (PR 90); v3: "not required" terms left out; v4: prompt items kept short
 # v5: only checked replies are stored (#143), so a badly shaped v4 answer is never reused
-# v7: degree levels, other scripts and wrapped skills read correctly (#207, #208). v6 is taken by PR #195
+# v6: Claude is told when the CV or job description was cut short (#192)
+# v7: other scripts and skills split over two lines read correctly (#208)
 SCAN_CACHE_TOOL = "scan_suggestions:v7"
 # The same for cover letters. v2: the letter is checked and says what was left out.
-LETTER_CACHE_TOOL = "cover_letter:v2"
+# v3: Claude is told when the CV or job description was cut short (#192)
+LETTER_CACHE_TOOL = "cover_letter:v3"
 # Set on a writing tool's result when it came from the 1-hour cache, so the
 # route can hand back the visitor's daily go (no Claude call was made). The
 # route removes it before replying.
@@ -179,7 +181,7 @@ def _scan_suggestions(message, keyword_results, clinic, sent):
     problems = []
     found, missing = ai_reply.read_json(message, _SCAN_SCHEMA, also=_SCAN_ALSO, problems=problems)
     has_advice = any(found[field] for field in _ADVICE_LISTS)
-    unread = sent.note("The keyword results cover all of it.")
+    unread = sent.note("The advice can miss, or be wrong about, anything after that. The keyword results cover all of it.")
     suggestions = _get_fallback_suggestions(keyword_results)
     for field in ("summary", "cover_letter_points"):
         # The rule-based report has no place for the note on what was not read.
@@ -272,28 +274,29 @@ def get_ai_suggestions(resume_text, job_description, keyword_results, clinic=Fal
         # exact number the user sees (69.6 in prompt vs "70%" on screen reads
         # as two different scores).
         score_value = keyword_results.get("overall_score")
-        match_score = f"{whole_percent(score_value)}%" if score_value is not None else "Not scored — too few recognized job terms"
+        match_score = f"{whole_percent(score_value)}%" if score_value is not None else "Not scored: too few recognised job terms"
         priorities = keyword_results.get('priority_recommendations', [])
-        score_rule = (f"If mentioning the custom keyword coverage estimate, use exactly {match_score}."
+        score_rule = (f'If you mention the score, call it the "keyword match estimate" and use exactly {match_score}.'
                       if score_value is not None else "Do not state or invent a match percentage. The result is Not scored.")
 
         from datetime import datetime
         today = datetime.now().strftime('%B %Y')
 
         sent = ai_input.PromptText()
+        cv, job = sent.cv(resume_text, 6000), sent.job(job_description, 3000)
         prompt = f"""You are an expert career coach and ATS (Applicant Tracking System) optimization specialist.
 Today's date is {today}. Any dates from 2025 or earlier are in the PAST, not the future. Do NOT flag past dates as fake or future-dated.
 
 Analyze this resume against the job description and provide specific, actionable suggestions.
 
 RESUME:
-{sent.cv(resume_text, 6000)}
+{cv}
 
 JOB DESCRIPTION:
-{sent.job(job_description, 3000)}
+{job}
 
 KEYWORD ANALYSIS RESULTS:
-- Custom keyword coverage estimate: {match_score}
+- Keyword match estimate: {match_score}
 - Missing Technical Skills: {', '.join(ai_input.first(missing_technical, 15)) if missing_technical else 'None'}
 - Missing Soft Skills: {', '.join(ai_input.first(missing_soft, 10)) if missing_soft else 'None'}
 - Missing Certifications: {', '.join(ai_input.first(missing_certs, 5)) if missing_certs else 'None'}
@@ -302,8 +305,8 @@ SCORE RULE: {score_rule} This is not an employer score or a prediction of suitab
 PRIORITIZED REQUIREMENTS: {json.dumps(_prompt_priorities(priorities))}
 Use these source-grounded priorities instead of alphabetically choosing tools. Respect required versus preferred criteria and alternative tools. Do not recommend a missing alternative when an accepted tool is already demonstrated.
 EXCLUDED TERMS: {json.dumps(ai_input.first(excluded_terms, _PROMPT_EXCLUDED_TERMS))}. These are satisfied alternatives or lack actionable requirement evidence. Do not describe them as required gaps anywhere, including the summary, quick wins, or keyword suggestions.
-WORDING: Call the document a "CV", not a "resume", and use UK spelling. Write tool and product names with their usual capitalisation (CDN, PostgreSQL).
-TRUTHFULNESS: Never add skills, metrics, or years of experience. Ask the user to supply real evidence; any suggested claim must be conditional on their actual experience. Do not suggest "seniority framing" to conceal an experience shortfall.{role_line}
+WORDING: Call the document a "CV", not a "resume", and use UK spelling. Never use an em dash. Write tool and product names with their usual capitalisation (CDN, PostgreSQL).
+TRUTHFULNESS: Never add skills, metrics, or years of experience. Ask the user to supply real evidence; any suggested claim must be conditional on their actual experience. Do not suggest "seniority framing" to conceal an experience shortfall.{role_line}{sent.cut_short()}
 
 IMPORTANT: Keep your response concise. Each string value should be 1-2 sentences max. Respond with ONLY valid JSON, no other text:
 {{
@@ -340,7 +343,7 @@ IMPORTANT: Keep your response concise. Each string value should be 1-2 sentences
 }}
 
 IMPORTANT COACHING FOCUS:
-- In quick_wins and rewrite_suggestions, actively coach the user to ADD MEASURABLE IMPACT to their experience bullets. Advise them to think about: numbers, percentages, team sizes, time saved, cost reduced, revenue generated, uptime improved, users served, projects delivered. For example: "Your bullet about CI/CD pipelines would be stronger with a metric — how much did deployment time improve? Add the number."
+- In quick_wins and rewrite_suggestions, actively coach the user to ADD MEASURABLE IMPACT to their experience bullets. Advise them to think about: numbers, percentages, team sizes, time saved, cost reduced, revenue generated, uptime improved, users served, projects delivered. For example: "Your bullet about CI/CD pipelines would be stronger with a metric: how much did deployment time improve? Add the number."
 - Do NOT invent numbers for them. Ask them to recall and add their own real figures.
 - Emphasize: recruiters and ATS systems favor bullets with quantified results.
 
@@ -457,6 +460,14 @@ def _failed_call(message, error):
     return {"error": message} if ai_budget.turned_away_unbilled(error) else {"error": message, BILLED: True}
 
 
+def _letter_check(left_out):
+    """What to do about a letter written from cut text: check it against what was cut."""
+    if "Your CV" not in left_out:
+        return "Read the rest of the job description, and add anything important that the letter leaves out."
+    cut = "full CV and job description" if "The job description" in left_out else "full CV"
+    return f"Check the letter against your {cut} before you send it, for anything it gets wrong or leaves out."
+
+
 def generate_cover_letter(resume_text, job_description):
     """
     Generate a tailored cover letter using resume + job description.
@@ -484,34 +495,39 @@ def generate_cover_letter(resume_text, job_description):
         client = make_client(api_key)
 
         from datetime import datetime
-        today = datetime.now().strftime('%B %d, %Y')
+        now = datetime.now()
+        today = f"{now.day} {now:%B %Y}"  # 28 December 2026
 
         sent = ai_input.PromptText()
+        cv, job = sent.cv(resume_text, 6000), sent.job(job_description, 3000)
+        no_gaps = ("\nDo not write that the candidate lacks, does not know or is new to anything the job asks for. Leave it out."
+                   if "Your CV" in sent.left_out else "")
         prompt = f"""You are an expert career coach writing a professional cover letter.
 
 Using the resume and job description below, write a compelling 3-4 paragraph cover letter that:
-1. Opens with a specific, engaging hook — NOT "I am writing to apply for..."
+1. Opens with a specific, engaging hook, NOT "I am writing to apply for..."
 2. Connects the candidate's strongest experiences to the job requirements
 3. Highlights 2-3 measurable achievements from their resume
 4. Closes with enthusiasm and a clear call to action
 5. Uses a professional but warm tone
 
 RESUME:
-{sent.cv(resume_text, 6000)}
+{cv}
 
 JOB DESCRIPTION:
-{sent.job(job_description, 3000)}
+{job}
 
 Today's date: {today}
 
 RULES:
 - Do NOT invent experience or skills not present in the resume
-- Do NOT state a years-of-experience figure unless the resume explicitly states one — never derive it from dates or echo the job description's requirement
-- Do NOT include placeholder text like [Company Name] or [Your Name] — use generic "your team" / "this role" if company name isn't in the job description
-- Keep it under 350 words
+- Do NOT state a years-of-experience figure unless the resume explicitly states one, and never derive it from dates or echo the job description's requirement
+- Do NOT include placeholder text like [Company Name] or [Your Name]. Use generic "your team" / "this role" if company name isn't in the job description
+- Write 250 to 300 words, and never more than 350
+- Use UK spelling, and never use an em dash
 - Write in first person
-- Do NOT include "Dear Hiring Manager" or sign-off — just the body paragraphs
-- Make every sentence count — no filler
+- Do NOT include "Dear Hiring Manager" or sign-off, just the body paragraphs
+- Make every sentence count, with no filler{sent.cut_short()}{no_gaps}
 
 Write the cover letter body now:"""
 
@@ -538,7 +554,7 @@ Write the cover letter body now:"""
             ai_metrics.record_error(tool)
             return {"error": "Could not generate cover letter. Please try again.", BILLED: True}
 
-        notes = [sent.note("Add anything important that the letter leaves out.")]
+        notes = [sent.note(_letter_check(sent.left_out))]
         if not whole:
             notes.insert(0, "This draft was cut short, so its ending is missing. Finish it yourself or write a new one.")
         result = {"cover_letter": cover_letter}
@@ -781,13 +797,16 @@ def generate_clinic_rewrite(resume_text, job_description, role=None):
     role_line = f"The user is aiming for this kind of role: {role}.\n" if role else ""
 
     sent = ai_input.PromptText(quote=True)  # never saved or emailed
+    cv, job = sent.cv(resume_text, _REWRITE_CV_CHARS), sent.job(job_description, 3000)
+    empty_sections = ("\nLeave a list empty when the text above has nothing for it. Never write \"not stated\" or similar."
+                      if "Your CV" in sent.left_out else "")
     prompt = f"""You are helping a job seeker lay out their CV for one job, so they can paste each section into a CV design template.
 
 CV:
-{sent.cv(resume_text, _REWRITE_CV_CHARS)}
+{cv}
 
 JOB ADVERT:
-{sent.job(job_description, 3000)}
+{job}
 
 {role_line}RULES:
 - Use ONLY facts that are in the CV. Never add experience, employers, dates, qualifications, skills, tools, numbers or results that the CV does not state.
@@ -795,7 +814,7 @@ JOB ADVERT:
 - Put first the skills and experience that match the job advert, in the advert's wording where the CV supports it.
 - Leave out contact details, addresses, dates of birth and ID numbers.
 - Use UK spelling and plain, active language. Start each bullet with an action verb.
-- Summary: 3 sentences at most. Skills: up to 12 short items. Experience: each role as a heading ("Job title, Organisation, dates" as the CV gives them) with 3 to 5 bullets. Education: one line per qualification.
+- Summary: 3 sentences at most. Skills: up to 12 short items. Experience: each role as a heading ("Job title, Organisation, dates" as the CV gives them) with 3 to 5 bullets. Education: one line per qualification.{sent.cut_short()}{empty_sections}
 
 Respond with ONLY valid JSON, no other text:
 {{"summary": "...", "skills": ["..."], "experience": [{{"heading": "...", "bullets": ["..."]}}], "education": ["..."]}}"""

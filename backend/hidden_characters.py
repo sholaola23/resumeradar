@@ -70,21 +70,23 @@ def _mend(match):
     tags ("Power BI|Python|SQL"). Those get a space, so that they still count."""
     pieces = _HIDDEN_RUN.split(match.group(0))
     parts, runs = pieces[::2], pieces[1::2]
+    text, (start, end) = match.string, match.span()
     words, gaps, whole, at = [], [], [], 0
+    if parts[0] in ("s", "S") and text[max(0, start - 1):start] in ("'", "\u2019"):
+        words, gaps, whole, at = [parts[0]], runs[:1], [True], 1   # "Master's|3" is not S3
     while at < len(parts):
-        word, end, joined = parts[at], at + 1, parts[at]
+        word, after_word, joined = parts[at], at + 1, parts[at]
         for index in range(at + 1, len(parts)):
             joined += parts[index]
             keeps_hyphen = _hyphenated(parts[index - 1], parts[index]) and joined.lower() not in _VOCABULARY
             if keeps_hyphen or len(joined) > _LONGEST_WORD:
                 break
             if _known(joined, _WORDS):
-                word, end = joined, index + 1
+                word, after_word = joined, index + 1
         words.append(word)
-        whole.append(end == at + 1)   # it was not broken itself
-        gaps += runs[end - 1:end]
-        at = end
-    text, (start, end) = match.string, match.span()
+        whole.append(after_word == at + 1)   # it was not broken itself
+        gaps += runs[after_word - 1:after_word]
+        at = after_word
     line_before = _HIDDEN_RUN.sub(" ", text[max(0, start - _NEARBY):start].rpartition("\n")[2])
     line_after = _HIDDEN_RUN.sub(" ", text[end:end + _NEARBY].partition("\n")[0])
     mended = words[0]
@@ -100,7 +102,7 @@ def _mend(match):
 def _ends_skill(text):
     """The longest skill at the end of `text`, or ""."""
     words = text.split()[-_MOST_WORDS:]
-    endings = (" ".join(words[at:]) for at in range(len(words)))
+    endings = (re.sub(r"['\u2019]s$", "", " ".join(words[at:])) for at in range(len(words)))
     return next((ending for ending in endings if _known(ending, _SKILLS)), "")
 
 

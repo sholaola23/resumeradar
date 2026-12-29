@@ -141,12 +141,9 @@ class WithoutHiddenTests(unittest.TestCase):
         named = {'r', 'go', 'excel', 'rest', 'print-ready artwork', 'unit testing', 'objective-c', 'p&l'}
         terms = sorted(term for term in LISTED if len(term) > 1 and term != 'scrum')   # "Scrum Masters" is a job
         degrees = ('Bachelors Masters LLB LLM BEng MEng BTech BCom BSc MSc BA MBA MEd MPhil PhD Ph.D. B.Sc. M.Sc. '
-                   'Hons Postgraduate Degree').split()
+                   'Hons Postgraduate Degree Master\u2019s Bachelor\u2019s').split()
         others = degrees + ('Experienced Leeds with and using Senior developer team 2019 2022 Lead for in Teaching Sales '
                   'B C X 3 12 365 5+ ( ) / & : NHS UK the').split() + ['Figma Pro', 'R&D', 'manager\u2019s']
-        # "education_unclear" is not counted: it notes letters that might be a degree.
-        counted = lambda text: {term for kind, terms in engine.extract_keywords_from_text(text).items()
-                                if kind != 'education_unclear' for term in terms}
         rng = random.Random(212)
         for _ in range(3_000):
             row = ''
@@ -157,7 +154,7 @@ class WithoutHiddenTests(unittest.TestCase):
                 style = rng.choice((str.title, str.upper, str) if lower else (str.title, str.upper))
                 between = rng.choice(HIDDEN[:4]) + rng.choice(('', '', ' ')) if rng.random() < .8 else ', '
                 row += (between if row else '') + (style(term) if rng.random() < .6 else rng.choice(others))
-            self.assertLessEqual(counted(row) - named, counted(without_hidden(row)), ascii(row))
+            self.assertLessEqual(skills(row) - named, skills(without_hidden(row)), ascii(row))
 
     def test_a_tag_that_is_one_letter_and_a_skill_before_a_year(self):
         for text, out in (('C|C++|Python', 'C C++ Python'), ('Java|C|SQL', 'Java C SQL'), ('SQL|C', 'SQL C'),
@@ -170,7 +167,7 @@ class WithoutHiddenTests(unittest.TestCase):
         self.assertEqual(without_hidden('MA\u00adJOR'), 'MAJOR')
         self.assertEqual(without_hidden('MA\u00adSQL'), 'MA-SQL')
         for text, out in (('Leeds|Masters|History', 'Leeds Masters History'), ('Leeds|LLB', 'Leeds LLB'),
-                          ('BEng|in', 'BEng in'), ('Leeds|Hons', 'Leeds Hons'), ('MA|History', 'MA History'),
+                          ('BEng|in', 'BEng in'), ('Leeds|Hons', 'Leeds Hons'), ('MA|History', 'MA History'), ('Master\u2019s|History', 'Master\u2019s History'), ('Master\u2019s|3', 'Master\u2019s 3'),
                           ('med|ical', 'medical'), ('Med|ical', 'Medical'), ('Hon|est', 'Honest')):
             self.assertEqual(without_hidden(text.replace('|', ZERO_WIDTH_SPACE)), out)
 
