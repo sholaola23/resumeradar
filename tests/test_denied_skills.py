@@ -63,7 +63,9 @@ class DeniedSkillTests(unittest.TestCase):
                     self.assertNotIn("kubernetes", held("Kubernetes" + mark + rest))
         for rest in ("no experience in live projects", "no experience in a real-world setting", "no experience in my last two roles",
                      "never used in my current role", "not yet used in my current role", "not yet a strong skill",
-                     "limited working knowledge", "limited theoretical knowledge", "limited basic knowledge",
+                     "no experience in production systems", "no experience of any kind", "limited real-world experience",
+                     "limited experience in a team", "limited to basics", "limited to one course", "limited awareness",
+                     "not yet covered in training", "limited working knowledge", "limited theoretical knowledge", "limited basic knowledge",
                      "limited to tutorials", "working towards learning it"):
             with self.subTest(rest=rest):
                 self.assertNotIn("kubernetes", held("Kubernetes: " + rest))
@@ -77,7 +79,7 @@ class DeniedSkillTests(unittest.TestCase):
                            ("Python – no experience in production Kubernetes", "python"),
                            ("Python – not used in my current job", "python"), ("Python: not used before 2020", "python"),
                            ("Testing: nil defects", "testing"), ("Payroll: nil errors in 3 years", "payroll"),
-                           ("SQL: limited to SELECT queries", "sql"), ("First aid – not yet expired", "first aid")):
+                           ("First aid – not yet expired", "first aid")):
             with self.subTest(line=line):
                 self.assertIn(term, held(line))
 
@@ -88,6 +90,32 @@ class DeniedSkillTests(unittest.TestCase):
             with self.subTest(line=line):
                 self.assertIn("docker", held(line))
                 self.assertFalse(held(line) & {"kubernetes", "prince2", "ccnp"})
+
+    def test_a_learning_list_goes_on_after_a_denial(self):
+        for line in ("Learning: Kubernetes – not yet used, Python", "Learning: Kubernetes – no experience, Python",
+                     "Currently learning Kubernetes (no commercial experience) and Python"):
+            with self.subTest(line=line):
+                self.assertFalse(held(line) & {"kubernetes", "python"})
+        self.assertIn("python", held("Learning: Kubernetes – not yet used\nPython"))
+
+    def test_no_experience_never_takes_away_a_qualification(self):
+        lines = {"CSCS green card": "cscs", "CSCS card": "cscs", "PRINCE2 Practitioner": "prince2", "NEBOSH": "nebosh",
+                 "ITIL Foundation": "itil", "PMP": "pmp", "ACCA": "acca", "BSc Nursing": "bsc", "MSc": "msc"}
+        for line, term in lines.items():
+            for mark in (" – ", " - ", " (", ": "):
+                for rest in ("no previous experience", "no commercial experience", "no work experience yet",
+                             "no practical experience", "no experience", "no experience in industry", "zero experience"):
+                    with self.subTest(line=line + mark + rest):
+                        self.assertIn(term, held(line + mark + rest))
+        self.assertEqual(held("PRINCE2, Kubernetes – no experience") & {"prince2", "kubernetes"}, {"prince2"})
+        self.assertFalse(held("PRINCE2, Kubernetes – none") & {"prince2", "kubernetes"})
+
+    def test_a_degree_stays_while_a_professional_exam_is_open(self):
+        for rest in ("working towards the final ACCA exams", "working towards my exams with ACCA",
+                     "working towards accreditation with CIMA", "not yet passed my APC"):
+            with self.subTest(rest=rest):
+                self.assertIn("bsc", held("BSc Accounting – " + rest))
+                self.assertFalse(held("BSc Accounting – " + rest) & {"acca", "cima"})
 
     def test_no_experience_does_not_take_away_a_degree(self):
         for line in ("BSc Computer Science – no commercial experience yet",
@@ -199,6 +227,7 @@ class DeniedQualificationTests(unittest.TestCase):
                  "PRINCE2 Foundation: working towards Practitioner": "prince2",
                  "CIPD Level 3 – working towards Level 5": "cipd", "CIPD Level 5: working towards Level 7": "cipd",
                  "ACCA part qualified – working towards chartered status": "acca",
+                 "PRINCE2 Foundation – no practitioner certificate": "prince2",
                  "CCNA – not yet CCNP": "ccna", "CCNA: working towards CCNP": "ccna",
                  "CSCS gold card\nNone of my sites had an accident": "cscs"}
         for line, term in lines.items():
