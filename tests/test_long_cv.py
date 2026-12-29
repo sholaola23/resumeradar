@@ -120,7 +120,7 @@ class LongCVTests(Base):
         job_cut = r'The job description is long, so the AI only read about the first \d+% of it\. '
         check = r'Check the letter against your {} before you send it, for anything it gets wrong or leaves out\.'
         for cv, job, cut, letter in ((CV, JOB, cv_cut, check.format('full CV')),
-                                     (short_cv, long_job, job_cut, r'Add anything important that the letter leaves out\.'),
+                                     (short_cv, long_job, job_cut, r'Read the rest of the job description, and add anything important that the letter leaves out\.'),
                                      (CV, long_job, cv_cut + job_cut, check.format('full CV and job description')),
                                      (short_cv, JOB, None, None)):
             result = self.letter('A letter.', cv=cv, job=job)

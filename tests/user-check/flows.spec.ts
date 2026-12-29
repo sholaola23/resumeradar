@@ -710,7 +710,7 @@ test.describe('Broken AI replies', () => {
 
   for (const [name, cvCut, jobCut, advice] of [
     ['only a long CV', true, false, 'Check the letter against your full CV before you send it, for anything it gets wrong or leaves out.'],
-    ['only a long job advert', false, true, 'Add anything important that the letter leaves out.'],
+    ['only a long job advert', false, true, 'Read the rest of the job description, and add anything important that the letter leaves out.'],
     ['nothing too long', false, false, ''],
   ] as const) {
     test(`${name}: each note names only what was cut`, async ({ page }) => {

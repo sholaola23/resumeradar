@@ -462,7 +462,7 @@ def _failed_call(message, error):
 def _letter_check(left_out):
     """What to do about a letter written from cut text: check it against what was cut."""
     if "Your CV" not in left_out:
-        return "Add anything important that the letter leaves out."
+        return "Read the rest of the job description, and add anything important that the letter leaves out."
     cut = "full CV and job description" if "The job description" in left_out else "full CV"
     return f"Check the letter against your {cut} before you send it, for anything it gets wrong or leaves out."
 
