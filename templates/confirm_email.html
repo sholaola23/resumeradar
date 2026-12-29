@@ -76,15 +76,15 @@
         </a>
         {% if state == 'ask' %}
         <h1 class="error-title">Send your report to this address?</h1>
-        <p class="error-message">Press the button to confirm. Your report will then be sent from the ResumeRadar page you have open, so keep that page open. If we've sent you more than one of these emails, use the link in the newest one.</p>
+        <p class="error-message">Press the button to confirm. The ResumeRadar page where you asked for this email will then send your report, if it's still waiting for this link. Keep that page open. If we've sent you more than one of these emails, use the link in the newest one.</p>
         <form method="post" action="/confirm-email">
             <input type="hidden" name="t" value="{{ token }}">
-            <button type="submit" class="error-btn">Confirm and send my report</button>
+            <button type="submit" class="error-btn">Confirm my address</button>
         </form>
         {% elif state == 'done' %}
         <h1 class="error-title">Address confirmed</h1>
-        <p class="error-message">Your report will be sent within a few seconds if this link came from the last confirmation email you asked for and the ResumeRadar page where you ran your scan is still open. If you have a newer confirmation email, press the link in that one instead. If you closed the page, run the scan again and ask for the email once more.</p>
-        <a href="/" class="error-btn">Go to ResumeRadar</a>
+        <p class="error-message">Go back to the page where you asked for this email. If it's still waiting for this link, it will send your report within a few seconds. If you have a newer confirmation email, press the link in that one instead. If you cancelled, or closed or reloaded the page, run the scan again and ask for the email once more.</p>
+        <a href="/" class="error-btn">Start a new scan</a>
         {% elif state == 'unavailable' %}
         <h1 class="error-title">Please try again later</h1>
         <p class="error-message">We couldn't confirm your address just now. Please try again in a few minutes, or download your report from the ResumeRadar page instead.</p>
