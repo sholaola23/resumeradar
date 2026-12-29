@@ -27,14 +27,17 @@ _PLAIN_ALIASES = {spelling for aliases in TERM_ALIASES.values() for alias in ali
                                    alias.replace("[sz]", "s"), alias.replace("[sz]", "z"))
                   if re.fullmatch(r"[\w.+# &/'-]+", spelling)}
 _SKILLS = {term for term in _VOCABULARY if len(term) > 1} | _PLAIN_ALIASES | {"ml"}
+# Degree names the matcher finds by pattern, so they are in none of its lists.
+_DEGREES = set("bachelors masters hons honours b.a b.sc m.sc ph.d b.eng m.eng ll.b ll.m bsc msc phd dphil d.phil mba beng meng "
+               "btech mtech b.tech m.tech bcom mcom b.com m.com llb llm mphil m.phil mres m.res msci fdsc edd pgce hnd hnc postgraduate".split())
+_SKILLS |= _DEGREES
 # These count as "managed" and "developed". "led" is left out: it ends too many words.
 _SKILLS |= ACTION_VERBS - {"led"} | {"manager", "developer"}
 # Ordinary words that start with a skill, so "Excel|lent" is not Excel.
 _ORDINARY = set("excellent excellence excelled excelling expressed expression restaurant restaurants restore restored "
                 "restoration restructure restructured restructuring reaction reactions reactive leaning swiftly wording "
                 "accessible accessibility accessed accessing".split())
-_DEGREES = {"beng", "meng", "btech", "mtech", "bcom", "mcom", "bed", "med", "llb", "llm", "mphil", "mres", "phd"}
-_WORDS = {word for term in _SKILLS | _ORDINARY | _DEGREES for word in re.split("[ /&-]", term)}
+_WORDS = {word for term in _SKILLS | _ORDINARY for word in re.split("[ /&-]", term)}
 # "scikit-learn": a hidden character can stand where the hyphen should be.
 _HYPHENATED = {pair for term in _SKILLS for word in term.split() for pair in zip(word.split("-"), word.split("-")[1:])}
 # "mis|managed" and "un|rest" are one word.
@@ -47,7 +50,7 @@ _NEARBY = 80   # characters: more than the longest skill
 
 
 def _known(word, words):
-    if word == "R":   # but not the "r" of any other word
+    if word in ("R", "MA", "MEd", "BEd"):   # but not the "r", "ma" or "med" of any other word
         return True
     word = word.lower()
     return word in words or word.rstrip(".") in words
@@ -126,6 +129,8 @@ def _between(left, right, before, after, gap, left_whole, right_whole):
     ends_skill, starts_skill = _ends_skill(before), _starts_skill(after)
     if ends_skill and (starts_skill or right[0].isdigit()) or starts_skill and left[-1].isdigit():
         return gap   # "Python|SQL", "SOC 2|2022"
+    if gap == "-" and left.isupper() and right.isupper() and "MA" in (left, right):
+        return ""   # "MA-JOR", hyphenated in capitals, is not a master's
     if left[-1].isdigit() and right[0].isdigit():
         return gap if _YEAR.search(left) and _YEAR.match(right) else ""
     if left[-1].isalpha() and right[0].isdigit() or left[-1].isdigit() and right[0].isalpha():

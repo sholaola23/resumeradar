@@ -134,14 +134,19 @@ class WithoutHiddenTests(unittest.TestCase):
             self.assertEqual(without_hidden(text.replace('|', ZERO_WIDTH_SPACE)), out)
 
     def test_no_skill_is_lost_from_random_rows(self):
-        """Listed skills, unlisted words, single letters, numbers and years, in
+        """Listed skills, degrees, unlisted words, single letters, numbers and years, in
         any order. Left out are the losses the PR for #212 names: R and Go,
         lower-case skills of three letters or fewer, and a tag that makes
         another listed word with the letter beside it, as "C|Rest" makes CREST. "Excel in" reads as the verb."""
         named = {'r', 'go', 'excel', 'rest', 'print-ready artwork', 'unit testing', 'objective-c', 'p&l'}
-        terms = sorted(term for term in LISTED if len(term) > 1)
-        others = ('Experienced Leeds with and using Senior developer team 2019 2022 Lead for in Teaching Sales '
+        terms = sorted(term for term in LISTED if len(term) > 1 and term != 'scrum')   # "Scrum Masters" is a job
+        degrees = ('Bachelors Masters LLB LLM BEng MEng BTech BCom BSc MSc BA MBA MEd MPhil PhD Ph.D. B.Sc. M.Sc. '
+                   'Hons Postgraduate Degree').split()
+        others = degrees + ('Experienced Leeds with and using Senior developer team 2019 2022 Lead for in Teaching Sales '
                   'B C X 3 12 365 5+ ( ) / & : NHS UK the').split() + ['Figma Pro', 'R&D', 'manager\u2019s']
+        # "education_unclear" is not counted: it notes letters that might be a degree.
+        counted = lambda text: {term for kind, terms in engine.extract_keywords_from_text(text).items()
+                                if kind != 'education_unclear' for term in terms}
         rng = random.Random(212)
         for _ in range(3_000):
             row = ''
@@ -152,13 +157,21 @@ class WithoutHiddenTests(unittest.TestCase):
                 style = rng.choice((str.title, str.upper, str) if lower else (str.title, str.upper))
                 between = rng.choice(HIDDEN[:4]) + rng.choice(('', '', ' ')) if rng.random() < .8 else ', '
                 row += (between if row else '') + (style(term) if rng.random() < .6 else rng.choice(others))
-            self.assertLessEqual(skills(row) - named, skills(without_hidden(row)), ascii(row))
+            self.assertLessEqual(counted(row) - named, counted(without_hidden(row)), ascii(row))
 
     def test_a_tag_that_is_one_letter_and_a_skill_before_a_year(self):
         for text, out in (('C|C++|Python', 'C C++ Python'), ('Java|C|SQL', 'Java C SQL'), ('SQL|C', 'SQL C'),
                           ('R|French', 'R French'), ('B|Eng Physics', 'BEng Physics'), ('M|Phil', 'MPhil'),
                           ('MANAGER|S', 'MANAGERS'), ('C|lean', 'Clean'), ('API|s', 'APIs'),
                           ('SOC 2|2022', 'SOC 2 2022'), ('Key Stage 2|2019', 'Key Stage 2 2019'), ('EC2|2019', 'EC2 2019')):
+            self.assertEqual(without_hidden(text.replace('|', ZERO_WIDTH_SPACE)), out)
+
+    def test_a_degree_beside_an_ordinary_word(self):
+        self.assertEqual(without_hidden('MA\u00adJOR'), 'MAJOR')
+        self.assertEqual(without_hidden('MA\u00adSQL'), 'MA-SQL')
+        for text, out in (('Leeds|Masters|History', 'Leeds Masters History'), ('Leeds|LLB', 'Leeds LLB'),
+                          ('BEng|in', 'BEng in'), ('Leeds|Hons', 'Leeds Hons'), ('MA|History', 'MA History'),
+                          ('med|ical', 'medical'), ('Med|ical', 'Medical'), ('Hon|est', 'Honest')):
             self.assertEqual(without_hidden(text.replace('|', ZERO_WIDTH_SPACE)), out)
 
     def test_a_beginning_that_makes_another_word_is_joined(self):
