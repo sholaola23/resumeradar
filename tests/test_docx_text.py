@@ -5,8 +5,10 @@ The files are made up here, in the form Word saves them.
 """
 import io
 import random
+import re
 import unittest
 from contextlib import redirect_stdout
+from xml.sax.saxutils import escape
 
 from docx import Document
 from docx.enum.section import WD_SECTION
@@ -18,7 +20,7 @@ from docx.oxml import parse_xml
 from docx.oxml.ns import nsmap
 
 from backend import docx_text, resume_parser
-from backend.keyword_engine import extract_keywords_from_text
+from backend.keyword_engine import TECHNICAL_SKILLS, extract_keywords_from_text
 from backend.upload_reader import read_upload
 from tests.test_uploads_stay_in_memory import product
 
@@ -27,6 +29,7 @@ SPACES = {
     'wps': 'http://schemas.microsoft.com/office/word/2010/wordprocessingShape',
     'v': 'urn:schemas-microsoft-com:vml', 'o': 'urn:schemas-microsoft-com:office:office',
     'm': 'http://schemas.openxmlformats.org/officeDocument/2006/math',
+    'c15': 'http://schemas.microsoft.com/office/drawing/2012/chart',
     'cx': 'http://schemas.microsoft.com/office/drawing/2014/chartex',
     'c': 'http://schemas.openxmlformats.org/drawingml/2006/chart',
     'dgm': 'http://schemas.openxmlformats.org/drawingml/2006/diagram'}
@@ -227,6 +230,10 @@ class EveryPlaceTests(unittest.TestCase):
             document(table(row(cell(para(run('Skills')), settings='<w:vMerge w:val="restart"/>'), cell(para(run('Python')))),
                            row(cell(para(run('Hidden')), settings=below), cell(para(run('SQL')))))),
             'Skills | Python', 'SQL')
+        self.assertReads(   # and with each row in a field
+            document(table(field(row(cell(para(run('Skills')), settings='<w:vMerge w:val="restart"/>'), cell(para(run('Python'))))),
+                           field(row(cell(para(run('Hidden')), settings=below), cell(table(row(cell(para(run('SQL'))))), para()))))),
+            'Skills | Python', 'SQL')
         # Nothing is above the top row, so Word shows it.
         self.assertReads(document(table(row(cell(para(run('Shown')), settings=below)))), 'Shown')
 
@@ -262,12 +269,90 @@ class EveryPlaceTests(unittest.TestCase):
                      para('<m:oMath><m:r><m:t>x=1</m:t></m:r></m:oMath>')),
             'Applied machine learning', 'Jane Sample', '漢字', 'x=1')
 
-    def test_a_break_or_symbol_parts_the_words_around_it(self):
-        for between in ('<w:br/>', '<w:br w:type="page"/>', '<w:br w:type="column"/>', '<w:cr/>',
-                        '<w:sym w:font="Wingdings" w:char="F0A7"/>'):
-            doc = document(para(run('Python'), f'<w:r>{between}</w:r>', run('Terraform')))
+    # What Word can put between two pieces of text in one line, and shows as a gap or as nothing.
+    BREAKS = ('<w:r><w:br w:type="page"/></w:r>', '<w:r><w:br w:type="column"/></w:r>',
+              '<w:r><w:br w:type="column"/><w:br w:type="page"/></w:r>')
+    ICON = '<w:drawing><wp:{0}><a:graphic><a:graphicData><wps:wsp/></a:graphicData></a:graphic></wp:{0}></w:drawing>'
+    ICON_IN_BOTH_FORMS = ('<w:r><mc:AlternateContent><mc:Choice Requires="wps">' + ICON + '</mc:Choice><mc:Fallback><w:pict>'
+                          '<v:rect style="{1}width:9pt"/></w:pict></mc:Fallback></mc:AlternateContent></w:r>')
+    GAPS = ('<w:r><w:sym w:font="Wingdings" w:char="F0A7"/></w:r>',
+            '<w:r><w:drawing><wp:inline><a:graphic/></wp:inline></w:drawing></w:r>',
+            '<w:r><w:object><o:OLEObject Type="Embed" DrawAspect="Icon" ProgID="Package"/></w:object></w:r>',
+            '<w:r><w:pict><v:shape style="width:9pt"><v:imagedata/></v:shape></w:pict></w:r>', ICON_IN_BOTH_FORMS.format('inline', ''),
+            field(run('Click to add a skill'), settings='<w:showingPlcHdr/>'))
+    NOTHING = ('', '<w:r><w:lastRenderedPageBreak/></w:r>', '<w:r><w:softHyphen/></w:r>', '<w:proofErr w:type="spellStart"/>',
+               '<w:bookmarkStart w:id="1" w:name="a"/>', '<w:del>' + run(' old ') + '</w:del>', hidden(' old '),
+               '<w:r><w:rPr><w:vanish/></w:rPr><w:br w:type="page"/></w:r>',
+               text_box('<w:p><w:r><w:t>Aside</w:t></w:r></w:p>'), '<w:r><w:drawing><wp:anchor><a:graphic/></wp:anchor></w:drawing></w:r>',
+               '<w:r><w:pict><v:shape style="position:absolute;width:9pt"><v:imagedata/></v:shape></w:pict></w:r>',
+               ICON_IN_BOTH_FORMS.format('anchor', 'position:absolute;'))
+
+    def read_lines(self, blocks):
+        text, error = resume_parser.extract_text_from_docx(io.BytesIO(saved(document(*blocks))))
+        self.assertIsNone(error)
+        return [line for line in text.split('\n') if line not in ('', 'Aside')]
+
+    def test_no_skill_is_split_or_joined_to_another_in_a_line(self):
+        skills = sorted(TECHNICAL_SKILLS)
+        two_words = [skill.split(' ', 1) for skill in skills if ' ' in skill]
+        pairs = list(zip(skills, skills[1:]))
+        for between in self.BREAKS + self.GAPS + self.NOTHING:
+            for before, after in ((' ', ''), ('', ' '), (' ', ' '), ('', '')):
+                if between in self.NOTHING and not before + after:   # one word, saved in two pieces
+                    parts = [(skill[:2], skill[2:]) for skill in skills if ' ' not in skill[1:3]]
+                    expected = [a + b for a, b in parts]
+                else:
+                    # Nobody leaves the space out of "machine learning" to put a break there.
+                    new_line = between in self.BREAKS and not before + after
+                    parts = pairs if new_line else two_words + pairs
+                    expected = [word for pair in parts for word in pair] if new_line else [f'{a} {b}' for a, b in parts]
+                blocks = [para(run(escape(a) + before), between, run(after + escape(b))) for a, b in parts]
+                self.assertEqual(self.read_lines(blocks), expected, (between, before, after))
+
+    def test_a_gap_at_either_end_of_a_line_adds_nothing(self):
+        for gap in self.BREAKS + self.GAPS:
+            for inside in ((gap, run('Python')), (run('Python'), gap), (run('Python '), gap, run(', SQL')), (gap,)):
+                text = ''.join(self.read_lines([para(*inside), para(run('Led'))]))
+                self.assertIn(text, ('PythonLed', 'Python , SQLLed', 'Led'), gap)
+
+    def test_no_skill_is_joined_to_another_on_its_own_line(self):
+        skills = sorted(TECHNICAL_SKILLS)
+        a_name = '<c:ser><c:tx><c:v>{}</c:v></c:tx></c:ser>'.format
+        a_cell_name = '<c:ser><c:tx><c:strRef><c:strCache><c:pt idx="0"><c:v>{}</c:v></c:pt></c:strCache></c:strRef></c:tx></c:ser>'.format
+        a_label = '<c:cat><c:strLit><c:pt idx="0"><c:v>{}</c:v></c:pt></c:strLit></c:cat>'.format
+        a_title = '<c:title><c:tx><c:rich><a:p><a:r><a:t>{}</a:t></a:r></a:p></c:rich></c:tx></c:title>'.format
+
+        def chart(piece):
+            doc = document()
+            part = add_part(doc, 'charts/chart1.xml', '<c:chartSpace><c:chart>' + ''.join(piece(escape(s)) for s in skills)
+                            + '</c:chart></c:chartSpace>', RT.CHART)
+            doc.element.body.insert(0, xml(para(run('Led'), f'<w:r><w:drawing><c:chart r:id="{part}"/></w:drawing></w:r>'))[0])
+            return doc
+
+        def each(piece):
+            return document(*(piece(run(escape(skill))) for skill in skills))
+        docs = {
+            'lines': document(para(*(run(escape(skill)) + '<w:r><w:br/></w:r>' for skill in skills))),
+            'paragraphs': each(para), 'rows': each(lambda r: table(row(cell(para(r))))),
+            'cells': document(table(row(*(cell(para(run(escape(skill)))) for skill in skills)))),
+            'lines in a cell': document(table(row(cell(*(para(run(escape(skill))) for skill in skills))))),
+            'text boxes': document(para(run('Led'), *(text_box(para(run(escape(skill)))) for skill in skills))),
+            'tables in a cell': document(table(row(cell(*(table(row(cell(para(run(escape(s)))))) for s in skills))))),
+            'typed names': chart(a_name), 'names from cells': chart(a_cell_name), 'labels': chart(a_label), 'titles': chart(a_title)}
+        for name, doc in docs.items():
             text, error = resume_parser.extract_text_from_docx(io.BytesIO(saved(doc)))
-            self.assertEqual((text.split(), error), (['Python', 'Terraform'], None), between)
+            self.assertEqual(([s for s in re.split(r'\n| \| ', text) if s and s != 'Led'], error), (skills, None), name)
+
+    def test_names_switched_off_with_a_charts_filter_are_left_out(self):
+        name = '<c:ser><c:tx><c:v>{}</c:v></c:tx></c:ser>'.format
+        for kind in ('BarSeries', 'LineSeries', 'PieSeries', 'AreaSeries', 'RadarSeries', 'ScatterSeries', 'SeriesTitle', 'CategoryTitle'):
+            doc = document()
+            part = add_part(doc, 'charts/chart1.xml', '<c:chartSpace><c:chart>' + name('Python') + '<c:extLst><c:ext><c15:filtered'
+                            + kind + '>' + name('Kubernetes') + f'</c15:filtered{kind}></c:ext><c:ext><c15:datalabelsRange><c15:dlblRangeCache>'
+                            '<c:pt idx="0"><c:v>Expert</c:v></c:pt></c15:dlblRangeCache></c15:datalabelsRange></c:ext></c:extLst>'
+                            '</c:chart></c:chartSpace>', RT.CHART)
+            doc.element.body.insert(0, xml(para(f'<w:r><w:drawing><c:chart r:id="{part}"/></w:drawing></w:r>'))[0])
+            self.assertReads(doc, 'Python', 'Expert')
 
     def test_smartart_and_charts(self):
         doc = document()
@@ -300,11 +385,14 @@ class EveryPlaceTests(unittest.TestCase):
                                  f'Main skill: {skill}')
 
     def test_footnotes(self):
-        doc = document(para(run('Published two papers')))
-        add_part(doc, 'footnotes.xml', '<w:footnotes><w:footnote w:type="separator">' + para('<w:r><w:separator/></w:r>')
-                 + '</w:footnote><w:footnote>' + para(run('Journal of Kubernetes')) + '</w:footnote></w:footnotes>',
-                 RT.FOOTNOTES)
-        self.assertReads(doc, 'Published two papers', 'Journal of Kubernetes')
+        for kind, reltype in (('footnote', RT.FOOTNOTES), ('endnote', RT.ENDNOTES)):
+            number = f'<w:r><w:{kind}Reference w:id="{{}}"/></w:r>'.format
+            doc = document(para(run('Published two papers'), number(1), f'<w:del>{number(2)}</w:del>'))
+            note = f'<w:{kind} w:id="{{}}">{{}}</w:{kind}>'.format
+            add_part(doc, f'{kind}s.xml', f'<w:{kind}s><w:{kind} w:type="separator" w:id="0">' + para('<w:r><w:separator/></w:r>')
+                     + f'</w:{kind}>' + note(1, para(run('Journal of Kubernetes'))) + note(2, para(run('Deleted')))
+                     + note(3, para(run('Nothing points here'))) + f'</w:{kind}s>', reltype)
+            self.assertReads(doc, 'Published two papers', 'Journal of Kubernetes')
 
     def test_headers_come_first_and_footers_last(self):
         doc = document(para(run('Led a team')), table(row(cell(para(run('Python'))))))
@@ -346,7 +434,8 @@ class EveryPlaceTests(unittest.TestCase):
         for settings in ('DrawAspect="Icon" ProgID="Excel.Sheet.12"',
                          'DrawAspect="Content" ProgID="Package"',   # how Word often saves an attached file
                          'DrawAspect="Content" ProgID="PBrush"', 'DrawAspect="Content" ProgID="Paint.Picture.1"',
-                         'DrawAspect="Content" ProgID="StaticDib"', 'DrawAspect="Content" ProgID="Photoshop.Image.7"'):
+                         'DrawAspect="Content" ProgID="StaticDib"', 'DrawAspect="Content" ProgID="Photoshop.Image.7"',
+                         'DrawAspect="Content" ProgID="MS_ClipArt_Gallery.5"'):
             with self.subTest(settings):
                 self.assertReads(document(para(run('Led a team'), f'<w:r><w:object><o:OLEObject {settings}/></w:object></w:r>')),
                                  'Led a team')
@@ -377,6 +466,15 @@ class ScoreTests(unittest.TestCase):
         self.assertIn('kubernetes', str(sidebar['matched_keywords']).lower())
         for name in ('match_score', 'matched_keywords', 'missing_keywords', 'ats_formatting'):
             self.assertEqual(sidebar[name], plain[name], name)
+
+    def test_a_break_inside_a_skill_changes_nothing(self):
+        _, plain = self.scan(para(run('Did machine learning in Python for five years.')))
+        for before, after in (('machine ', 'learning'), ('machine', ' learning')):
+            for kind in ('page', 'column'):
+                _, reply = self.scan(para(run('Did ' + before), f'<w:r><w:br w:type="{kind}"/></w:r>',
+                                          run(after + ' in Python for five years.')))
+                for name in ('match_score', 'matched_keywords', 'missing_keywords'):
+                    self.assertEqual(reply[name], plain[name], name)
 
     def test_skills_either_side_of_a_column_break_both_count(self):
         cv = para(run('Ran services for five years.'))

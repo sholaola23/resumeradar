@@ -31,18 +31,28 @@ _M = '{http://schemas.openxmlformats.org/officeDocument/2006/math}'
 _MC = '{http://schemas.openxmlformats.org/markup-compatibility/2006}'
 _O = '{urn:schemas-microsoft-com:office:office}'
 _R = '{http://schemas.openxmlformats.org/officeDocument/2006/relationships}'
+_WP = '{http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing}'
 _V = '{urn:schemas-microsoft-com:vml}'
 _CX = '{http://schemas.microsoft.com/office/drawing/2014/chartex}'
+
+# Series and names switched off with a chart's filter.
+_FILTERED_OUT = '{http://schemas.microsoft.com/office/drawing/2012/chart}filtered'
 
 _ROW, _CELL, _TABLE = _W + 'tr', _W + 'tc', _W + 'tbl'
 _RUNS = {_W + 'r', _M + 'r'}
 _WORDART, _DROP_DOWN, _OBJECT = _V + 'textpath', _W + 'ddList', _O + 'OLEObject'
 _TEXT = {_W + 't', _A + 't', _M + 't', _C + 'v'}
-# A symbol is from Word's Insert Symbol box, and often a bullet.
-_AS_TEXT = {_W + 'tab': '\t', _W + 'ptab': '\t', _W + 'cr': '\n', _A + 'br': '\n', _W + 'noBreakHyphen': '-', _W + 'sym': ' '}
-_NEW_PAGE = '\f'   # or column. XML can't hold this character, so no CV has it.
+_AS_TEXT = {_W + 'tab': '\t', _W + 'ptab': '\t', _W + 'cr': '\n', _A + 'br': '\n', _W + 'noBreakHyphen': '-'}
+# Read as a space, so the words around them aren't joined: a symbol from Word's
+# Insert Symbol box (often a bullet), and a picture or object set in the line.
+_GAPS = {_W + 'sym', _WP + 'inline', _W + 'object'}
+# A page or column break. It starts a new line, unless there is a space beside
+# it: then it may fall inside "machine learning". The mark is a kind of space
+# that XML can't hold, so no CV has it.
+_BREAK = '\f'
+_BREAK_BETWEEN_WORDS = re.compile(r'(?<=\S)\f+(?=\S)')
 # Read on lines of their own, after the text around them.
-_BLOCKS = {_W + 'p', _A + 'p', _C + 'pt', _WORDART, _TABLE, _ROW, _CELL}
+_BLOCKS = {_W + 'p', _A + 'p', _C + 'pt', _C + 'tx', _WORDART, _TABLE, _ROW, _CELL}
 # Settings, and text that isn't part of the CV: deleted or moved away with
 # Track Changes on, a chart's numbers, and the reading aid above a character.
 _SKIP = {_W + name for name in (
@@ -57,7 +67,8 @@ _KEPT_ELSEWHERE = {_C + 'chart': _R + 'id', _DGM + 'relIds': _R + 'dm'}
 # Objects that show as an icon or a picture, whatever their DrawAspect says.
 # Word often saves an attached file as a Package shown as "Content".
 # The start of each program's name: a version number may follow.
-_NO_TEXT_SHOWN = ('Package', 'PBrush', 'Paint.Picture', 'StaticDib', 'MSPhotoEd', 'Photoshop.Image')
+_NO_TEXT_SHOWN = ('Package', 'PBrush', 'Paint.Picture', 'StaticDib', 'MSPhotoEd', 'Photoshop.Image',
+                  'MS_ClipArt_Gallery')
 # A template's prompts for text nobody typed are left out, except its headings,
 # which are right as they are: prompts made only of these words. None of them
 # is a skill, so "Leadership experience" and "List your skills" are left out.
@@ -89,6 +100,11 @@ def _is_unfilled(field):
     return not set(re.findall(r'\w+', prompt)) <= _HEADING_WORDS
 
 
+def _is_floating(picture):
+    """Whether an old-style picture is placed on the page, not in the line."""
+    return any('position:absolute' in shape.get('style', '') for shape in picture)
+
+
 def _is_unreadable(element):
     if element.tag == _OBJECT:
         return element.get('DrawAspect') != 'Icon' and not element.get('ProgID', '').startswith(_NO_TEXT_SHOWN)
@@ -103,15 +119,6 @@ def _choice(drop_down):
     entries = drop_down.findall(_W + 'listEntry')
     number = 0 if chosen is None else int(chosen.get(_W + 'val'))
     return entries[number].get(_W + 'val') if entries else ''
-
-
-def _joined(text):
-    """The text of one paragraph. A page or column break inside it starts a new
-    line. One at either end adds nothing."""
-    text = ''.join(text)
-    if _NEW_PAGE in text:
-        return '\n'.join(part for part in text.split(_NEW_PAGE) if part.strip())
-    return text
 
 
 def _hiding_styles(doc):
@@ -156,7 +163,7 @@ class _Part:
         text, blocks = [], []
         self._walk(root, text, blocks)
         if text:
-            lines.append(_joined(text))
+            lines.append(''.join(text))
         for block in blocks:
             if block.tag == _TABLE and tables is not None:
                 tables.append(block)
@@ -169,13 +176,13 @@ class _Part:
         self._walk(block, text, blocks)
         if block.tag == _ROW:
             if block.find(f'{_W}trPr/{_W}del') is None:
-                top = next(block.itersiblings(_ROW, preceding=True), None) is None
+                top = next(next(block.iterancestors(_TABLE)).iter(_ROW)) is block
                 cells = ('\n'.join(self.lines(cell)).strip() for cell in blocks
                          if top or not self._is_merged_away(cell))
                 lines.append(' | '.join(cell for cell in cells if cell))
             return
         if block.tag != _TABLE:
-            lines.append(block.get('string', '') if block.tag == _WORDART else _joined(text))
+            lines.append(block.get('string', '') if block.tag == _WORDART else ''.join(text))
         start = len(lines)
         for inner in blocks:
             self._read(inner, lines)
@@ -212,20 +219,22 @@ class _Part:
         tables, rows and cells found on the way to `blocks`."""
         for child in element:
             tag = child.tag
+            if tag in _GAPS or tag == _W + 'pict' and not _is_floating(child):
+                text.append(' ')
             if tag in _TEXT:
                 text.append(child.text or '')
             elif tag in _BLOCKS:
                 blocks.append(child)
-            elif tag in _SKIP:
+            elif tag in _SKIP or str(tag).startswith(_FILTERED_OUT):
                 continue
             elif tag in _AS_TEXT:
                 text.append(_AS_TEXT[tag])
-            elif tag == _W + 'br':   # the others are page and column breaks
-                text.append('\n' if child.get(_W + 'type', 'textWrapping') == 'textWrapping' else _NEW_PAGE)
+            elif tag == _W + 'br':
+                text.append('\n' if child.get(_W + 'type', 'textWrapping') == 'textWrapping' else _BREAK)
             elif tag == _MC + 'AlternateContent':
                 self._walk_one_version(child, text, blocks)
             elif tag == _W + 'sdt' and _is_unfilled(child):
-                continue
+                text.append(' ')
             elif tag == _DROP_DOWN:
                 text.append(_choice(child))
             elif tag in _RUNS and self._is_hidden(child):
@@ -239,6 +248,7 @@ class _Part:
 
     def _walk_one_version(self, element, text, blocks):
         """Word saves a text box twice, for new and old versions of Word."""
+        its_text = []
         for version in element:
             its_text, its_blocks = [], []
             self._walk(version, its_text, its_blocks)
@@ -246,6 +256,8 @@ class _Part:
                 text += its_text
                 blocks += its_blocks
                 return
+        if its_text:   # an icon in the line
+            text.append(' ')
 
     def _add_drawing(self, rel_id, blocks):
         from docx.oxml.parser import parse_xml
@@ -276,11 +288,18 @@ def _headers_or_footers(doc, kind, hiding):
 
 
 def _notes(doc, hiding):
-    """Lines of the footnotes and endnotes."""
+    """Lines of the footnotes and endnotes the page points to. Word can keep
+    one after its number is deleted."""
     from docx.oxml.parser import parse_xml
-    for rel in doc.part.rels.values():
-        if rel.reltype.endswith(('/footnotes', '/endnotes')):
-            yield from _Part(rel.target_part, hiding).lines(parse_xml(rel.target_part.blob))
+    for kind in ('footnote', 'endnote'):
+        shown = {ref.get(_W + 'id') for ref in doc.element.body.iter(f'{_W}{kind}Reference')
+                 if next(ref.iterancestors(_W + 'del', _W + 'moveFrom'), None) is None}
+        for rel in doc.part.rels.values():
+            if shown and rel.reltype.endswith(f'/{kind}s'):
+                part = _Part(rel.target_part, hiding)
+                for note in parse_xml(rel.target_part.blob):
+                    if note.get(_W + 'id') in shown:
+                        yield from part.lines(note)
 
 
 def read_text(doc):
@@ -296,4 +315,4 @@ def read_text(doc):
         return ''
     lines = [*_headers_or_footers(doc, 'header', hiding), *lines, *_notes(doc, hiding),
              *_headers_or_footers(doc, 'footer', hiding)]
-    return '\n'.join(line for line in lines if line.strip())
+    return _BREAK_BETWEEN_WORDS.sub('\n', '\n'.join(line for line in lines if line.strip()))
