@@ -1102,7 +1102,7 @@ def _take_email_slot(key, limit, ttl):
 
 
 def _give_back_email_slot(key):
-    """Give a slot back when Resend fails, so a failed email doesn't use one up."""
+    """Give a slot back when an email surely didn't go, so it doesn't use one up."""
     if not _redis_client:
         return
     try:
@@ -1177,6 +1177,8 @@ def _send_confirm_email(email, signed_scan, resend_key):
             "html": html_body,
             "text": text_body,
         })
+    except _EmailNotConfirmed:
+        raise  # it may have gone, so it counts
     except Exception:
         _give_back_email_slot(scan_key)
         _give_back_email_slot(address_key)
@@ -1368,6 +1370,8 @@ def email_report():
 
         try:
             _send_email(params)
+        except _EmailNotConfirmed:
+            raise  # it may have gone, so it counts
         except Exception:
             _give_back_email_slot(report_sends_key)
             raise

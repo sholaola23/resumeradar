@@ -237,7 +237,8 @@ class ReportConfirmTest(unittest.TestCase):
         self.assertNotIn('resumeradar:report_sends:gone', self.redis.counts)
 
     def test_failed_confirm_email_gives_both_slots_back(self):
-        self.send.side_effect = RuntimeError('resend down')
+        from resend.exceptions import ResendError
+        self.send.side_effect = ResendError(429, 'rate_limit_exceeded', 'no', '')
         self.assertEqual(self.ask().status_code, 500)
         self.assertTrue(all(v == 0 for v in self.redis.counts.values()), self.redis.counts)
 
@@ -267,7 +268,10 @@ class ReportConfirmTest(unittest.TestCase):
                         self.assertEqual(body, {'error': app_module.EMAIL_NOT_CONFIRMED_MESSAGE, 'unconfirmed': True})
                     else:
                         self.assertEqual(body, {'error': app_module.EMAIL_NOT_SENT_MESSAGE})
-                    self.assertTrue(all(v == 0 for v in self.redis.counts.values()), self.redis.counts)
+                    # One that may have gone counts towards the caps.
+                    used = 1 if error in maybe_sent else 0
+                    self.assertTrue(self.redis.counts)
+                    self.assertTrue(all(v == used for v in self.redis.counts.values()), self.redis.counts)
             if kind == 'confirm link':
                 self.send.side_effect = None
                 self.ask()
@@ -280,7 +284,7 @@ class ReportConfirmTest(unittest.TestCase):
                 self.redis.counts.clear()
                 self.send.return_value = {'message': 'Internal error'}
                 self.assertEqual(self.ask().get_json()['error'], app_module.EMAIL_NOT_CONFIRMED_MESSAGE)
-                self.assertTrue(all(v == 0 for v in self.redis.counts.values()), self.redis.counts)
+                self.assertTrue(all(v == 1 for v in self.redis.counts.values()), self.redis.counts)
                 self.send.return_value = {'id': 'abc'}
                 self.assertNotIn('error', self.ask().get_json())
                 click_confirm(self.client, self.send.call_args_list[0][0][0])

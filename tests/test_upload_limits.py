@@ -422,6 +422,8 @@ class EveryRouteTests(unittest.TestCase):
                     resp = product.app.test_client().post('/api/scan', **form)
                     self.assertEqual(resp.status_code, 200, resp.get_json().get('error'))
         self.assertIn('too short', resume_parser.parse_resume(pasted_text='张伟 数据分析师')['error'])
+        # A link in place of the CV is one word, however long.
+        self.assertIn('too short', resume_parser.parse_resume(pasted_text='https://example.com/' + 'a' * 300)['error'])
 
     def test_a_sender_of_slow_files_is_paused_and_nobody_else(self):
         product.limiter.enabled = True
