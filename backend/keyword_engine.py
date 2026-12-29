@@ -1605,7 +1605,7 @@ _WHEN = (r"(?:\d|early|mid|late|spring|summer|autumn|winter|this|next|jan|feb|ma
          r"aug|sep|oct|nov|dec)")
 _WHOLE_GOAL = (r"(?:" + _SO_FAR + r"|" + _GAP + r"(?:it\b|this\b|(?:(?:the|my|its|full|final|an?(?=" + _GAP + r"(?:distinction|merit|first|pass)\b))" + _GAP + r"){0,2}"
                r"(?:exams?|assessments?|certification|qualification|accreditation|membership|completion|finals|final(?=" + _SO_FAR + r")|papers?|"
-               r"distinction|(?:merit|first|pass)(?=" + _SO_FAR + r"))\b(?!" + _GAP + r"(?:(?:in|as|of|for)\b|(?:with|by|from)" + _GAP + _NAMED + r")(?!" + _GAP + _WHEN + r"))))")
+               r"distinction|(?:merit|first|pass)(?=" + _SO_FAR + r"|" + _GAP + r"(?:class\b|in" + _GAP + _WHEN + r")))\b(?!" + _GAP + r"(?:(?:in|as|of|for)\b|(?:with|by|from)" + _GAP + _NAMED + r")(?!" + _GAP + _WHEN + r"))))")
 _FIRST_STAGE = (_GAP + r"(?:(?:the|my|full)" + _GAP + r")?(?:(?:foundation|practitioner|level|chartered)\b"
                 r"|(?:\w+" + _GAP + r"){0,2}card\b)")
 # "MSc: working towards" anything but a job or another certificate.
@@ -1615,13 +1615,15 @@ _TOWARDS_IT = (
 # "PRINCE2 – no commercial experience" and "CSCS card – not yet used on site" still hold
 # them, so only words about getting the qualification count here.
 _NOT_THERE = (r"(?:(?:" + _MARK + r"|\s+)not\s+yet\b(?:" + _SO_FAR + r"|" + _GAP +
-              r"(?:held|passed|started|applied|taken|sat|booked|obtained|achieved|gained|completed|finished|awarded|received|an?" + _GAP +
-              r"(?:holder|member)|(?!chartered)" + _NOW_QUALIFIED + r")\b)|" + _MARK + _NONE +
+              r"(?:(?:fully|actually|formally)" + _GAP + r")?(?:held|passed|started|applied|enrolled|taken|sat|booked|issued|obtained|"
+              r"acquired|earned|achieved|gained|attempted|completed?|finished|awarded|received|an?" + _GAP + r"(?:full" + _GAP +
+              r")?(?:holder|member))\b(?!" + _GAP + r"(?:to|on|with|in|as|by)\b))|" + _MARK + _NONE +
               r"|(?:" + _MARK + r"|" + _GAP + r")(?:no|zero)\s+" + _KIND + r"{0,3}(?!experience|skill)" + _HELD + r"\b(?!" + _OF_SOMETHING_ELSE + r")"
               r"|\s*:\s*(?:limited|minimal)(?:" + _SO_FAR + r"|" + _GAP + r"(?!experience)" + _HELD + r"\b(?!" + _OF_SOMETHING_ELSE + r")))")
 # "PRINCE2, Kubernetes – none" denies the whole list, so the qualification too.
-_ALL_OF_IT = (_MARK + r"(?:" + _NONE + r"|(?:not\s+yet(?:" + _GAP + r"started)?|working\s+towards|no\s+knowledge)" + _SO_FAR + r")"
-              r"|\s*:\s*(?:limited|minimal)" + _SO_FAR)
+_ALL_OF_IT = (_MARK + r"(?:" + _NONE + r"|(?:not\s+yet(?:" + _GAP + r"started)?|working\s+towards)" + _SO_FAR + r")")
+# Certificates whose names are also everyday skills, so "no experience" does deny them.
+_SKILLS_TOO = TECHNICAL_SKILLS | {"advanced networking", "data analytics"}
 _NOT_QUALIFIED = (
     r"(?:(?:" + _GAP + r"(?:\w+" + _GAP + r"){0,2}" + _QUALIFICATION +
     r"|" + _GAP + r"(?:foundation|practitioner|associate|professional|v?\d\w*))?(?:" + _NOT_THERE + r"|(?:" + _MARK + r"|" + _GAP + r")(?:"
@@ -1763,7 +1765,7 @@ def _positive_evidence(text):
         if whole.match(text, denial):
             continue
         for name in re.finditer(any_name, text[start:end], re.I):
-            if name.group(0).lower() not in TECHNICAL_SKILLS:
+            if name.group(0).lower() not in _SKILLS_TOO:
                 skills_read[start + name.start():start + name.end()] = name.group(0)
     # A denied word is held as "\0", which isn't a space, until the lead-ins are read:
     # "Learning SQL – no experience" and "SQL: never used" both stop at their own line.

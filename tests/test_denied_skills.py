@@ -121,7 +121,7 @@ class DeniedSkillTests(unittest.TestCase):
                     with self.subTest(line=line + mark + rest):
                         self.assertIn(term, held(line + mark + rest))
         self.assertEqual(held("PRINCE2, Kubernetes – no experience") & {"prince2", "kubernetes"}, {"prince2"})
-        for rest in ("none", "not yet", "not yet started", "working towards", "no knowledge"):
+        for rest in ("none", "not yet", "not yet started", "working towards"):
             with self.subTest(rest=rest):
                 self.assertFalse(held("PRINCE2, Kubernetes – " + rest) & {"prince2", "kubernetes"})
         for line in ("PRINCE2: no knowledge", "PRINCE2 – no expertise", "PRINCE2: limited knowledge",
@@ -228,7 +228,10 @@ class DeniedQualificationTests(unittest.TestCase):
                  "PRINCE2: working towards certification": "prince2", "PRINCE2 – working towards foundation": "prince2",
                  "ACCA: working towards final papers": "acca", "CIPD – working towards membership": "cipd",
                  "CIPD: working towards a new module": "cipd", "PRINCE2 – not yet booked": "prince2", "CSCS card – not yet held": "cscs",
-                 "CSCS card – not yet applied for": "cscs", "PRINCE2 – not yet started": "prince2",
+                 "CSCS card – not yet applied for": "cscs",
+                 "PRINCE2 – not yet enrolled": "prince2", "PRINCE2 – not yet fully completed": "prince2",
+                 "MSc – working towards a merit in 2027": "msc", "BSc – working towards a first class degree": "bsc",
+                 "Advanced networking – not yet used": "networking", "PRINCE2 – not yet started": "prince2",
                  "ACCA – working towards exams with Kaplan": "acca", "ACCA – working towards the final": "acca",
                  "CIPD Level 5 – not yet completed": "cipd", "CSCS test – not yet passed": "cscs", "CSCS: no cards": "cscs", "CSCS card: not yet a holder": "cscs",
                  "CSCS card – working towards my green card": "cscs", "NEBOSH – not yet a member": "nebosh"}
@@ -251,6 +254,8 @@ class DeniedQualificationTests(unittest.TestCase):
                  "CIPD Level 3 – working towards Level 5": "cipd", "CIPD Level 5: working towards Level 7": "cipd",
                  "ACCA part qualified – working towards chartered status": "acca",
                  "PRINCE2 Foundation – no practitioner certificate": "prince2",
+                 "CSCS card – not yet qualified to drive": "cscs", "PRINCE2 – not yet certified in MSP": "prince2",
+                 "BSc, Kubernetes: limited": "bsc",
                  "CCNA – not yet CCNP": "ccna", "CCNA: working towards CCNP": "ccna",
                  "CSCS gold card\nNone of my sites had an accident": "cscs"}
         for line, term in lines.items():
