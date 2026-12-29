@@ -413,7 +413,9 @@ class IdentifierTests(unittest.TestCase):
                      'Passport - British - 1234567', 'ID No: 1985 2003', 'ID No: 12-2034-05', 'ID No: 20 19 2019',
                      'Passport No | 123 | 456 | 789', 'NIN | QQ | 12 | 34 | 56 | C', 'Name | Passport No\nJane | 12 34 56 78',
                      'Name | Passport No\nJane | 1234567 (UK)', 'Passport No:\nJane\nA1234 5678', 'Passport No:\nJane\nAB 12 34 56 C',
-                     'ID:\nJane\na 12345678, expires soon', 'IC A1234567 123456-78-9012', 'ID | 7654000',
+                     'ID:\nJane\na 12345678, expires soon', 'IC A1234567 123456-78-9012', 'ID | 7654000', 'I/C No: 1234567', 'I/C | 1234567',
+                     'Passport Details: 1234567', 'Passport (German) No: C01X00T47', 'No. Kad Pengenalan: 1234567',
+                     'Name | Passport (German) No\nJane | C01X00T47',
                      'NRIC:\nJane\n1234567.', 'NRIC:\nJane\n1234567 British', 'ID No: 1234\u00a05678', 'ID No: 1234\u20115678',
                      'ID No: 1234–5678',
                      'Passport No | 1 | 2 | 3 | 4 | 5 | 6 | 7', 'ID No | 85 05 78 12', 'Passport No:\n\n1234567',
@@ -434,7 +436,9 @@ class IdentifierTests(unittest.TestCase):
                      'Digital Identity | ISO27001 | AWS', 'Digital identity: 15000 users', 'ID: managed 12000 users',
                      'Passport: British\nISO27001\nBudget | 1500000\n12 05 2019\n01/2019',
                      'Passport: British\nBSc | 2019/2020\n2015-16, BSc\n2015–16\n2018 2019 2020\n2015-16 2016-17\n12500 Customers',
-                     'ID | 2019/2020', 'ID | 2015-16',
+                     'Passport: British\nR | 10 | C | 8 | Go | 9 | ML | 7\nGCSE | 9 | 8 | 8 | 7 | 7\nSales | 120 | 135 | 150',
+                     'Passport: British\n200-301 | CCNA\n27001\nGPA | 3.75/4.00\n12500 | tickets', 'Officer i/c 12000 staff',
+                     'IC | 10 | C | 8 | Go | 9', 'ID | 2019/2020', 'ID | 2015-16',
                      'Passport: valid\nTeam | 12\n01/2019 - 03/2023\n85.5 90.2 77.1\n2019-05'):
             self.assertEqual(clinic.remove_identifiers(text), text, text)
 

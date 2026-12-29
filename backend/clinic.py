@@ -283,37 +283,42 @@ _ID_CARD_RE = re.compile(r"(?<![\d+])\d{6}[- ]?\d{2}[- ]?\d{4}(?!\d)")
 _PASSPORT_RE = re.compile(
     r"(?<![A-Za-z0-9])(?:[A-Z]{1,2}[- ]?|[a-z]{1,2})\d{6,9}[A-Za-z]?(?![A-Za-z0-9])")
 # An ID number in any layout, for use only where a label says it is one: digits
-# in groups ("1234 5678", "12.345.678"), letters among them ("C01X00T47"), or
-# spread over table cells ("1 | 2 | 3"). It stops before a range of years.
+# in groups ("1234 5678", "12.345.678") or letters among them ("C01X00T47").
+# It stops before a range of years.
 _ID_NUMBER = (
-    r"(?:(?:\d{1,4}|[A-Za-z]{1,2})(?:[ \t]*+\|[ \t]*+(?:\d{1,4}|[A-Za-z]{1,2})(?![A-Za-z0-9])){2,24}+"
-    r"|[A-Za-z]{0,2}[- ]?\d(?:(?:[ \-–]{0,3}(?!(?:19|20)\d\d ?[\-–] ?(?:19|20)\d\d)|[./])\d){4,19}(?:[A-Za-z]|[ \-][A-Z])?"
+    r"(?:[A-Za-z]{0,2}[- ]?\d(?:(?:[ \-–]{0,3}(?!(?:19|20)\d\d ?[\-–] ?(?:19|20)\d\d)|[./])\d){4,19}(?:[A-Za-z]|[ \-][A-Z])?"
     r"|(?![A-Za-z]{3})(?=(?:[A-Za-z]{0,9}\d){5})[A-Za-z0-9]{6,24}(?:[\-./]\d{1,9}){0,4})(?![A-Za-z0-9%])")
+# One spread over table cells ("1 | 2 | 3"), for straight after a label only: a
+# row of skills and ratings looks much the same.
+_SPREAD_ID_NUMBER = (
+    r"(?:[A-Za-z]{1,2}[ \t]*+\|[ \t]*+)?+\d{1,4}(?:[ \t]*+\|[ \t]*+\d{1,4}(?![A-Za-z0-9.%])){1,24}+"
+    r"(?:[ \t]*+\|[ \t]*+[A-Za-z](?![A-Za-z0-9]))?+")
 # The label, such as "Passport No:", "NRIC" or "I.C. number (if any)".
 # "Digital identity" isn't one.
-_ID_NAME = (r"(?:passport|nric|mykad|nino?|national\s++insurance|ni(?=\s*+(?:no|num))"
+_ID_NAME = (r"(?:passport|nric|mykad|kad\s++pengenalan|i/c(?=\s*+(?:no|num|card|[:|]))|nino?|national\s++insurance|ni(?=\s*+(?:no|num))"
             r"|identification(?=\s*+:)|(?:identity|identification)(?=[\s|]*+(?:card|document|no|num|\#)))")
 _NEW_WORD = r"(?![a-z]{3}|[a-z]{1,2}(?!\d))"   # or a number straight after: "IDA1234567"
 _ID_LABEL = (
-    r"(?i:\b(?:" + _ID_NAME + r"|i\.?[cd](?:(?=card|no|num)|" + _NEW_WORD + r")\.?)(?:\s*+(?:card|document))?+"
+    r"(?i:\b(?:" + _ID_NAME + r"|i\.?[cd](?:(?=card|no|num)|" + _NEW_WORD + r")\.?)(?:\s*+(?:card|document|details))?+"
+    r"(?:[ \t]*+\([^()|\n]{1,40}\))?+"
     r"(?:[\s|]*+(?:(?:no|number|num)" + _NEW_WORD + r"\.?|\#))?+(?:[ \t]*+\([^()|\n]{1,40}\))?+)")
 # The number after its label, on the same line, the next line or in the next
 # table cell. The label is kept and the number removed.
 _LABELLED_ID_RE = re.compile(
-    "(" + _ID_LABEL + r"(?:\s++is\b)?+[\s|:.#=\-–]*+(?:\((?=[^()\n]{5,40}\)))?+)(" + _ID_NUMBER + ")")
+    "(" + _ID_LABEL + r"(?:\s++is\b)?+[\s|:.#=\-–]*+(?:\((?=[^()\n]{5,40}\)))?+)(" + _SPREAD_ID_NUMBER + "|" + _ID_NUMBER + ")")
 # With a country between them: "Passport: United Kingdom, 1234567".
 _COUNTRY_THEN_ID_RE = re.compile(
     "(" + _ID_LABEL + r"[ \t]*+[:|\-–][ \t]*+(?:[A-Za-z]{2,20}+[ ,:|\-–]{1,3}+){1,3})(" + _ID_NUMBER + ")")
 # A number that starts a line or table cell, for when its label is in another
-# one: a table with the labels along the top, or a filled-in form. One word,
-# such as a nationality, may follow it.
+# one: a table with the labels along the top, or a filled-in form. A
+# nationality may follow it.
 _LONE_ID_RE = re.compile(r"(?m)((?:^|(?<=\|))[ \t:]*+)(" + _ID_NUMBER +
-                         r")(?=\.?[ \t]*+(?:$|[|,;(])|(?P<word>[ \t]++[A-Z][a-z]++[ \t]*+(?:$|\|)))")
+                         r")(?=\.?[ \t]*+(?:$|[|,;(])|[ \t]++[A-Z][a-z]++[ \t]*+(?:$|\|))")
 # What says such a number may be an ID number: a label with "No" or "card", or
 # one that ends its line or cell. "ID" and "IC" have other meanings, so without
 # "No" or "card" they count only in a cell of their own.
 _HAS_ID_LABEL_RE = re.compile(
-    r"(?im)\b(?:" + _ID_NAME + r"|i\.?[cd])\b\.?[\s|]*+(?:(?:card|no|number|num)\b|\#)"
+    r"(?im)\b(?:" + _ID_NAME + r"|i\.?[cd])\b\.?(?:[ \t]*+\([^()|\n]{1,40}\))?+[\s|]*+(?:(?:card|details|no|number|num)\b|\#)"
     r"|(?:\b" + _ID_NAME + r"|(?:^|\|)[ \t]*+(?:national[ \t]++)?+i\.?[cd])\b\.?"
     r"(?:[ \t]*+\([^()|\n]{1,40}\))?+[ \t]*+(?::|$|\|)")
 # Runs of digits with spaces, dashes, dots or brackets on one line,
@@ -336,7 +341,7 @@ def _is_dates_or_scores(text):
 
 
 def _id_number_or_keep(match):
-    before, number = match.group(1, 2)
+    before, number = match.groups()
     digits = re.sub(r"\D", "", number)
     # 5 or more digits, so "IC design 2" is kept. Dates are kept too.
     if len(digits) < 5 or _DATES_RE.fullmatch(re.sub(r"^[A-Za-z| ]+", "", number)):
@@ -345,13 +350,12 @@ def _id_number_or_keep(match):
 
 
 def _probable_id_or_keep(match):
-    """The same, further from the label: round numbers, scores, lists of years
-    and figures such as "12500 Customers" are kept."""
+    """The same, further from the label: only 7 or more characters, as other
+    figures and course codes ("200-301") are mostly shorter, and not round
+    numbers, scores or lists of years."""
     number = match.group(2)
-    if (number.endswith("000") and number.isdigit() or _SCORES_RE.fullmatch(number)
-            or _LIST_OF_DATES_RE.fullmatch(number)):
-        return match.group(0)
-    if match.groupdict().get("word") and len(re.sub(r"\D", "", number)) < 7:
+    if (len(re.sub(r"\W", "", number)) < 7 or number.isdigit() and number.endswith("000")
+            or _SCORES_RE.fullmatch(number) or _LIST_OF_DATES_RE.fullmatch(number)):
         return match.group(0)
     return _id_number_or_keep(match)
 
