@@ -88,7 +88,7 @@ class ReportConfirmTest(unittest.TestCase):
         token = confirm_link_token(self.send.call_args[0][0])
         page = self.client.get(f'/confirm-email?t={token}')
         self.assertEqual(page.status_code, 200)
-        self.assertIn(b'Confirm and send my report', page.data)
+        self.assertIn(b'Confirm my address', page.data)
         self.assertIn(b'noindex', page.data)
         self.assertEqual(self.status().get_json(), {'confirmed': False})
         done = self.client.post('/confirm-email', data={'t': token})

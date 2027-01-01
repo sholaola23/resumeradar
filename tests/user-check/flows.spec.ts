@@ -1,5 +1,6 @@
 // Each test.describe block matches a row in docs/feature-map.md.
 import { test, expect, fixtures, checkPage, scanPasted, expectScanResults, isApi } from './helpers';
+import { renameSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import type { Page } from '@playwright/test';
 
 test.describe('Scan with a CV and a job description', () => {
@@ -389,6 +390,154 @@ test.describe('CV file too large', () => {
   });
 });
 
+// Browsers can't send a file that changed on disk after it was chosen (issue #183).
+// Chromium fails the request, Firefox sends a broken one. The page must notice first.
+test.describe('CV file changed after it was chosen', () => {
+  const FILE_UNREADABLE = 'Your CV file could not be read. It may have been changed, moved or deleted. Please choose it again or paste your CV text.';
+  const LOST = /^Failed to load resource: net::ERR_/;
+  const PAGES = [
+    { path: '/', api: '/api/scan', error: '#uploadError', other: '#errorMessage', offline: 'Check your connection' },
+    { path: '/clinic', api: '/api/clinic/scan', error: '#scanErrorText', other: '#fileError', offline: 'No connection' },
+  ];
+  // Word saves over the same name. The time is set forward because the browser compares whole seconds.
+  const save = (file: string, cv: Buffer) => {
+    writeFileSync(file, cv);
+    const later = new Date(Date.now() + 60_000);
+    utimesSync(file, later, later);
+  };
+
+  const openWithFile = async (page: Page, path: string, file: string) => {
+    const cv = await (await page.request.get('/__user-check/sample-cv.docx')).body();
+    writeFileSync(file, cv);
+    await page.goto(path);
+    if (path === '/clinic') {
+      await page.locator('#clinicCode').fill(fixtures.clinic_code);
+      await page.locator('#codeBtn').click();
+    }
+    await page.locator('#jobDescription').fill(fixtures.job_description);
+    await page.locator('#resumeFile').setInputFiles(file);
+    return cv;
+  };
+  // Waits for the reply, as an earlier scan's results can still be showing. The home page moves
+  // focus to the score just after, which would take it from whatever the test checks next.
+  const scan = async (page: Page, path: string) => {
+    const api = path === '/' ? '/api/scan' : '/api/clinic/scan';
+    const [reply] = await Promise.all([page.waitForResponse(isApi(api)), page.locator('#scanBtn').click()]);
+    expect(reply.status()).toBe(200);
+    if (path === '/') await expectScanResults(page);
+    else await expect(page.locator('#results')).toBeVisible();
+  };
+
+  for (const { path, api, error, other, offline } of PAGES) {
+    test(`${path}: a CV edited after a scan has to be chosen again, then it is scanned`, async ({ page }, info) => {
+      const file = info.outputPath('my_cv.docx');
+      const cv = await openWithFile(page, path, file);
+      await scan(page, path);
+      save(file, cv);
+      const sent: string[] = [];
+      page.on('request', (r) => { if (r.url().endsWith(api)) sent.push(r.url()); });
+      await page.locator('#scanBtn').click();
+      await expect(page.locator(error)).toHaveText(FILE_UNREADABLE);
+      expect(sent, 'the changed file was sent').toEqual([]);
+      await expect(page.locator(other)).toBeHidden();
+      await expect(page.locator('#resumeFile')).toHaveValue('');
+      await expect(page.locator('#scanBtn')).toBeEnabled();
+      if (path === '/clinic') await expect(page.locator('#retryBtn')).toBeHidden(); // the same file can't work
+      else await expect(page.locator('#dropZone')).toBeFocused();
+      await page.locator(error).scrollIntoViewIfNeeded();
+      await checkPage(page, `file changed ${path}`);
+      await page.locator('#resumeFile').setInputFiles(file);
+      await scan(page, path);
+      await expect(page.locator(error)).toBeHidden();
+    });
+
+    for (const [label, change] of [
+      ['renamed or moved', (file: string) => renameSync(file, `${file}.old.docx`)],
+      ['deleted', (file: string) => rmSync(file)],
+    ] as const) {
+      test(`${path}: a CV ${label} before the scan gets the same message, and pasted text still works`, async ({ page }, info) => {
+        const file = info.outputPath('my_cv.docx');
+        await openWithFile(page, path, file);
+        change(file);
+        await page.locator('#scanBtn').click();
+        await expect(page.locator(error)).toHaveText(FILE_UNREADABLE);
+        if (path === '/') await page.locator('.tab-btn[data-tab="paste"]').click();
+        await page.locator('#resumeText').fill(fixtures.cv_text);
+        await scan(page, path);
+      });
+    }
+
+    // A cloud-stored file can fail like this on Wi-Fi with no internet. The browser gives the same
+    // error as for an edited file, so the page must not say for certain that the file changed.
+    test(`${path}: an unchanged CV that can't be read is not blamed on an edit`, async ({ page }, info) => {
+      const file = info.outputPath('my_cv.docx');
+      await openWithFile(page, path, file);
+      const sent: string[] = [];
+      page.on('request', (r) => { if (r.url().endsWith(api)) sent.push(r.url()); });
+      await page.evaluate(() => {
+        const read = FileReader.prototype.readAsArrayBuffer;
+        FileReader.prototype.readAsArrayBuffer = function () {
+          FileReader.prototype.readAsArrayBuffer = read; // only the first read fails
+          setTimeout(() => this.dispatchEvent(new ProgressEvent('error')));
+        };
+      });
+      expect(await page.evaluate(() => navigator.onLine)).toBe(true);
+      await page.locator('#scanBtn').click();
+      await expect(page.locator(error)).toHaveText(FILE_UNREADABLE);
+      expect(sent, 'a file the page could not read was sent').toEqual([]);
+      await page.locator('#resumeFile').setInputFiles(file);
+      await scan(page, path);
+      await expect(page.locator(error)).toBeHidden();
+    });
+
+    test(`${path}: a lost connection keeps its own message and the chosen file`, async ({ page, context, guard }, info) => {
+      guard.allowConsole.push(LOST, /Scan error/);
+      const file = info.outputPath('my_cv.docx');
+      const cv = await openWithFile(page, path, file);
+      await page.route(`**${api}`, (route) => route.abort('connectionreset')); // online, but the request is lost
+      await page.locator('#scanBtn').click();
+      await expect(page.locator(path === '/' ? '#errorMessage' : '#scanErrorText')).toContainText(offline);
+      await expect(page.locator('#resumeFile')).toHaveValue(/my_cv\.docx/);
+      await page.unroute(`**${api}`);
+      await scan(page, path);
+      // Offline, the connection comes first even if the file can't be read.
+      save(file, cv);
+      await context.setOffline(true);
+      await page.locator('#scanBtn').click();
+      await expect(page.locator(path === '/' ? '#errorMessage' : '#scanErrorText')).toContainText(offline);
+      await expect(page.locator('#resumeFile')).toHaveValue(/my_cv\.docx/);
+      await context.setOffline(false);
+    });
+  }
+
+  // The file was sent, so the slow scan is the problem, whatever happened to the file since.
+  for (const { path, api } of PAGES) {
+    test(`${path}: a scan that times out says so, even if the CV was edited meanwhile`, async ({ page, guard }, info) => {
+      guard.allowConsole.push(LOST);
+      await page.clock.install();
+      const file = info.outputPath('my_cv.docx');
+      const cv = await openWithFile(page, path, file);
+      await page.route(`**${api}`, () => {}); // never answers
+      await Promise.all([page.waitForRequest(`**${api}`), page.locator('#scanBtn').click()]);
+      save(file, cv);
+      await page.clock.fastForward(91_000);
+      await expect(page.locator(path === '/' ? '#errorMessage' : '#scanErrorText')).toContainText(path === '/' ? 'taking longer than usual' : 'connection is too slow');
+      await expect(page.locator('#resumeFile')).toHaveValue(/my_cv\.docx/);
+    });
+  }
+
+  test('/clinic: a CV edited while waiting in the queue gets the same message', async ({ page, guard }, info) => {
+    guard.allowConsole.push(/status of 503/);
+    const file = info.outputPath('my_cv.docx');
+    expect((await page.request.post('/__user-check/next-upload/BUSY')).status()).toBe(200);
+    await openWithFile(page, '/clinic', file);
+    await page.locator('#scanBtn').click();
+    await expect(page.locator('#progressText')).toContainText("You're in the queue");
+    save(file, Buffer.from('edited'));
+    await expect(page.locator('#scanErrorText')).toHaveText(FILE_UNREADABLE, { timeout: 30_000 }); // it waits 4 to 9 seconds
+  });
+});
+
 // The scan must be fully useful when AI is not: the daily budget is spent,
 // or Claude fails (outage, timeout, missing key). AI advice is an extra.
 for (const [state, label] of [
@@ -573,7 +722,7 @@ test.describe('Broken AI replies', () => {
     await expectScanResults(page);
     const cv = /Your CV is long, so the AI only read about the first \d\d% of it\./;
     const job = /The job description is long, so the AI only read about the first \d\d% of it\./;
-    for (const said of [cv, job, /The keyword results cover all of it\./]) await expect(page.locator('#aiRestNote')).toHaveText(said);
+    for (const said of [cv, job, /The advice can miss, or be wrong about, anything after that\./, /The keyword results cover all of it\./]) await expect(page.locator('#aiRestNote')).toHaveText(said);
     await expect(page.locator('#aiSuggestions')).toContainText('Clear SQL and Python work');
     await page.locator('#aiRestNote').scrollIntoViewIfNeeded();
     await checkPage(page, 'results long CV');
@@ -582,11 +731,39 @@ test.describe('Broken AI replies', () => {
     expect(await page.evaluate(() => navigator.clipboard.readText())).toMatch(cv);
     await page.locator('#generateCoverLetterBtn').click();
     await expect(page.locator('#coverLetterBody')).not.toBeEmpty();
-    for (const said of [cv, job]) await expect(page.locator('#coverLetterError')).toHaveText(said);
+    for (const said of [cv, job, /Check the letter against your full CV and job description before you send it/]) await expect(page.locator('#coverLetterError')).toHaveText(said);
     await expect(page.locator('#coverLetterError')).toHaveClass('cl-note'); // the letter was written, so not an error
     await page.locator('#coverLetterError').scrollIntoViewIfNeeded();
     await checkPage(page, 'cover letter long CV');
   });
+
+  for (const [name, cvCut, jobCut, advice] of [
+    ['only a long CV', true, false, 'Check the letter against your full CV before you send it, for anything it gets wrong or leaves out.'],
+    ['only a long job advert', false, true, 'Read the rest of the job description, and add anything important that the letter leaves out.'],
+    ['nothing too long', false, false, ''],
+  ] as const) {
+    test(`${name}: each note names only what was cut`, async ({ page }) => {
+      await page.goto('/');
+      await page.locator('#jobDescription').fill(fixtures.job_description + (jobCut ? '\nYou will keep the stock records up to date.'.repeat(80) : ''));
+      await page.locator('.tab-btn[data-tab="paste"]').click();
+      await page.locator('#resumeText').fill(fixtures.cv_text + (cvCut ? '\nKept weekly stock records for the shop.'.repeat(200) : ''));
+      await page.locator('#scanBtn').click();
+      await expectScanResults(page);
+      await expect(page.locator('#aiSuggestions')).toContainText('Clear SQL and Python work');
+      await page.locator('#copyReportBtn').click();
+      await expect(page.locator('#toastMessage')).toContainText('Report copied');
+      const copied = await page.evaluate(() => navigator.clipboard.readText());
+      await page.locator('#generateCoverLetterBtn').click();
+      await expect(page.locator('#coverLetterBody p')).not.toHaveCount(0); // written
+      if (advice) await expect(page.locator('#coverLetterError')).toContainText(`% of it. ${advice}`);
+      else await expect(page.locator('#coverLetterError')).toBeHidden();
+      const letterNote = (await page.locator('#coverLetterError').textContent()) ?? '';
+      for (const text of [(await page.locator('#aiRestNote').textContent()) ?? '', copied, letterNote]) {
+        expect(text.includes('Your CV is long')).toBe(cvCut);
+        expect(text.includes('The job description is long')).toBe(jobCut);
+      }
+    });
+  }
 
   test('a reply with nothing usable gives the report without AI', async ({ page }) => {
     for (const text of ['Sorry, I cannot help with that.', '', '{"summary": "Cut o', '```json']) {
@@ -1661,6 +1838,115 @@ test.describe('Report: download and email', () => {
     await expect(page.locator('#toastClose')).toBeHidden(); // a passing message has nothing to close
   });
 
+  test('an older confirm link points to the newest email', async ({ page }) => {
+    const address = `older.${test.info().project.name}@example.com`;
+    const send = async () => {
+      await page.locator('#emailInput').fill(address);
+      await page.locator('#sendEmailBtn').click();
+      await expect(page.locator('#emailWaitText')).toContainText(`We've sent a confirmation link to ${address}`);
+    };
+    await scanPasted(page);
+    await page.locator('#emailReportBtn').click();
+    await send();
+    await page.locator('#closeModal').click();
+    await page.locator('#rescanUpdatedBtn').click();
+    await page.locator('#demoScanBtn').click();
+    await expect(page.locator('#exampleNote')).toBeVisible();
+    await page.locator('#emailReportBtn').click();
+    await page.getByRole('button', { name: 'Email the newest instead' }).click();
+    await send();
+
+    const mine = async (subject: RegExp) => (await outbox(page)).filter((m) => m.to.includes(address) && subject.test(m.subject));
+    const links = await mine(/Confirm/);
+    expect(links).toHaveLength(2);
+    const older = await page.context().newPage();
+    await older.goto(`/confirm-email?t=${/confirm-email\?t=([^\s"&]+)/.exec(links[0].text)?.[1]}`);
+    await expect(older.locator('main')).toContainText('If you asked more than once from the same page, use the link in the newest email.');
+    await expect(older.locator('main')).toContainText("if it's still waiting for this link");
+    await checkPage(older, 'confirm page before the press');
+    await older.getByRole('button').click();
+    await expect(older.locator('main')).toContainText('If you asked again from the same page, press the link in the newest email instead.');
+    await checkPage(older, 'confirm page after the press');
+    await older.close();
+    await page.bringToFront();
+    await page.waitForTimeout(6000); // longer than one 5-second check
+    expect(await mine(/Your ResumeRadar Report/), 'the older link sends nothing').toHaveLength(0);
+
+    await confirmNewest(page, address);
+    await expect(page.locator('#toastMessage')).toHaveText(`Report sent to ${address}!`, { timeout: 20_000 });
+    expect(await mine(/Your ResumeRadar Report/)).toHaveLength(1);
+  });
+
+  test('two tabs can each get their own report, and the confirm page does not say otherwise', async ({ page }) => {
+    const address = `tabs.${test.info().project.name}@example.com`;
+    const ask = async (tab: Page) => {
+      await tab.locator('#emailReportBtn').click();
+      await tab.locator('#emailInput').fill(address);
+      await tab.locator('#sendEmailBtn').click();
+      await expect(tab.locator('#emailWaitText')).toContainText(`We've sent a confirmation link to ${address}`);
+    };
+    await scanPasted(page);
+    await ask(page);
+    const second = await page.context().newPage();
+    await second.goto('/');
+    await second.locator('#demoScanBtn').click();
+    await expect(second.locator('#exampleNote')).toBeVisible();
+    await ask(second);
+
+    const mine = async (subject: RegExp) => (await outbox(page)).filter((m) => m.to.includes(address) && subject.test(m.subject));
+    const links = await mine(/Confirm/);
+    expect(links).toHaveLength(2);
+    for (const [i, tab] of [page, second].entries()) {
+      const link = await page.context().newPage();
+      await link.goto(`/confirm-email?t=${/confirm-email\?t=([^\s"&]+)/.exec(links[i].text)?.[1]}`);
+      await expect(link.locator('main')).toContainText('If you asked more than once from the same page');
+      await link.getByRole('button').click();
+      await expect(link.locator('main')).toContainText('If you asked again from the same page');
+      await link.close();
+      await tab.bringToFront();
+      await expect(tab.locator('#toastMessage')).toHaveText(`Report sent to ${address}!`, { timeout: 20_000 });
+      expect(await mine(/Your ResumeRadar Report/)).toHaveLength(i + 1);
+    }
+  });
+
+  // The confirm page can't know whether the scan page is still waiting, so it must not promise a report.
+  for (const [how, giveUp] of [
+    ['the request was cancelled', async (page: Page) => {
+      await page.locator('#closeModal').click();
+      await page.locator('#rescanUpdatedBtn').click();
+      await page.locator('#demoScanBtn').click();
+      await expect(page.locator('#exampleNote')).toBeVisible();
+      await page.locator('#emailReportBtn').click();
+      await page.getByRole('button', { name: 'Cancel request' }).click();
+    }],
+    ['another address was wanted', async (page: Page) => { await page.locator('#emailChangeBtn').click(); }],
+    ['the page was reloaded', async (page: Page) => { await page.reload(); }],
+  ] as [string, (page: Page) => Promise<unknown>][]) {
+    test(`the confirm page promises no report when ${how}`, async ({ page }) => {
+      const address = `gone.${how.replace(/ /g, '-')}.${test.info().project.name}@example.com`;
+      await scanPasted(page);
+      await page.locator('#emailReportBtn').click();
+      await page.locator('#emailInput').fill(address);
+      await page.locator('#sendEmailBtn').click();
+      await expect(page.locator('#emailWaitText')).toContainText(`We've sent a confirmation link to ${address}`);
+      await giveUp(page);
+
+      const mine = async (subject: RegExp) => (await outbox(page)).filter((m) => m.to.includes(address) && subject.test(m.subject));
+      const link = await page.context().newPage();
+      await link.goto(`/confirm-email?t=${/confirm-email\?t=([^\s"&]+)/.exec((await mine(/Confirm/))[0].text)?.[1]}`);
+      await expect(link.locator('main')).toContainText("if it's still waiting for this link");
+      await expect(link.getByRole('button')).toHaveText('Confirm my address');
+      await link.getByRole('button').click();
+      await expect(link.locator('main')).toContainText("If it's still waiting for this link, it will send your report within a few seconds.");
+      await expect(link.locator('main')).toContainText('If no report arrives, ask for it again.');
+      await expect(link.locator('main')).not.toContainText('Your report will');
+      await link.close();
+      await page.bringToFront();
+      await page.waitForTimeout(6000); // longer than one 5-second check
+      expect(await mine(/Your ResumeRadar Report/), 'no report').toHaveLength(0);
+    });
+  }
+
   test('the newest report can be emailed instead of an earlier one', async ({ page }) => {
     const address = `newer.${test.info().project.name}@example.com`;
     await scanPasted(page);
@@ -1852,12 +2138,94 @@ test.describe('Clear scan history', () => {
 });
 
 test.describe('Was this useful?', () => {
+  test('the bar at the bottom never hides Send comment from the keyboard', async ({ page }) => {
+    await page.setViewportSize({ width: 375, height: 667 });
+    await scanPasted(page);
+    await page.locator('#feedbackNo').focus();
+    await page.keyboard.press('Enter');
+    await expect(page.locator('#feedbackComment')).toBeFocused();
+    // Put the button at the very bottom of the window, behind the bar. The browser
+    // counts it as on screen there, so without scroll padding it would not move it.
+    const send = page.locator('#feedbackSend');
+    await send.evaluate((el) =>
+      window.scrollBy({ top: el.getBoundingClientRect().bottom - window.innerHeight, behavior: 'instant' }),
+    );
+    await page.keyboard.press('Tab');
+    await expect(send).toBeFocused();
+    await expect(page.locator('#stickyCta')).toBeVisible();
+    // How far the button reaches below the top of the bar, once scrolling ends.
+    await expect
+      .poll(async () => {
+        const box = (await send.boundingBox())!;
+        return box.y + box.height - (await page.locator('#stickyCta').boundingBox())!.y;
+      })
+      .toBeLessThanOrEqual(0);
+  });
+
+  for (const outcome of ['empty', 'failed', 'sent'] as const) {
+    test(`small screen: the message is on screen after Send comment (${outcome})`, async ({ page, guard }) => {
+      await page.setViewportSize({ width: 320, height: 568 });
+      if (outcome === 'failed') {
+        guard.allowConsole.push(/status of 503/);
+        await page.route('**/api/feedback', (route) => route.fulfill({ status: 503, body: '{}' }));
+      }
+      await scanPasted(page);
+      // Not every browser holds its place when the form closes, as Chromium does.
+      await page.addStyleTag({ content: '* { overflow-anchor: none !important; }' });
+      await page.locator('#feedbackYes').click();
+      if (outcome !== 'empty') await page.locator('#feedbackComment').fill('Clear and quick.');
+      // Put the button just above the bar, where the message is off the top.
+      const send = page.locator('#feedbackSend');
+      // The bar shows only after the scroll event that follows the click.
+      await expect(page.locator('#stickyCta')).toBeVisible();
+      const barTop = (await page.locator('#stickyCta').boundingBox())!.y;
+      await send.evaluate((el, top) => {
+        el.focus({ preventScroll: true });
+        window.scrollBy({ top: el.getBoundingClientRect().bottom - top, behavior: 'instant' });
+      }, barTop);
+      await page.keyboard.press('Enter');
+      const status = page.locator('#feedbackStatus');
+      await expect(status).toHaveText({ empty: /Write a comment first/, failed: /could not send/, sent: /has been sent/ }[outcome]);
+      // toBeVisible() passes for text scrolled out of view, so check where it is.
+      await expect(status).toBeInViewport({ ratio: 1 });
+      if (outcome === 'empty') await expect(page.locator('#feedbackComment')).toBeInViewport({ ratio: 1 });
+    });
+  }
+
+  test('a slow reply does not move the page once the visitor has scrolled away', async ({ page, guard }) => {
+    guard.allowConsole.push(/status of 503/);
+    await page.setViewportSize({ width: 320, height: 568 });
+    let reply = () => {};
+    const held = new Promise<void>((resolve) => (reply = resolve));
+    await page.route('**/api/feedback', async (route) => {
+      await held;
+      await route.fulfill({ status: 503, body: '{}' });
+    });
+    await scanPasted(page);
+    await page.locator('#feedbackYes').click();
+    await page.locator('#feedbackComment').fill('Clear and quick.');
+    await page.locator('#feedbackSend').click();
+    await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
+    reply();
+    await expect(page.locator('#feedbackStatus')).toHaveText(/could not send/);
+    await page.waitForTimeout(500); // long enough for a smooth scroll to have started
+    expect(await page.evaluate(() => window.scrollY)).toBe(0);
+  });
+
   test('vote yes and send a comment', async ({ page }) => {
     await scanPasted(page);
     await page.locator('#feedbackYes').scrollIntoViewIfNeeded();
     await page.locator('#feedbackYes').click();
     await expect(page.locator('#feedbackForm')).toBeVisible();
-    await page.locator('#feedbackComment').fill('Clear and quick, thanks.');
+    // The note must be seen before typing starts, and read out with the box.
+    const comment = page.locator('#feedbackComment');
+    const note = page.getByText('Please leave out names, contact details and anything from your CV.', { exact: true });
+    await expect(note).toBeVisible();
+    await expect(comment).toHaveAccessibleDescription(/^Please leave out names, contact details/);
+    const noteBox = (await note.boundingBox())!;
+    expect(noteBox.y + noteBox.height).toBeLessThanOrEqual((await comment.boundingBox())!.y);
+    await checkPage(page, 'feedback comment form');
+    await comment.fill('Clear and quick, thanks.');
     const call = page.waitForResponse(isApi('/api/feedback'));
     await page.locator('#feedbackSend').click();
     expect((await call).status()).toBe(200);

@@ -76,15 +76,15 @@
         </a>
         {% if state == 'ask' %}
         <h1 class="error-title">Send your report to this address?</h1>
-        <p class="error-message">Press the button to confirm. Your report will then be sent from the ResumeRadar page you have open, so keep that page open.</p>
+        <p class="error-message">Press the button to confirm. The ResumeRadar page where you asked for this email will then send your report, if it's still waiting for this link. Keep that page open. If you asked more than once from the same page, use the link in the newest email.</p>
         <form method="post" action="/confirm-email">
             <input type="hidden" name="t" value="{{ token }}">
-            <button type="submit" class="error-btn">Confirm and send my report</button>
+            <button type="submit" class="error-btn">Confirm my address</button>
         </form>
         {% elif state == 'done' %}
         <h1 class="error-title">Address confirmed</h1>
-        <p class="error-message">If the ResumeRadar page where you ran your scan is still open, your report will be sent from there within a few seconds. If you closed it, run the scan again and ask for the email once more.</p>
-        <a href="/" class="error-btn">Go to ResumeRadar</a>
+        <p class="error-message">Go back to the page where you asked for this email. If it's still waiting for this link, it will send your report within a few seconds. If you asked again from the same page, press the link in the newest email instead. If no report arrives, ask for it again. If the page was closed or reloaded, run the scan again first.</p>
+        <a href="/" class="error-btn">Start a new scan</a>
         {% elif state == 'unavailable' %}
         <h1 class="error-title">Please try again later</h1>
         <p class="error-message">We couldn't confirm your address just now. Please try again in a few minutes, or download your report from the ResumeRadar page instead.</p>
