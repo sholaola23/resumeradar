@@ -541,7 +541,7 @@ Write the cover letter body now:"""
         )
         if message is None:
             ai_metrics.record_budget_reject(tool)
-            return {"error": ai_budget.BUDGET_EXCEEDED_MESSAGE}
+            return {"error": ai_budget.refused_message()}
 
         ai_metrics.record_claude_call(tool)
 
@@ -619,7 +619,7 @@ Rewritten bullet:"""
         )
         if message is None:
             ai_metrics.record_budget_reject(tool)
-            return {"error": ai_budget.BUDGET_EXCEEDED_MESSAGE}
+            return {"error": ai_budget.refused_message()}
 
         ai_metrics.record_claude_call(tool)
 
@@ -697,7 +697,7 @@ Professional Summary:"""
         )
         if message is None:
             ai_metrics.record_budget_reject(tool)
-            return {"error": ai_budget.BUDGET_EXCEEDED_MESSAGE}
+            return {"error": ai_budget.refused_message()}
 
         ai_metrics.record_claude_call(tool)
 
@@ -829,7 +829,7 @@ Respond with ONLY valid JSON, no other text:
             pool=ai_budget.CLINIC,
         )
         if message is None:
-            return {"error": ai_budget.BUDGET_EXCEEDED_MESSAGE, "unbilled": True}
+            return {"error": ai_budget.refused_message(), "unbilled": True}
         found, missing = ai_reply.read_json(message, _REWRITE_SCHEMA, exact=True)
         sections, trimmed, left_out = _clean_rewrite(found)
         # Bullets without the job they belong to: the title and employer are lost.

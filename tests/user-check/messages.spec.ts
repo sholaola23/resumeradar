@@ -188,7 +188,7 @@ const ACTIONS: Record<string, Action> = {
     calls: ['/api/email-report'],
     progress: /Sending[^\n]*(…|\.\.\.)/i,
     success: /Report sent|sent a confirmation link/i,
-    failure: '#toast.toast-error',
+    failure: '#emailSendError',
     open: async (page) => {
       await scanPasted(page);
       await page.locator('#emailReportBtn').click();
@@ -200,7 +200,7 @@ const ACTIONS: Record<string, Action> = {
     calls: ['/api/email-report', '/api/email-report/status'],
     progress: /Sending your report to/i,
     success: /Report sent/i,
-    failure: '#toast.toast-error',
+    failure: '#emailSendError',
     open: async (page) => {
       await page.route('**/api/email-report/status', (route) => route.fulfill({ json: { confirmed: true } }));
       await scanPasted(page);
@@ -326,8 +326,8 @@ test.describe('Progress and success messages tell the truth', () => {
   // a new call to an outside service that has no check like this.
   const OUTSIDE: [string, string, string[]][] = [
     ['newsletter', 'beehiiv', ['down', 'refuses', 'invalid']],
-    ['email the report', 'resend', ['down']],
-    ['email the report once the address is confirmed', 'resend', ['down']],
+    ['email the report', 'resend', ['down', 'lost']],
+    ['email the report once the address is confirmed', 'resend', ['down', 'lost']],
     ['cover letter', 'ai', ['down']],
   ];
   for (const [name, service, modes] of OUTSIDE) {

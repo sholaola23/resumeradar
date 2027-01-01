@@ -43,6 +43,9 @@ class FakeRedis:
     def exists(self, key):
         return int(key in self.values)
 
+    def get(self, key):
+        return self.counts.get(key, self.values.get(key))
+
     def set(self, key, value, ex=None, nx=False):
         if nx and key.startswith('resumeradar:report_confirmed:'):
             if key in self.values:
@@ -279,6 +282,7 @@ class ReportRoutesTest(unittest.TestCase):
         self.assertEqual(redis.counts, {})
 
     def test_failed_send_gives_the_send_back(self):
+        from resend.exceptions import ResendError
         redis = FakeRedis()
         body = {'email': 'a@example.com', 'scan_data': self.scan}
         with patch.dict(os.environ, {'RESEND_API_KEY': 'test'}), \
@@ -286,7 +290,7 @@ class ReportRoutesTest(unittest.TestCase):
                 patch('resend.Emails.send') as send:
             confirm_address(self.client, 'a@example.com', self.scan, send)
             send.reset_mock()
-            send.side_effect = [RuntimeError('resend down'), None, None, None, None]
+            send.side_effect = [ResendError(429, 'rate_limit_exceeded', 'no', ''), None, None, None, None]
             codes = [self.client.post('/api/email-report', json=body).status_code for _ in range(5)]
         # One failure, then still three real sends before the cap.
         self.assertEqual(codes, [500, 200, 200, 200, 429])
