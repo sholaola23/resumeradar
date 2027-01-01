@@ -37,33 +37,38 @@ class SkillsNextToOtherScripts(unittest.TestCase):
     def test_a_longer_word_still_does_not_count(self):
         self.assertNotIn('java', engine.extract_keywords_from_text('熟练使用JavaScript开发')['technical_skills'])
 
-    def test_a_skill_the_cv_denies_does_not_count(self):
-        for cv in ('没有Python经验，不会Java', '沒有AWS经验', '无Python、Java经验', 'Pythonの経験はありません', 'Java未経験', 'Python 경험 없음'):
+    # A CV's "no Python experience" in these languages is not read, so Python
+    # counts: Shola's choice, 29 Dec 2026. Reading it took skills from people
+    # whose line was about a team, a customer or the past. Only ads are read for it.
+    def test_a_cv_that_says_no_keeps_the_skill(self):
+        for cv, held in (('没有Python经验，不会Java', {'python', 'java'}), ('沒有AWS经验', {'aws'}), ('无Python、Java经验', {'python', 'java'}),
+                         ('Pythonの経験はありません', {'python'}), ('Java未経験', {'java'}), ('Python 경험 없음', {'python'}),
+                         ('没有停机地部署Kubernetes', {'kubernetes'})):
             with self.subTest(cv=cv):
-                self.assertEqual(engine.extract_keywords_from_text(cv)['technical_skills'], set())
-        self.assertIn('kubernetes', engine.extract_keywords_from_text('没有停机地部署Kubernetes')['technical_skills'])
+                self.assertEqual(engine.extract_keywords_from_text(cv)['technical_skills'], held)
 
-    def test_a_denial_ends_with_its_clause(self):
-        for cv, held in (('不会Java，Python熟练', {'python'}), ('没有AWS，Python和SQL精通', {'python', 'sql'}), ('不会Java、Python', set()),
-                         ('不会 Java，Python 熟练', {'python'}), ('没有Java，Python，SQL经验', set()), ('不熟悉Java, Python, SQL', set()),
-                         ('Java，Python経験なし', set()), ('精通SQL，Python経験なし', {'sql'}),
+    def test_every_skill_in_a_cv_list_counts(self):
+        for cv, held in (('不会Java，Python熟练', {'java', 'python'}), ('没有AWS，Python和SQL精通', {'aws', 'python', 'sql'}), ('不会Java、Python', {'java', 'python'}),
+                         ('不会 Java，Python 熟练', {'java', 'python'}), ('没有Java，Python，SQL经验', {'java', 'python', 'sql'}),
+                         ('不熟悉Java, Python, SQL', {'java', 'python', 'sql'}), ('Java，Python経験なし', {'java', 'python'}), ('精通SQL，Python経験なし', {'sql', 'python'}),
                          ('精通Python 不要眼高手低，熟悉SQL', {'python', 'sql'}), ('需要精通Python不要转行的', {'python'})):
             with self.subTest(cv=cv):
                 self.assertEqual(engine.extract_keywords_from_text(cv)['technical_skills'], held)
 
-    def test_unclear_wording_keeps_the_skill(self):
+    def test_no_near_a_skill_keeps_it(self):
         for cv, held in (('负责运维，没有 AWS 中断', {'aws'}), ('优化代码，无 SQL 注入漏洞', {'sql'}), ('没有 Python 以外的语言经验', {'python'}),
                          ('犯罪记录：无\n\nPython 开发 3 年', {'python'}), ('离职原因：无\nPython, SQL', {'python', 'sql'}),
-                         ('没有Java but strong Python', {'java', 'python'}), ('Skills: Java Python SQL 未経験 AWS', {'java', 'python', 'aws'}),
-                         ('SQL不会出错', {'sql'}), ('Skills: SQL, Python経験なし', {'sql'})):
+                         ('没有Java but strong Python', {'java', 'python'}), ('Skills: Java Python SQL 未経験 AWS', {'java', 'python', 'sql', 'aws'}),
+                         ('SQL不会出错', {'sql'}), ('Skills: SQL, Python経験なし', {'sql', 'python'})):
             with self.subTest(cv=cv):
                 self.assertEqual(engine.extract_keywords_from_text(cv)['technical_skills'], held)
 
-    def test_more_ways_to_say_no(self):
-        for cv in ('Pythonを使ったことがない', 'Java不会', 'Java：なし', 'Java：无', '没有实际Java经验', 'Python을 사용한 경험이 없습니다',
-                   '没有Java以及Python经验', '不会用Python写代码', '没有Python开发经验', '没有machine learning经验', 'Machine Learning未経験'):
+    def test_more_cv_ways_to_say_no_keep_the_skill(self):
+        for cv, held in (('Pythonを使ったことがない', {'python'}), ('Java不会', {'java'}), ('Java：なし', {'java'}), ('Java：无', {'java'}), ('没有实际Java经验', {'java'}),
+                         ('Python을 사용한 경험이 없습니다', {'python'}), ('没有Java以及Python经验', {'java', 'python'}), ('不会用Python写代码', {'python'}),
+                         ('没有Python开发经验', {'python'}), ('没有machine learning经验', {'machine learning'}), ('Machine Learning未経験', {'machine learning'})):
             with self.subTest(cv=cv):
-                self.assertEqual(engine.extract_keywords_from_text(cv)['technical_skills'], set())
+                self.assertEqual(engine.extract_keywords_from_text(cv)['technical_skills'], held)
 
     # Each group below is every start with every ending, with and without
     # spaces around the skill, so one wording can't pass by luck.
@@ -102,20 +107,21 @@ class SkillsNextToOtherScripts(unittest.TestCase):
         self.assert_python(self.lines(('{}経験がない', '{}未経験の'), ('新人を指導', 'メンバーを育成', '社員向けに研修')), True)
         self.assert_python(self.lines(('{} 경험이 없는',), (' 팀원을 교육', ' 고객 지원')), True)
         self.assert_python(('最初没有Python经验，现在精通', '并非没有Python经验', 'Python経験なしから始めた', 'Python 경험 없이 시작',
-                            '编写无需Python知识的工具'), True)
+                            '编写无需Python知识的工具', '团队没有 Python 经验，我主导引入', '转行前没有 Python 经验，现已三年开发经验',
+                            'Python 経験がない方でも使えるツールを開発', 'Python 資格なし、実務3年'), True)
 
-    def test_a_cv_that_says_no_drops_the_skill(self):
-        self.assert_python(self.lines(('没有{}经验', '无{}经验', '从未使用过{}', '没接触过{}', '不会{}', '不擅长{}'), ('', '。', '，参加过培训')), False)
-        self.assert_python(self.lines(('没有{}经验',), ('的应届毕业生',)), False)
-        self.assert_python(self.lines(('{}',), ('经验：无', '没有经验', '没用过', '不会', '：无')), False)
-        self.assert_python(self.lines(('{}',), ('実務未経験', 'は使えません', 'の知識はありません', 'の実務経験なし', '：なし')), False)
-        self.assert_python(self.lines(('{}',), ('미경험', '실무 경험 없음', ': 없음', '경험이 없습니다', '못함')), False)
+    def test_a_cv_that_says_no_keeps_the_skill_however_it_is_written(self):
+        self.assert_python(self.lines(('没有{}经验', '无{}经验', '从未使用过{}', '没接触过{}', '不会{}', '不擅长{}'), ('', '。', '，参加过培训')), True)
+        self.assert_python(self.lines(('没有{}经验',), ('的应届毕业生',)), True)
+        self.assert_python(self.lines(('{}',), ('经验：无', '没有经验', '没用过', '不会', '：无')), True)
+        self.assert_python(self.lines(('{}',), ('実務未経験', 'は使えません', 'の知識はありません', 'の実務経験なし', '：なし')), True)
+        self.assert_python(self.lines(('{}',), ('미경험', '실무 경험 없음', ': 없음', '경험이 없습니다', '못함')), True)
 
-    def test_a_denial_covers_only_its_own_skill(self):
-        for cv, held in (('Python，SQL Server，Java不会', {'python', 'sql', 'sql server'}), ('Python，Java没用过', {'python'}), ('Python, Java 경험 없음', {'python'}),
-                         ('从没用过Python', set()), ('不会Java，Python开发', {'python'}), ('无Python经验但参加过培训', set()),
-                         ('Python経験なし（研修受講中）', set()), ('Python 경험 없음 교육 수강 예정', set()), ('Java経験なし、サポート業務', set()),
-                         ('其他技能：没有 Java', set()), ('编程语言：无 Python', set())):
+    def test_a_waiver_covers_only_its_own_skill(self):
+        for cv, held in (('Python，SQL Server，Java不会', {'python', 'sql', 'sql server', 'java'}), ('Python，Java没用过', {'python', 'java'}), ('Python, Java 경험 없음', {'python', 'java'}),
+                         ('从没用过Python', {'python'}), ('不会Java，Python开发', {'java', 'python'}), ('无Python经验但参加过培训', {'python'}),
+                         ('Python経験なし（研修受講中）', {'python'}), ('Python 경험 없음 교육 수강 예정', {'python'}), ('Java経験なし、サポート業務', {'java'}),
+                         ('其他技能：没有 Java', {'java'}), ('编程语言：无 Python', {'python'})):
             with self.subTest(cv=cv):
                 self.assertEqual(engine.extract_keywords_from_text(cv)['technical_skills'], held)
         for jd, held in (('没有学历要求 Java经验不要', set()), ('无年龄限制 Java经验不是必须', set()), ('没有Java，Python经验不要', {'java', 'python'}),
@@ -142,11 +148,11 @@ class SkillsNextToOtherScripts(unittest.TestCase):
         self.assert_python(('不会Python可不行', '没有Python经验可不行', 'Python经验不限于开发', 'Python未経験の方は歓迎しておりません',
                             'Python 미경험자 지원 불가', 'Python 경험이 필요합니다', 'Python経験が必要です'), True, strict=True)
 
-    def test_more_cvs_that_say_no(self):
-        self.assert_python(self.lines(('{}', '对{}'), ('不了解', '不太了解', '一无所知', '零基础')), False)
-        self.assert_python(self.lines(('{}の経験は', '{}の知識は'), ('全くありません', 'まだありません', '全くない')), False)
+    def test_more_cvs_that_say_no_keep_the_skill(self):
+        self.assert_python(self.lines(('{}', '对{}'), ('不了解', '不太了解', '一无所知', '零基础')), True)
+        self.assert_python(self.lines(('{}の経験は', '{}の知識は'), ('全くありません', 'まだありません', '全くない')), True)
         self.assert_python(('Python未経験のため研修中', 'Python未経験なので研修中', 'Python 경험 전혀 없음', 'Python 경험이 아직 없습니다',
-                            'Python 할 줄 모름', 'Python 다룰 줄 모릅니다'), False)
+                            'Python 할 줄 모름', 'Python 다룰 줄 모릅니다'), True)
 
     def test_words_that_only_look_like_a_waiver_or_a_change(self):
         self.assert_python(('熟悉Python 不限学历', '没有Python经验者可绕道', '学历：无 Python要求：3年以上', 'Python 미경험자 환영하지 않습니다', 'Python 경험이 없는 분 지원 가능하지 않습니다',
@@ -154,7 +160,7 @@ class SkillsNextToOtherScripts(unittest.TestCase):
                            True, strict=True)
         self.assert_python(('编写Python零基础教程', 'Python零基础起步，现已精通', 'Python 할 줄 몰랐지만 지금은 능숙'), True)
         self.assert_python(('Python未経験者として入社', 'Python未経験の新人として入社', '我是没有Python经验的新人', '即使没有Python经验的情况下也能快速学习',
-                            'SQLをはじめPython未経験', '入社時からPython経験なし', '元々営業でPython未経験'), False)
+                            'SQLをはじめPython未経験', '入社時からPython経験なし', '元々営業でPython未経験'), True)
 
     def test_a_skill_the_ad_does_not_need(self):
         for jd in ('要求：熟悉Python和SQL，无需Java经验', '熟悉Python和SQL，不要求Java', '熟悉Python和SQL，不需要会Java', 'PythonとSQL。Java不要',

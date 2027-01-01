@@ -1174,6 +1174,115 @@ test.describe('Report: download and email', () => {
     await expect(page.locator('#toastMessage')).toHaveText(said, { timeout: 20_000 });
   });
 
+  test('an older confirm link points to the newest email', async ({ page }) => {
+    const address = `older.${test.info().project.name}@example.com`;
+    const send = async () => {
+      await page.locator('#emailInput').fill(address);
+      await page.locator('#sendEmailBtn').click();
+      await expect(page.locator('#emailWaitText')).toContainText(`We've sent a confirmation link to ${address}`);
+    };
+    await scanPasted(page);
+    await page.locator('#emailReportBtn').click();
+    await send();
+    await page.locator('#closeModal').click();
+    await page.locator('#rescanUpdatedBtn').click();
+    await page.locator('#demoScanBtn').click();
+    await expect(page.locator('#exampleNote')).toBeVisible();
+    await page.locator('#emailReportBtn').click();
+    await page.getByRole('button', { name: 'Email the newest instead' }).click();
+    await send();
+
+    const mine = async (subject: RegExp) => (await outbox(page)).filter((m) => m.to.includes(address) && subject.test(m.subject));
+    const links = await mine(/Confirm/);
+    expect(links).toHaveLength(2);
+    const older = await page.context().newPage();
+    await older.goto(`/confirm-email?t=${/confirm-email\?t=([^\s"&]+)/.exec(links[0].text)?.[1]}`);
+    await expect(older.locator('main')).toContainText('If you asked more than once from the same page, use the link in the newest email.');
+    await expect(older.locator('main')).toContainText("if it's still waiting for this link");
+    await checkPage(older, 'confirm page before the press');
+    await older.getByRole('button').click();
+    await expect(older.locator('main')).toContainText('If you asked again from the same page, press the link in the newest email instead.');
+    await checkPage(older, 'confirm page after the press');
+    await older.close();
+    await page.bringToFront();
+    await page.waitForTimeout(6000); // longer than one 5-second check
+    expect(await mine(/Your ResumeRadar Report/), 'the older link sends nothing').toHaveLength(0);
+
+    await confirmNewest(page, address);
+    await expect(page.locator('#toastMessage')).toHaveText(`Report sent to ${address}!`, { timeout: 20_000 });
+    expect(await mine(/Your ResumeRadar Report/)).toHaveLength(1);
+  });
+
+  test('two tabs can each get their own report, and the confirm page does not say otherwise', async ({ page }) => {
+    const address = `tabs.${test.info().project.name}@example.com`;
+    const ask = async (tab: Page) => {
+      await tab.locator('#emailReportBtn').click();
+      await tab.locator('#emailInput').fill(address);
+      await tab.locator('#sendEmailBtn').click();
+      await expect(tab.locator('#emailWaitText')).toContainText(`We've sent a confirmation link to ${address}`);
+    };
+    await scanPasted(page);
+    await ask(page);
+    const second = await page.context().newPage();
+    await second.goto('/');
+    await second.locator('#demoScanBtn').click();
+    await expect(second.locator('#exampleNote')).toBeVisible();
+    await ask(second);
+
+    const mine = async (subject: RegExp) => (await outbox(page)).filter((m) => m.to.includes(address) && subject.test(m.subject));
+    const links = await mine(/Confirm/);
+    expect(links).toHaveLength(2);
+    for (const [i, tab] of [page, second].entries()) {
+      const link = await page.context().newPage();
+      await link.goto(`/confirm-email?t=${/confirm-email\?t=([^\s"&]+)/.exec(links[i].text)?.[1]}`);
+      await expect(link.locator('main')).toContainText('If you asked more than once from the same page');
+      await link.getByRole('button').click();
+      await expect(link.locator('main')).toContainText('If you asked again from the same page');
+      await link.close();
+      await tab.bringToFront();
+      await expect(tab.locator('#toastMessage')).toHaveText(`Report sent to ${address}!`, { timeout: 20_000 });
+      expect(await mine(/Your ResumeRadar Report/)).toHaveLength(i + 1);
+    }
+  });
+
+  // The confirm page can't know whether the scan page is still waiting, so it must not promise a report.
+  for (const [how, giveUp] of [
+    ['the request was cancelled', async (page: Page) => {
+      await page.locator('#closeModal').click();
+      await page.locator('#rescanUpdatedBtn').click();
+      await page.locator('#demoScanBtn').click();
+      await expect(page.locator('#exampleNote')).toBeVisible();
+      await page.locator('#emailReportBtn').click();
+      await page.getByRole('button', { name: 'Cancel request' }).click();
+    }],
+    ['another address was wanted', async (page: Page) => { await page.locator('#emailChangeBtn').click(); }],
+    ['the page was reloaded', async (page: Page) => { await page.reload(); }],
+  ] as [string, (page: Page) => Promise<unknown>][]) {
+    test(`the confirm page promises no report when ${how}`, async ({ page }) => {
+      const address = `gone.${how.replace(/ /g, '-')}.${test.info().project.name}@example.com`;
+      await scanPasted(page);
+      await page.locator('#emailReportBtn').click();
+      await page.locator('#emailInput').fill(address);
+      await page.locator('#sendEmailBtn').click();
+      await expect(page.locator('#emailWaitText')).toContainText(`We've sent a confirmation link to ${address}`);
+      await giveUp(page);
+
+      const mine = async (subject: RegExp) => (await outbox(page)).filter((m) => m.to.includes(address) && subject.test(m.subject));
+      const link = await page.context().newPage();
+      await link.goto(`/confirm-email?t=${/confirm-email\?t=([^\s"&]+)/.exec((await mine(/Confirm/))[0].text)?.[1]}`);
+      await expect(link.locator('main')).toContainText("if it's still waiting for this link");
+      await expect(link.getByRole('button')).toHaveText('Confirm my address');
+      await link.getByRole('button').click();
+      await expect(link.locator('main')).toContainText("If it's still waiting for this link, it will send your report within a few seconds.");
+      await expect(link.locator('main')).toContainText('If no report arrives, ask for it again.');
+      await expect(link.locator('main')).not.toContainText('Your report will');
+      await link.close();
+      await page.bringToFront();
+      await page.waitForTimeout(6000); // longer than one 5-second check
+      expect(await mine(/Your ResumeRadar Report/), 'no report').toHaveLength(0);
+    });
+  }
+
   test('the newest report can be emailed instead of an earlier one', async ({ page }) => {
     const address = `newer.${test.info().project.name}@example.com`;
     await scanPasted(page);
