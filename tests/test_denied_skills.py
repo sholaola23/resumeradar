@@ -39,8 +39,8 @@ class DeniedSkillTests(unittest.TestCase):
         for line in ("Kubernetes (no experience)", "Kubernetes (none)", "Kubernetes (not yet)",
                      "Kubernetes experience: none", "Kubernetes knowledge – none", "Kubernetes: limited",
                      "Kubernetes: limited so far", "Kubernetes: minimal, but improving", "Kubernetes no experience",
-                     "Kubernetes: limited commercial experience", "Kubernetes: minimal use", "Docker, Kubernetes – none",
-                     "Docker and Kubernetes – no experience", "Kubernetes – \nno experience"):
+                     "Kubernetes: limited commercial experience", "Kubernetes: minimal use", "Docker, Kubernetes: none",
+                     "Docker/Kubernetes (none)", "Docker and Kubernetes – no experience", "Kubernetes – \nno experience"):
             with self.subTest(line=line):
                 self.assertFalse(held(line) & {"kubernetes", "docker"})
 
@@ -131,6 +131,10 @@ class DeniedSkillTests(unittest.TestCase):
 
     def test_the_other_skill_is_still_denied(self):
         self.assertEqual(held("Python – no experience with Docker") & {"python", "docker"}, {"python"})
+        for mark in (": ", " – ", " ("):
+            line = "Python" + mark + "no experience with\nDocker"
+            self.assertEqual(held(line) & {"python", "docker"}, {"python"}, line)
+        self.assertFalse(held("Kubernetes – no experience of\nany kind") & {"kubernetes"})
         self.assertEqual(held("Python – working towards PRINCE2") & {"python", "prince2"}, {"python"})
 
     def test_a_small_number_or_budget_is_an_achievement(self):
@@ -176,6 +180,58 @@ class DeniedSkillTests(unittest.TestCase):
                 self.assertTrue({"python", "docker"} <= held(line))
 
 
+class ListEndingInADenialTests(unittest.TestCase):
+    """A denial after the last name in a list is about that name, unless the list was always read as denied."""
+
+    FIRST = {"excel", "sql", "customer service"}
+    LAST = ("Kubernetes", "Python", "PRINCE2", "CCNA", "First aid", "MSc", "Degree")
+
+    def test_only_the_last_name_is_denied(self):
+        endings = [mark + rest for mark in (" (", " – ") for rest in (
+            "no experience", "no commercial experience", "none", "not yet", "not yet passed", "not yet used", "never used",
+            "working towards", "no")]
+        endings += [" - none", " - working towards", " - never used", ": never used", ": no commercial experience"]
+        for start in ("Excel, SQL, customer service, ", "Excel, SQL, customer service and ", "Excel, SQL, customer service, and ",
+                      "Excel, SQL,\ncustomer service, "):
+            for last in self.LAST:
+                for ending in endings:
+                    line = start + last + ending + (")" if "(" in ending else "")
+                    with self.subTest(line=line):
+                        found = held(line)
+                        self.assertTrue(self.FIRST <= found)
+                        self.assertFalse(found & {"kubernetes", "python"})
+
+    def test_wording_that_always_covered_the_list_still_does(self):
+        for ending in (": none", ": not yet", ": limited", " - no experience", ": working towards", " not yet used"):
+            for last in ("Kubernetes", "PRINCE2"):
+                with self.subTest(last=last, ending=ending):
+                    self.assertFalse(held("Excel, SQL, customer service, " + last + ending) & self.FIRST)
+
+    def test_a_pair_or_two_names_for_one_thing(self):
+        self.assertFalse(held("Docker and Kubernetes – no experience") & {"docker", "kubernetes"})
+        self.assertEqual(held("Docker and Kubernetes (no experience)") & {"docker", "kubernetes"}, {"docker"})
+        self.assertEqual(held("Excel, Docker/Kubernetes (none)") & {"excel", "docker", "kubernetes"}, {"excel"})
+        self.assertIn("docker", held("Docker and PRINCE2 – no experience"))
+        self.assertNotIn("docker", held("Docker and statistics – no experience"))
+        self.assertEqual(held("Excel, SQL and Docker and Kubernetes – no experience") & {"excel", "sql", "docker", "kubernetes"},
+                         {"excel", "sql", "docker"})
+
+    def test_the_line_after_a_qualification_still_counts(self):
+        for name in ("PRINCE2 Practitioner", "CIPD Level 5", "BSc Nursing", "PRINCE2"):
+            for rest in (" – working towards", " - working towards", ": currently working towards", " (working towards",
+                         " – studying", " – not yet held", " – working towards exam"):
+                for gap in ("\n", "\n\n"):
+                    line = name + rest + gap + "Docker and Excel"
+                    with self.subTest(line=line):
+                        self.assertTrue({"docker", "excel"} <= held(line))
+        for line in ("I am working towards\nDocker and Excel", "- Working towards\nDocker and Excel",
+                     "Gaps: no experience with\nDocker", "Cloud – have not\nused Docker", "Next steps: working towards\nDocker",
+                     "Professional development: currently learning\nDocker and Excel", "Summary – keen to learn\nDocker",
+                     "Areas to develop – no experience of\nDocker or Excel"):
+            with self.subTest(line=line):  # the same sentence, wrapped
+                self.assertFalse(held(line) & {"docker", "excel"})
+
+
 class QualificationTests(unittest.TestCase):
     """Cards, certificates and degrees are read with the short list of denials, not the one for skills."""
 
@@ -195,7 +251,7 @@ class QualificationTests(unittest.TestCase):
 
     def test_a_list_of_both_is_read_twice(self):
         found = held("PRINCE2, SQL, Python – not yet used") & {"prince2", "sql", "python"}
-        self.assertEqual(found, {"prince2"})
+        self.assertEqual(found, {"prince2", "sql"})
         self.assertFalse(held("PRINCE2, SQL: none") & {"prince2", "sql"})
         self.assertIn("azure", held("Azure Administrator – no commercial experience"))
         self.assertNotIn("azure", held("Azure – no commercial experience"))
@@ -208,13 +264,13 @@ class DeniedAdviceTests(unittest.TestCase):
 
     def test_a_denied_phrase_is_not_offered_as_evidence(self):
         for line in ("Health and safety: none", "Health and safety – no experience", "Health and safety (none)",
-                     "Health and safety, COSHH: none", "Food hygiene and safeguarding – not yet"):
+                     "Health and safety, COSHH: none", "Health and safety and COSHH – no experience", "Food hygiene and safeguarding – not yet"):
             with self.subTest(line=line):
                 self.assertEqual(find_bridges(START + line, self.MISSING), [])
 
     def test_a_real_phrase_is_still_offered(self):
         for line in ("Health and safety: none of my sites had an incident", "Health and safety - no accidents in 6 years",
-                     "Health and safety: none\nRan COSHH checks every week"):
+                     "Health and safety, COSHH – no experience", "Health and safety: none\nRan COSHH checks every week"):
             with self.subTest(line=line):
                 self.assertEqual(len(find_bridges(START + line, self.MISSING)), 1)
 
@@ -228,7 +284,7 @@ class LongTextTests(unittest.TestCase):
                  for end in ("", "coshh: none")]
         gaps = [start + gap * (48_000 // len(gap)) + "x" for gap in (" ", "\n", "\n ")
                 for start in ("cscs a b", "cscs gold card", "python -", "python - no", "python - no experience in",
-                              "python: limited", "python: working towards", "python – not yet used", "health and safety:")]
+                              "python: limited", "python: working towards", "python: no experience with", "python – not yet used", "health and safety:")]
         for text in lists + gaps:
             with self.subTest(text=text[:30], end=text[-12:]):
                 started = time.time()

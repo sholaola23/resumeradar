@@ -1571,6 +1571,8 @@ _ONLY_STUDY = r"(?:tutorials?|courses?|reading|theory|study|training|university|
 # "no experience with COBOL", "no experience leading teams": about something else.
 _OF_SOMETHING_ELSE = (
     r"(?:(?!" + _GAP + _WHERE + r")" + _GAP + r"(?:yet" + _GAP + r")?(?:with|of|using|on|in)" + _GAP + r"(?:using" + _GAP + r")?(?!" + _THE_SAME + r")"
+    # "Python: no experience with" and "Docker" on the next line is one sentence, wrapped.
+    r"|" + _GAP + r"(?:with|using|of)[^\S\n]*\n\s*(?=\S)(?!any\b|" + _THE_SAME + r")"
     r"|" + _GAP + r"(?:beyond|outside)" + _GAP + r"(?!(?:of" + _GAP + r")?(?:" + _THE_SAME + r"|" + _ONLY_STUDY + r"))"
     r"|" + _GAP + r"(?:needed|required|necessary|gaps?)\b"
     r"|" + _GAP + r"like" + _GAP + r"(?!" + _THE_SAME + r")"
@@ -1605,6 +1607,11 @@ _TERMS = TECHNICAL_SKILLS | SOFT_SKILLS | CERTIFICATIONS | EDUCATION_KEYWORDS
 _TERM_WORDS = [re.escape(word) for word in sorted(_TERMS, key=len, reverse=True)]
 _TERM_WORDS += [alias for aliases in TERM_ALIASES.values() for alias in aliases]  # "No K8s experience"
 _TERM_WORDS += [pattern.pattern.lower() for pattern in _CASED_ALIASES.values()]  # "No ML experience"
+# The ones that name a card, certificate or degree, not a subject such as statistics.
+# Two certificate names are everyday skills as well.
+_EVERYDAY_SKILLS = {"advanced networking", "data analytics"}
+_QUALIFICATION_WORDS = {word for name in (CERTIFICATIONS | EDUCATION_KEYWORDS) - EDUCATION_FIELDS - _EVERYDAY_SKILLS
+                        for word in (re.escape(name), *TERM_ALIASES.get(name, ()))}
 _TERM = r'(?<!\w)(?:' + '|'.join(_TERM_WORDS) + r')(?!\w)'
 # "AZ-104 (Azure Administrator)" names one thing twice, so a bracket also joins terms.
 # Each space can be read one way only.
@@ -1647,6 +1654,22 @@ def _blank(match):
     return ' ' * len(match.group(0))
 
 
+# "PRINCE2 Practitioner – working towards" ends there: the next line is a new item.
+# "Gaps: no experience with" and "Next steps: working towards" go on to the next line.
+_ENDS_ITS_LINE = re.compile(r"(?:working\s+towards(?:" + _GAP + r"\w+)?|(?:currently\s+)?studying|not\s+yet\s+\w+)[^\S\n]*\n", re.I)
+_QUALIFICATION_BEFORE = re.compile(r"(?<!\w)(?:" + "|".join(sorted(_QUALIFICATION_WORDS, key=len, reverse=True)) + r")(?!\w)"
+                                   r"[^\n]*[:(\[|–—‑−-]\s*(?:(?:currently|still|now|just|also)\s+)?\Z", re.I)
+
+
+def _blank_unless_next_line(match):
+    """Blank, unless a qualification's line ends in the lead-in and the match is the next line."""
+    if _ENDS_ITS_LINE.match(match.group(0)):
+        line = match.string[match.string.rfind("\n", 0, match.start()) + 1:match.start()]
+        if _QUALIFICATION_BEFORE.search(line[-200:]):
+            return match.group(0)
+    return _blank(match)
+
+
 @functools.lru_cache(maxsize=None)
 def _terms_starting(char):
     """The patterns in _TERM that can start with `char`, in the order they are tried."""
@@ -1655,7 +1678,17 @@ def _terms_starting(char):
             if word not in names or not char.isascii() or names[word][0] == char.lower()]
 
 
-def _blank_denied_lists(text, suffix):
+def _names(text):
+    """Each place a term starts, last first, with the (word, end) of each term that fits there."""
+    places = []
+    for found in re.finditer(r'(?=\S)(?=' + _TERM + r')', text, re.I):
+        start = found.start()
+        fits = [(word, pattern.match(text, start)) for word, pattern in _terms_starting(text[start])]
+        places.append((start, [(word, name.end()) for word, name in fits if name]))
+    return places[::-1]
+
+
+def _blank_denied_lists(text, suffix, names):
     """Blank each list of terms that ends in a denial ("Excel, SQL: none").
 
     Works from the last term back to the first and remembers where each
@@ -1674,25 +1707,22 @@ def _blank_denied_lists(text, suffix):
             leads[end] = (joiner and ends.get(joiner.end())) or (denial and denial.end())
         return leads[end]
 
-    def denial_from(start):
-        for word, pattern in _terms_starting(text[start]):
-            longest = pattern.match(text, start)
-            if not longest:
-                continue
-            if leads_to(longest.end()):
-                return leads_to(longest.end())
+    def denial_from(start, fits):
+        for word, longest in fits:
+            if leads_to(longest):
+                return leads_to(longest)
             # The same words can stop earlier: "inspected and tested" or "inspected".
             # Never after a space or inside a word, so a long gap in "ci   /cd" is
             # skipped, not read again from each space in it.
-            for end in range(longest.end() - 1, start, -1):
+            for end in range(longest - 1, start, -1):
                 if text[end - 1].isspace() or text[end].isalnum() or not leads_to(end):
                     continue
                 if _exactly_long(word, end - start).match(text[start:end + 100]):
                     return leads_to(end)
         return None
 
-    for start in reversed([match.start() for match in re.finditer(r'(?=\S)(?=' + _TERM + r')', text, re.I)]):
-        end = denial_from(start)
+    for start, fits in names:
+        end = denial_from(start, fits)
         if end:
             ends[start] = end
     pieces, cursor = [], 0
@@ -1701,6 +1731,54 @@ def _blank_denied_lists(text, suffix):
             pieces += [text[cursor:start], ' ' * (ends[start] - start)]
             cursor = ends[start]
     return ''.join(pieces) + text[cursor:]
+
+
+_IN_A_COMMA_LIST = re.compile(r",\s*(?:(?:or|and)\s+)?\Z", re.I)
+_LAST_JOIN = re.compile(r"\s*(?:(and|or)\s+|[/(]\s*)(?!\s)", re.I)
+_BRACKET = re.compile(r"[^\S\n]*[(\[]")
+
+
+def _last_denied(text, suffix, names):
+    """Where each denial that covers only the name before it starts and ends.
+
+    "Excel, Docker, Kubernetes (no experience)" denies Kubernetes and leaves the
+    rest of the list. "Docker and Kubernetes – no experience" denies both, and so
+    does "Docker/Kubernetes (none)". A card, certificate or degree before the
+    denial is read by _qualification_evidence, so no skill is denied:
+    "Excel, PRINCE2 (working towards)".
+    """
+    denied = re.compile(suffix, re.I)
+    found = {}  # where a denied name or pair can start -> (where the last name starts, where the denial ends)
+
+    def read(start, fits):
+        for word, name_end in fits:
+            denial = denied.match(text, name_end)
+            if denial:
+                if word not in _QUALIFICATION_WORDS:
+                    return start, denial.end(), bool(_BRACKET.match(text, name_end))
+                # "Level 2 food hygiene (none)": the skill inside the name goes with it.
+                for inside in range(start + 1, name_end):
+                    found.pop(inside, None)
+                return None
+            joiner = _LAST_JOIN.match(text, name_end)
+            if joiner and joiner.end() in found:
+                last, end, bracket = found[joiner.end()]
+                if not joiner.group(1):
+                    return (start if last == joiner.end() else last), end, bracket
+                if not bracket:
+                    return last, end, bracket
+        return None
+
+    for start, fits in names:
+        reading = read(start, fits)
+        if reading:
+            found[start] = reading
+    spans, read_to = [], 0
+    for start, (last, end, _) in sorted(found.items()):
+        if start >= read_to:
+            spans.append((last if _IN_A_COMMA_LIST.search(text[max(0, start - 50):start]) else start, end))
+            read_to = end
+    return spans
 
 
 def _without_courses(text):
@@ -1729,16 +1807,20 @@ def _positive_evidence(text):
     text = _without_courses(text)
     # A denied word is held as "\0", which isn't a space, until the lead-ins are read:
     # "Learning SQL – no experience" and "SQL: never used" both stop at their own line.
-    text = "".join("\0" if char != original else original for original, char in
-                   zip(text, _blank_denied_lists(text, NOT_HELD)))
+    # Only the short list of denials covers a whole comma list ("Excel, SQL: none").
+    names = _names(text)
+    marked = list(_blank_denied_lists(text, r"(?=" + _QUALIFICATION_DENIED + r")" + NOT_HELD, names))
+    for start, end in _last_denied(text, NOT_HELD, names):
+        marked[start:end] = " " * (end - start)
+    text = "".join("\0" if char != original else original for original, char in zip(text, marked))
     # "Learning: SQL – not yet used, Python" is still one list.
     study = r"(?<!machine\s)(?<!deep\s)\b(?:learning|studying)(?:\s*:)?\s+(?!\s)"
     listed = r'(?:' + _TERM + r'|\0+(?:' + _GAP + r'\0+)*\)?)'
-    text = re.sub(study + listed + r'(?:' + _JOIN + listed + r')*', _blank, text, flags=re.I)
+    text = re.sub(study + listed + r'(?:' + _JOIN + listed + r')*', _blank_unless_next_line, text, flags=re.I)
     # "Working towards certification in Python, SQL": only the name straight after it.
     text = re.sub(r"\bworking\s+towards\s+" + _ARTICLE + r"(?:my\s+)?(?:exams?|accreditation|certification|qualification|"
                   r"membership|registration)\s+(?:with|of|in|from)\s+(?!\s)" + _TERM, _blank, text, flags=re.I)
-    text = _DENIED_BEFORE.sub(_blank, text).replace("\0", " ")
+    text = _DENIED_BEFORE.sub(_blank_unless_next_line, text).replace("\0", " ")
     # "SQL – not yet fluent, Excel" is one word long, so the list after it stays.
     return re.sub(r"\bnot\s+yet" + _GAP + r"\w+(?=[^\S\n]*[,)])|" + _NOT_DONE, _blank, text, flags=re.I)
 
@@ -1750,7 +1832,7 @@ def _qualification_evidence(text):
     held, so the wider wording in NOT_HELD is for skills only.
     """
     text = _DENIED_BEFORE.sub(_blank, _without_courses(text))
-    text = _blank_denied_lists(text, _QUALIFICATION_DENIED)
+    text = _blank_denied_lists(text, _QUALIFICATION_DENIED, _names(text))
     return re.sub(_NOT_DONE, _blank, text, flags=re.I)
 
 
@@ -1768,7 +1850,7 @@ def _with_certificate_names(skills, qualifications, text):
     for name in _CERTIFICATE_NAME.finditer(text):
         start, end = name.span()
         # These two are everyday skills as well, so "data analytics – no experience" denies them.
-        if name.group(0) in ("advanced networking", "data analytics") and skills[start:end].isspace():
+        if name.group(0) in _EVERYDAY_SKILLS and skills[start:end].isspace():
             continue
         pieces += [skills[cursor:start], qualifications[start:end]]
         cursor = end

@@ -13,7 +13,7 @@ hospitality worker or administrator might use for the same kind of work.
 """
 import re
 
-from backend.keyword_engine import NOT_HELD, display_keyword
+from backend.keyword_engine import _QUALIFICATION_DENIED, NOT_HELD, display_keyword
 
 # term -> regex patterns (case-insensitive) for wording from other fields.
 TRANSFERABLE_PHRASES = {
@@ -135,10 +135,15 @@ _DENIAL_BEFORE = re.compile(
     r"\s+(?:[\w'’-]+\s+){0,2}$", re.IGNORECASE)
 
 
-# "Health and safety: none", "Health and safety, COSHH – no experience".
-_DENIAL_AFTER = {term: re.compile(r"(?:\s*(?:,|/|&|\band\b|\bor\b)\s*(?:" + "|".join(patterns) + r")){0,9}" + NOT_HELD,
-                                  re.IGNORECASE)
-                 for term, patterns in TRANSFERABLE_PHRASES.items()}
+# "Health and safety: none", "Health and safety and COSHH – no experience". In a comma
+# list, only the short list of denials covers every name in it, as in _positive_evidence.
+def _denial_after(patterns):
+    name = r"\s*(?:" + "|".join(patterns) + r")"
+    return re.compile(r"(?:(?:\s*(?:,|/|&|\band\b|\bor\b)" + name + r"){0,9}(?=" + _QUALIFICATION_DENIED + r")"
+                      r"|(?:\s*(?:/|&|\band\b|\bor\b)" + name + r"){0,9})" + NOT_HELD, re.IGNORECASE)
+
+
+_DENIAL_AFTER = {term: _denial_after(patterns) for term, patterns in TRANSFERABLE_PHRASES.items()}
 
 
 def _first_claim(keyword, pattern, text):
