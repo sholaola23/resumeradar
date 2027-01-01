@@ -196,6 +196,11 @@ class WithoutHiddenTests(unittest.TestCase):
             text = rng.choice(HIDDEN).join(row)
             self.assertLessEqual(skills(text) - {'r', 'go', 'excel'}, skills(without_hidden(text)), ascii(text))
 
+    def test_a_range_written_with_a_soft_hyphen_is_not_one_number(self):
+        for text, out in (('managed 10|20 staff', 'managed 10-20 staff'), ('£10|20k', '£10-20k'), ('1.5|2.5 years', '1.5-2.5 years'),
+                          ('07700|900|123', '07700900123'), ('020|794 6095', '020794 6095'), ('123|456|789', '123456789')):
+            self.assertEqual(without_hidden(text.replace('|', SOFT_HYPHEN)), out)
+
     def test_the_end_of_an_ordinary_word_is_not_a_name(self):
         for text in ('clien|ts', 'schedu|led', 'rewa|rds', 'YOU|R', 'c|lean', 'sens|ai', 'ninj|as'):
             self.assertEqual(without_hidden(text.replace('|', ZERO_WIDTH_SPACE)), text.replace('|', ''))

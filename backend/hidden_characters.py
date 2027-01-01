@@ -18,6 +18,8 @@ _HIDDEN_RUN = re.compile(f"({_RUN})")
 _LOOSE_RUN = re.compile(rf"(?<=\s){_RUN}[ \t]*|{_RUN}")
 # Some PDFs and web pages use the soft hyphen for a dash people can see.
 _LONE_DASH = re.compile(rf"(?<!\S){_SOFT_HYPHEN}(?=[ \t])")
+# "10-20 staff", but not part of a longer number such as a phone number or an ID.
+_RANGE = re.compile(rf"(?<![\w+({_HIDDEN}])(?<!\d )(\d{{1,3}}){_SOFT_HYPHEN}(?=(\d{{1,3}})(?:[km%]\b)?(?![\w{_HIDDEN}])(?! ?\d))", re.IGNORECASE)
 _YEAR = re.compile(r"(?<!\d)(?:19|20)\d\d(?!\d)")
 _IN_WORD = r"[A-Za-z0-9\u00c0-\u024f\u0370-\u052f\u1e00-\u1fff_+#.]"
 _BROKEN_WORD = re.compile(f"(?<!{_IN_WORD}){_IN_WORD}++(?:{_RUN}{_IN_WORD}++)+")
@@ -62,9 +64,16 @@ def without_hidden(text):
     """`text` without its hidden characters."""
     if not _HIDDEN_RUN.search(text):
         return text
-    text = _LONE_DASH.sub("-", text)
+    text = _RANGE.sub(_range, _LONE_DASH.sub("-", text))
     edges = cache(lambda: name_edges(text))   # slow, so only when it is needed, and once; gone when this returns
     return _LOOSE_RUN.sub("", _BROKEN_WORD.sub(partial(_mend, edges=edges), text))
+
+
+def _range(match):
+    """"10-20", but leave "20|19" and "Route 5|3" to be joined."""
+    number = match.group(1) + match.group(2)
+    before = match.string[max(0, match.start() - _NEARBY):match.start()]
+    return match.group(0) if _YEAR.fullmatch(number) or _ends_skill(before + number) else match.group(1) + "-"
 
 
 def _mend(match, edges):
