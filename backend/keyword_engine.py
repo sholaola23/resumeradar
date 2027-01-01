@@ -892,22 +892,8 @@ def _fold_character(match):
 
 # Words for "or". Same length, so positions still line up.
 _OTHER_SCRIPT_OR = re.compile("或者|或是|または|又は|もしくは|あるいは|또는|혹은")
-# "CIMA、ACCA或同等资格" is "CIMA, ACCA or equivalent". The "0" stands for the
-# equivalent, so the list reads as a choice. That is only so when list marks are
-# all that stands between the names: any other word there may be an "and".
+# "CIMA、ACCA或同等资格" is "CIMA, ACCA or equivalent". The "0" stands for the equivalent.
 _OR_EQUIVALENT = re.compile("(?:" + _OTHER_SCRIPT_OR.pattern + "|或)[ ]?[同相类類동유](?=[等当當似등사])")
-# The list starts a sentence or line, or a clause of its own ("，持有CIMA、ACCA").
-_ONLY_LISTED = re.compile(r"(?:[。；;：:\r\n][^A-Za-zＡ-Ｚａ-ｚ。；;：:\r\n]*|[，,][^\x00-\x7f，。；：Ａ-Ｚａ-ｚ]+[ ]?)"
-                          r"([A-Za-z0-9Ａ-Ｚａ-ｚ０-９ .+#()'/,，、-]+)$")
-
-
-def _or_equivalent(match):
-    start = match.start()
-    before = match.string[start - 200:start] if start > 200 else "\n" + match.string[:start]
-    listed = _ONLY_LISTED.search(before)
-    if not listed or re.search(r"\band\b", listed.group(1), re.IGNORECASE):
-        return match.group(0)
-    return "/".ljust(len(match.group(0)) - 1) + "0"
 
 # "No Python experience" and "Python not needed" are not read in those
 # languages, in a CV or an ad, so the skill counts (Shola, 29 Dec 2026 and
@@ -919,9 +905,24 @@ def _fold_scripts(text):
     """`text` as the English-language patterns can read it, the same length."""
     if not _OTHER_SCRIPT.search(text):
         return text
-    text = _OR_EQUIVALENT.sub(_or_equivalent, text)
+    text = _OR_EQUIVALENT.sub(lambda match: "/".ljust(len(match.group(0)) - 1) + "0", text)
     text = _OTHER_SCRIPT_OR.sub(lambda match: "/".ljust(len(match.group(0))), text)
     return _OTHER_SCRIPT.sub(_fold_character, text)
+
+
+_WORD_MARK = "\x01"
+
+
+def _mark_words(reading, shown):
+    """`reading` with _WORD_MARK, not ",", for each letter of another script.
+
+    For telling a choice from a list: the "和" (and) in "PMP和CISSP或CISM" is
+    a word, and only real list marks may join names into "one of these".
+    `shown` is the same text in the person's own characters.
+    """
+    if not _OTHER_SCRIPT.search(shown):
+        return reading
+    return "".join(_WORD_MARK if char == "," and own.isalnum() else char for char, own in zip(reading, shown))
 
 
 def _wrapped_phrases():
@@ -1220,7 +1221,7 @@ def _extract(text, *, strict=False, joins=None):
     lines = _fold_scripts(text)
     if joins is None:
         breaks = _wrapped_breaks(lines)
-        lines, joins = _close_breaks(lines, breaks, "\n"), _closed_positions(breaks)
+        text, lines, joins = _close_breaks(text, breaks), _close_breaks(lines, breaks, "\n"), _closed_positions(breaks)
     if strict:
         original = _kept_reading(lines, joins, _job_requirement_text)
         lower = _lower_in_step(original)
@@ -1278,9 +1279,10 @@ def _extract(text, *, strict=False, joins=None):
                 elif kinds and "role" not in kinds:
                     found["desirable"].add(edu)
     if strict:
-        found["education_alternatives"] = _field_alternatives(lower)
+        marked = _mark_words(lower, text)
+        found["education_alternatives"] = _field_alternatives(marked)
         found["certification_alternatives"] = _certification_alternatives(
-            lower, [(start, end, term) for (category, term), spans in all_spans.items()
+            marked, [(start, end, term) for (category, term), spans in all_spans.items()
                     if category == "certifications" and term in found[category] for start, end, *_ in spans])
 
     for verb in ACTION_VERBS:
@@ -1447,17 +1449,27 @@ def _alternatives(text, terms, join):
 
 # "CIMA, ACCA or ACA", "PSM I or CSM", "IOSH/NEBOSH": one of them is enough.
 _CERT_JOIN = re.compile(r"(?:\s*(?:[-–]\s*)?(?:\w{1,3}|associate|professional|practitioner|foundation|administrator))?"
-                        r"\s*(?:\)\s*)?(?:,\s*(?:or\s+)?|or\s+|/\s*)", re.IGNORECASE)
+                        r"\s*(?:\)\s*)?(?:,\s*(?:or\s+|/\s*)?|or\s+|/\s*)", re.IGNORECASE)
 # "AWS Certified Solutions Architect", "Certified Kubernetes Administrator (CKA)": one certification.
 _CERT_SAME = re.compile(r"\s*(?:[-–]\s*)?(?:(?:administrator|associate|professional|developer)\s*)?(?:\(\s*)?", re.IGNORECASE)
 _CERT_OR_AFTER = re.compile(r"(?:\s+\w{1,3})?\s*(?:,\s*)?(?:or|/)\s*\w", re.IGNORECASE)
+
+# Nothing but Chinese, Japanese or Korean words between two names, such as "和".
+_WORDS_ONLY = re.compile(rf"(?=.*{_WORD_MARK})[\s{_WORD_MARK}]+")
 
 
 def _certification_alternatives(text, spans):
     """Groups of certifications a job ad offers as a choice, as frozensets."""
     groups, run = [], []
+    # "PMP和CISSP或CISM" isn't plainly "one of these", so it asks for them all.
+    spans = sorted(spans)
+    words = [(left[1], right[0]) for left, right in zip(spans, spans[1:])
+             if _WORDS_ONLY.fullmatch(text[left[1]:right[0]])]
+    words_start, words_end = {start for start, _ in words}, {end for _, end in words}
 
     def close():
+        if run[0][0] in words_end or run[-1][1] in words_start:
+            return
         terms = {term for _, _, joined in run for term in joined.split("\0")}
         joiners = [text[a[1]:b[0]] for a, b in zip(run, run[1:])]
         same = any("\0" in joined for _, _, joined in run)
@@ -1468,7 +1480,7 @@ def _certification_alternatives(text, spans):
                 groups.remove(other)
             groups.append(frozenset(terms))
 
-    for span in sorted(spans):
+    for span in spans:
         if run and span[0] >= run[-1][1] and _CERT_SAME.fullmatch(text[run[-1][1]:span[0]]):
             run[-1] = (run[-1][0], max(run[-1][1], span[1]), run[-1][2] + "\0" + span[2])
             continue
@@ -1901,6 +1913,7 @@ def analyze_requirements(resume_text, job_description, match_results):
     section_priority = "unspecified"
     for start, end in _sentence_bounds(as_written[:len(reading)]):
         sentence = reading[start:end].strip()
+        marked = _mark_words(reading[start:end], shown[start:end]).strip()
         if not sentence:
             continue
         quote = shown[start:end].strip()
@@ -1941,8 +1954,8 @@ def analyze_requirements(resume_text, job_description, match_results):
         group = []
         has_or = False
         for pos in filtered + [(len(sentence) + 1, len(sentence) + 1, '')]:
-            connector = sentence[group[-1][1]:pos[0]].strip() if group else ''
-            connected = bool(pos[2] and group and re.fullmatch(r',?\s*(?:or\s*)?|/', connector, re.I))
+            connector = marked[group[-1][1]:pos[0]].strip() if group else ''
+            connected = bool(pos[2] and group and re.fullmatch(r',?\s*(?:or\s*|/)?', connector, re.I))
             if not connected and group:
                 keys = {item[2] for item in group}
                 # "tools (A, B, C)" and "such as A, B" also list options, not a full set.

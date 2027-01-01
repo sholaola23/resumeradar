@@ -184,6 +184,23 @@ class SkillsNextToOtherScripts(unittest.TestCase):
             with self.subTest(jd=jd):
                 self.assertEqual(score('CIMA, Excel, SQL', jd)['overall_score'], 100)
 
+    def test_a_word_for_and_never_makes_a_choice(self):
+        skills = '. Excel, SQL and Python.'
+        for names in ('PMP 和 CISSP 或 CISM', 'PMP和CISSP或CISM', 'PMP 与 CISSP 或者 CISM', 'PMP 및 CISSP 또는 CISM',
+                      'PMPとCISSPまたはCISM', 'PMP以及CISSP或CISM', 'CISSP或CISM和PMP'):
+            with self.subTest(names=names):
+                result = score('PMP, Excel, SQL, Python', names + skills)
+                self.assertEqual(terms(result, 'missing_keywords'), {'cissp', 'cism'})
+        for names in ('CIMA，或ACCA', 'CIMA、或者 ACCA', 'CIMA或ACCA'):
+            with self.subTest(names=names):
+                self.assertEqual(score('CIMA, Excel, SQL, Python', names + skills)['overall_score'], 100)
+        # The advice and the fields of study follow the same rule.
+        jd = '熟悉Java和Python或Scala'
+        advice = {item['keyword'] for item in engine.analyze_requirements('Java', jd, score('Java', jd))}
+        self.assertEqual(advice, {'python', 'scala'})
+        fields = engine.extract_keywords_from_text('Bachelor degree: physics和chemistry或mathematics', strict=True)
+        self.assertNotIn('physics', set().union(*fields['education_alternatives']))
+
     def test_or_equivalent_list_may_follow_another_clause(self):
         for jd in ('熟悉Excel，持有CIMA、ACCA或同等资格', '持有ＣＩＭＡ、ＡＣＣＡ或同等资格', '本公司，' * 60 + 'CIMA、ACCA或同等资格',
                    '要求PMP，并持有CIMA、ACCA或同等资格'):
@@ -194,7 +211,7 @@ class SkillsNextToOtherScripts(unittest.TestCase):
     def test_and_or_equivalent_still_asks_for_both(self):
         for jd in ('要求：PMP和CISSP或同等资格', '要求：PMP和CISSP或相关经验', 'PMPとCISSPまたは同等の資格',
                    'PMP 및 CISSP 또는 동등 자격 필수', '持有 PMP 且 CISSP 或同等资格', 'PMP 并 CISSP 或同等资格',
-                   'PMP和CISSP、CIMA或同等资格', '持有PMP和CISSP，CIMA或同等资格', 'PMP and CISSP、CIMA 或同等资格', 'PMP 两者 CISSP 或同等资格'):
+                   'PMP和CISSP、CIMA或同等资格', '持有PMP和CISSP，CIMA或同等资格', 'PMP 两者 CISSP 或同等资格'):
             with self.subTest(jd=jd):
                 self.assertEqual(engine.extract_keywords_from_text(jd, strict=True)['certification_alternatives'], [])
 
