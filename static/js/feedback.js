@@ -27,6 +27,20 @@
         status.classList.toggle('is-error', !!isError);
     }
 
+    // False once the visitor has scrolled away or gone to another field, so a slow reply never moves the page.
+    function atForm() {
+        var button = send.getBoundingClientRect();
+        var focused = document.activeElement;
+        return button.bottom > 0 && button.top < window.innerHeight &&
+            (!focused || focused === document.body || card.contains(focused));
+    }
+
+    // The message is above the form, so on a small screen it can be off the top.
+    function sayInView(message, isError) {
+        say(message, isError);
+        status.scrollIntoView({ block: 'nearest' });
+    }
+
     function reset() {
         report += 1;
         useful = null;
@@ -56,8 +70,8 @@
         if (useful === null) return;
         var text = comment.value.trim();
         if (!text) {
-            say('Write a comment first, or leave it there.', true);
             comment.focus();
+            sayInView('Write a comment first, or leave it there.', true);
             return;
         }
         send.disabled = true;
@@ -70,12 +84,13 @@
         }).then(function (response) {
             if (sentFor !== report) return;
             if (!response.ok) throw new Error('feedback not saved');
+            var show = atForm() ? sayInView : say;
             form.hidden = true;
-            say('Thanks. Your comment has been sent.');
+            show('Thanks. Your comment has been sent.');
         }).catch(function () {
             if (sentFor !== report) return;
             send.disabled = false;
-            say('We could not send your comment. Please try again in a moment.', true);
+            (atForm() ? sayInView : say)('We could not send your comment. Please try again in a moment.', true);
         });
     });
 

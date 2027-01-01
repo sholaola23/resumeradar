@@ -1466,12 +1466,94 @@ test.describe('Clear scan history', () => {
 });
 
 test.describe('Was this useful?', () => {
+  test('the bar at the bottom never hides Send comment from the keyboard', async ({ page }) => {
+    await page.setViewportSize({ width: 375, height: 667 });
+    await scanPasted(page);
+    await page.locator('#feedbackNo').focus();
+    await page.keyboard.press('Enter');
+    await expect(page.locator('#feedbackComment')).toBeFocused();
+    // Put the button at the very bottom of the window, behind the bar. The browser
+    // counts it as on screen there, so without scroll padding it would not move it.
+    const send = page.locator('#feedbackSend');
+    await send.evaluate((el) =>
+      window.scrollBy({ top: el.getBoundingClientRect().bottom - window.innerHeight, behavior: 'instant' }),
+    );
+    await page.keyboard.press('Tab');
+    await expect(send).toBeFocused();
+    await expect(page.locator('#stickyCta')).toBeVisible();
+    // How far the button reaches below the top of the bar, once scrolling ends.
+    await expect
+      .poll(async () => {
+        const box = (await send.boundingBox())!;
+        return box.y + box.height - (await page.locator('#stickyCta').boundingBox())!.y;
+      })
+      .toBeLessThanOrEqual(0);
+  });
+
+  for (const outcome of ['empty', 'failed', 'sent'] as const) {
+    test(`small screen: the message is on screen after Send comment (${outcome})`, async ({ page, guard }) => {
+      await page.setViewportSize({ width: 320, height: 568 });
+      if (outcome === 'failed') {
+        guard.allowConsole.push(/status of 503/);
+        await page.route('**/api/feedback', (route) => route.fulfill({ status: 503, body: '{}' }));
+      }
+      await scanPasted(page);
+      // Not every browser holds its place when the form closes, as Chromium does.
+      await page.addStyleTag({ content: '* { overflow-anchor: none !important; }' });
+      await page.locator('#feedbackYes').click();
+      if (outcome !== 'empty') await page.locator('#feedbackComment').fill('Clear and quick.');
+      // Put the button just above the bar, where the message is off the top.
+      const send = page.locator('#feedbackSend');
+      // The bar shows only after the scroll event that follows the click.
+      await expect(page.locator('#stickyCta')).toBeVisible();
+      const barTop = (await page.locator('#stickyCta').boundingBox())!.y;
+      await send.evaluate((el, top) => {
+        el.focus({ preventScroll: true });
+        window.scrollBy({ top: el.getBoundingClientRect().bottom - top, behavior: 'instant' });
+      }, barTop);
+      await page.keyboard.press('Enter');
+      const status = page.locator('#feedbackStatus');
+      await expect(status).toHaveText({ empty: /Write a comment first/, failed: /could not send/, sent: /has been sent/ }[outcome]);
+      // toBeVisible() passes for text scrolled out of view, so check where it is.
+      await expect(status).toBeInViewport({ ratio: 1 });
+      if (outcome === 'empty') await expect(page.locator('#feedbackComment')).toBeInViewport({ ratio: 1 });
+    });
+  }
+
+  test('a slow reply does not move the page once the visitor has scrolled away', async ({ page, guard }) => {
+    guard.allowConsole.push(/status of 503/);
+    await page.setViewportSize({ width: 320, height: 568 });
+    let reply = () => {};
+    const held = new Promise<void>((resolve) => (reply = resolve));
+    await page.route('**/api/feedback', async (route) => {
+      await held;
+      await route.fulfill({ status: 503, body: '{}' });
+    });
+    await scanPasted(page);
+    await page.locator('#feedbackYes').click();
+    await page.locator('#feedbackComment').fill('Clear and quick.');
+    await page.locator('#feedbackSend').click();
+    await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
+    reply();
+    await expect(page.locator('#feedbackStatus')).toHaveText(/could not send/);
+    await page.waitForTimeout(500); // long enough for a smooth scroll to have started
+    expect(await page.evaluate(() => window.scrollY)).toBe(0);
+  });
+
   test('vote yes and send a comment', async ({ page }) => {
     await scanPasted(page);
     await page.locator('#feedbackYes').scrollIntoViewIfNeeded();
     await page.locator('#feedbackYes').click();
     await expect(page.locator('#feedbackForm')).toBeVisible();
-    await page.locator('#feedbackComment').fill('Clear and quick, thanks.');
+    // The note must be seen before typing starts, and read out with the box.
+    const comment = page.locator('#feedbackComment');
+    const note = page.getByText('Please leave out names, contact details and anything from your CV.', { exact: true });
+    await expect(note).toBeVisible();
+    await expect(comment).toHaveAccessibleDescription(/^Please leave out names, contact details/);
+    const noteBox = (await note.boundingBox())!;
+    expect(noteBox.y + noteBox.height).toBeLessThanOrEqual((await comment.boundingBox())!.y);
+    await checkPage(page, 'feedback comment form');
+    await comment.fill('Clear and quick, thanks.');
     const call = page.waitForResponse(isApi('/api/feedback'));
     await page.locator('#feedbackSend').click();
     expect((await call).status()).toBe(200);
