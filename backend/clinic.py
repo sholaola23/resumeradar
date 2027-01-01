@@ -287,9 +287,14 @@ _PLAIN = {**dict.fromkeys([0xa0, 0x1680, *range(0x2000, 0x200b), 0x202f, 0x205f,
           0x2010: "-", 0x2011: "-", 0x2012: "-", 0xff0d: "-", 0xff0b: "+", 0xff08: "(", 0xff09: ")", 0xff20: "@", 0xff1a: ":", 0xff0e: "."}
 # The font Inter draws some signs, and figures of equal width, with private
 # characters. A PDF saved from a browser gives those instead of "-", "@" or "7".
+# Icon fonts use the same ones for bullets and calendars, so they only count as
+# figures when one is inside a number, and as signs when one follows a word.
+_FONT_FIGURES = {0xe06b + i: figure for i, figure in enumerate("0134690123456789013469")}
 _FONT_SIGNS = {start + i: sign for start, signs in (
-    (0xe06b, "0134690123456789013469()[]{}@-\u2013-\u2014\u2022\u25e6\u2043\u2023\u204c\u204d:,.:;<>\u2264\u2265=\u2260+-"),
+    (0xe081, "()[]{}@-\u2013-\u2014\u2022\u25e6\u2043\u2023\u204c\u204d:,.:;<>\u2264\u2265=\u2260+-"),
     (0xee47, ":(){}[](){}[]--"), (0xee5c, "+-"), (0xee6a, "+-")) for i, sign in enumerate(signs)}
+_HAS_FONT_FIGURES_RE = re.compile("[\ue06b-\ue080]{2}|[0-9][\ue06b-\ue080][0-9]")
+_HAS_FONT_SIGNS_RE = re.compile("[A-Za-z0-9][" + "".join(map(chr, _FONT_SIGNS)) + "]")
 
 # "*+", "++" and "?+" keep all they matched, so a very long run stays quick.
 _EMAIL_RE = re.compile(r"(?P<n>[A-Za-z0-9._%+'\-]++(?P<at>@[A-Za-z0-9.\-]+\.[A-Za-z]{2,})?)")
@@ -810,13 +815,20 @@ def _spans(pattern, is_one, text):
     return found
 
 
+def _with_font_signs(text):
+    if _HAS_FONT_FIGURES_RE.search(text):
+        text = text.translate(_FONT_FIGURES)
+    return text.translate(_FONT_SIGNS) if _HAS_FONT_SIGNS_RE.search(text) else text
+
+
 def remove_identifiers(text):
     """Remove email addresses, phone numbers, ID card numbers and
     passport-style numbers from CV text before it goes anywhere else."""
     if not text:
         return text
     # What an earlier run took out still answers its label.
-    text = text.translate(_FONT_SIGNS).replace(REMOVED, _CUT * len(REMOVED))
+    original = text.replace(REMOVED, _CUT * len(REMOVED))
+    text = _with_font_signs(original)   # for the rules to read: what stays is never changed
     plain = text.translate(_PLAIN)
     cut = bytearray(len(text))
 
@@ -848,9 +860,9 @@ def remove_identifiers(text):
         start, end = run.span()
         if text[start] == "(" and ")" not in text[start:end]:   # its other half stays too
             start += 1
-        out += text[at:start], REMOVED
+        out += original[at:start], REMOVED
         at = end
-    return "".join(out) + text[at:]
+    return "".join(out) + original[at:]
 
 
 # ---------------------------------------------------------------------------

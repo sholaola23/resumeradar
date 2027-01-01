@@ -712,8 +712,9 @@ class IdentifierTests(unittest.TestCase):
         figures = str.maketrans('0123456789', ''.join(map(chr, range(0xe071, 0xe07b))))
         for text in ('NRIC: 900101-14-5678', '900101-14-5678', 'Phone: 012-345 6789', '+60 12-345 6789', '555-123-4567', '(020) 7946-0958', 'JANE@EXAMPLE.COM',
                      'Passport No: A12345678', 'AZ-104, 2019-2023, 2019 \u2013 2021', 'Salary 45000-60000', 'React.js @ example.com'):
-            for name in (text.translate(drawn), text.translate(figures), text.translate({**drawn, **figures})):
-                self.assertEqual(clinic.remove_identifiers(name), clinic.remove_identifiers(text), text)
+            for signs in (drawn, figures, {**drawn, **figures}):   # what stays keeps its own characters
+                self.assertEqual(clinic.remove_identifiers(text.translate(signs)),
+                                 clinic.remove_identifiers(text).translate(signs), text)
         for text in ('\uf0b7 Python 3 \uf0b7 SQL', '45000\uf0731200', '2019\uf095'):   # another font's icons
             self.assertEqual(clinic.remove_identifiers(text), text)
         self.assertEqual(clinic.remove_identifiers('2019\uf09507700 900123'), '2019\uf095[removed]')
@@ -725,7 +726,35 @@ class IdentifierTests(unittest.TestCase):
         self.assertIsNone(error)
         self.assertIn('\ue088', text)
         once = 'NRIC: [removed]\n[removed]\nPhone: [removed]\n[removed]\n[removed]\n[removed]\n[removed]\nAZ-104, 2019-2023'
-        self.assertEqual(clinic.remove_identifiers(text).strip(), once + '\n' + once)
+        left = clinic.remove_identifiers(text).strip()
+        self.assertEqual(left.translate({**clinic._FONT_FIGURES, **clinic._FONT_SIGNS}), once + '\n' + once)
+
+    def test_inter_with_only_some_figures_swapped(self):
+        for figures in ('0', '1', '4', '6', '9', '3469', '013469'):   # Inter's options for single figures
+            drawn = str.maketrans(figures, ''.join(chr(0xe06b + '013469'.index(figure)) for figure in figures))
+            for text in ('07946 031469\n1995 - 2023, 01/2014, 1460', 'NRIC: 900101-14-5678\n1995 - 2023, 01/2014, 1460'):
+                self.assertEqual(clinic.remove_identifiers(text.translate(drawn)),
+                                 clinic.remove_identifiers(text).translate(drawn), (figures, text))
+
+    def test_icons_that_share_inters_characters(self):
+        for icon in map(chr, [*clinic._FONT_FIGURES, *clinic._FONT_SIGNS]):
+            for gap in ('', ' '):
+                text = '\n'.join(icon + gap + line for line in ('Led a team of 5', 'React', '2019 - 2023', '01/2019 - 03/2021', 'AZ-104', '45000-60000'))
+                self.assertEqual(clinic.remove_identifiers(text), text, ascii(icon + gap))
+                for contact in ('07700 900123', 'jane.doe@example.com', '+44 7700 900123'):
+                    self.assertEqual(clinic.remove_identifiers(icon + gap + contact), icon + gap + clinic.REMOVED, ascii(icon + gap))
+
+    def test_a_pdf_with_bullets_from_an_icon_font(self):
+        """tests/fixtures/icon-font.pdf: a made-up CV printed from Chrome, with
+        bullets and a calendar from Simple Line Icons tight against the words."""
+        text, error = extract_text_from_pdf(os.path.join(os.path.dirname(__file__), 'fixtures', 'icon-font.pdf'))
+        self.assertIsNone(error)
+        for line in ('\ue080React', '\ue0752019 - 2023'):
+            self.assertIn(line, text)
+        expected = text.replace('jane.doe@example.com', clinic.REMOVED).replace('07700 900123', clinic.REMOVED)
+        self.assertEqual(clinic.remove_identifiers(text), expected)
+        found = keyword_engine.extract_keywords_from_text(clinic.remove_identifiers(text))
+        self.assertEqual(found, keyword_engine.extract_keywords_from_text(expected))
 
     def test_an_id_card_number_with_invisible_marks(self):
         for mark in ('\xad', '\u200b', '\xad\xad'):
