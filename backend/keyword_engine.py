@@ -1368,6 +1368,29 @@ def _extract(text, *, strict=False):
     return found, evidence
 
 
+def name_edges(text):
+    """(starts, ends): every position in `text` where something the matcher
+    counts begins, and where it ends. Word forms and other spellings are
+    included, and so is a skill the text denies or a subject with no degree."""
+    lower, spans = _lower_in_step(text), set()
+
+    def add(patterns, searched):
+        spans.update(match.span() for pattern in patterns for match in pattern.finditer(searched))
+
+    for category, vocabulary in _VOCABULARY + (("action_verbs", ACTION_VERBS),):
+        for term in vocabulary:
+            if term in _CASE_SENSITIVE_TERMS:
+                spans.update(span[:2] for span in _term_spans(term, category, lower, text, strict=False))
+                continue
+            add(_compiled_patterns(term, category != "technical_skills"), lower)
+            if term in _ALIAS_PATTERNS:
+                add([_ALIAS_PATTERNS[term]], lower)
+            if term in _CASED_ALIASES:
+                add([_CASED_ALIASES[term]], text)
+    add(map(_education_pattern, EDUCATION_KEYWORDS), lower)
+    return {start for start, _ in spans}, {end for _, end in spans}
+
+
 def _covered_terms(all_spans, text):
     """Job terms that only ever appear inside a longer recognised term.
 

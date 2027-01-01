@@ -171,6 +171,35 @@ class WithoutHiddenTests(unittest.TestCase):
                           ('med|ical', 'medical'), ('Med|ical', 'Medical'), ('Hon|est', 'Honest')):
             self.assertEqual(without_hidden(text.replace('|', ZERO_WIDTH_SPACE)), out)
 
+    def test_a_name_in_none_of_the_lists_is_kept(self):
+        """The matcher counts more spellings than are listed: "Reconciliation" for
+        reconciliations, "AML" for anti-money laundering. Each of these was lost (QA, 29 Dec 2026)."""
+        for text in ('University of Leeds|BA (Hons) History', 'Leeds|Communications|Newsletters', 'Leeds|Reconciliation|Invoices',
+                     'AML|Sanctions', 'DBS|Enhanced', 'Leeds|Negotiating', 'Presentations|Leeds', 'of|launching', 'LEEDS|DEGREES',
+                     'Doctoral|Leeds', 'Illustrator|a designer', 'Men\u2019s|managerial', 'R&D|Sanctions', 'in|sql', 'in|t-sql', 'a|launching'):
+            for char in HIDDEN:
+                raw = text.replace('|', char)
+                self.assertTrue(skills(raw), ascii(raw))
+                self.assertLessEqual(skills(raw), skills(without_hidden(raw)), ascii(raw))
+
+    def test_every_spelling_the_matcher_counts_is_kept(self):
+        """Word forms and aliases of every term, in rows with ordinary words and in any case."""
+        forms = {spelling for term in LISTED | engine.ACTION_VERBS for spelling in (term, term + 's', term + 'ing', term + 'ed')}
+        forms |= {alias for aliases in engine.TERM_ALIASES.values() for alias in aliases if alias.replace(' ', '').isalpha()}
+        # Left out, and named in the PR: pieces that also end ordinary words, and R and Go.
+        forms = sorted(form for form in forms if len(form) > 2 and form not in ('led', 'rds', 'scrum'))
+        words = 'Leeds invoices Newsletters of in the WAREHOUSE Saturday BA\u00a0(Hons) 2019 our HISTORY enhanced'.split()
+        rng = random.Random(1)
+        for _ in range(1_500):
+            row = [rng.choice((str.title, str.upper, str))(rng.choice(forms)) if rng.random() < .5 else rng.choice(words)
+                   for _ in range(rng.randint(2, 5))]
+            text = rng.choice(HIDDEN).join(row)
+            self.assertLessEqual(skills(text) - {'r', 'go', 'excel'}, skills(without_hidden(text)), ascii(text))
+
+    def test_the_end_of_an_ordinary_word_is_not_a_name(self):
+        for text in ('clien|ts', 'schedu|led', 'rewa|rds', 'YOU|R', 'c|lean', 'sens|ai', 'ninj|as'):
+            self.assertEqual(without_hidden(text.replace('|', ZERO_WIDTH_SPACE)), text.replace('|', ''))
+
     def test_a_beginning_that_makes_another_word_is_joined(self):
         for text in ('mis|managed', 're|launched', 'under|developed', 'un|rest', 'manager|ial'):
             self.assertEqual(without_hidden(text.replace('|', SOFT_HYPHEN)), text.replace('|', ''))
@@ -201,7 +230,7 @@ class WithoutHiddenTests(unittest.TestCase):
 
     def test_the_largest_texts_are_quick(self):
         for text in ('a\u200b' * 25_000, 'Python\u200b' * 7_000, '\u200b' * 50_000, 'a' * 50_000 + '\u200b',
-                     'م\u200b' * 25_000, ' \u200b' * 25_000, '\u200bم' * 25_000):
+                     'Leeds\u200bCommunications ' * 2_200, 'م\u200b' * 25_000, ' \u200b' * 25_000, '\u200bم' * 25_000):
             start = time.process_time()
             without_hidden(text)
             self.assertLess(time.process_time() - start, 2, ascii(text[:8]))
