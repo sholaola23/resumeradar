@@ -30,7 +30,7 @@ class PhoneNumberTests(unittest.TestCase):
     def test_phone_numbers_count(self):
         for text in ("07700 900123", "+44 7700 900123", "+44 (0)20 7946 0000", "(020) 7946 0000", "07700-900-123",
                      "+65 9123 4567", "12 34 56 78", "+45 20 12 19 90", "+45 2012 1990", "2019 - 2023\n07700 900123",
-                     "07700900123", "+44 7700\n900123"):
+                     "07700900123", "+44 7700\n900123", "020 2012-1990", "(020) 1999-2000", "0161 496 2000-2010"):
             with self.subTest(text=text):
                 self.assertTrue(self._phone(text))
 
@@ -64,10 +64,24 @@ class LayoutTests(unittest.TestCase):
             with self.subTest(line=line):
                 self.assertEqual(engine.check_bullet_quantification(line)["total_bullets"], 1)
 
+    def test_an_achievement_that_names_a_product_is_a_bullet(self):
+        for line in ("Managed Kubernetes clusters for 30 clients", "Supported NHS and council staff with IT faults",
+                     "MANAGED a team of 12 employees", "Managed Service-level agreements for 5 clients"):
+            with self.subTest(line=line):
+                self.assertEqual(engine.check_bullet_quantification(line)["total_bullets"], 1)
+
+    def test_lower_case_lines(self):
+        whole = "Experience\nled a team of 12 employees\nmanaged a rota for 30 clients\n\u2022\nreduced costs by 20% in Leeds"
+        self.assertEqual(engine.check_bullet_quantification(whole)["quantified_count"], 3)
+        wrapped = "\u2022 Worked with the warehouse supervisor and the team who\nmanaged the depot rota and stock"
+        self.assertEqual(engine.check_bullet_quantification(wrapped)["total_bullets"], 1)
+
     def test_job_titles_and_longer_words_are_not_bullets(self):
         for line in ("Supported Living Worker, Example Care", "Managed Services Engineer, Example Ltd",
                      "Managed Care Nurse, Example Ltd", "Supported Employment Officer, Example Ltd",
-                     "managed the depot rota and stock",  # the second half of a wrapped bullet
+                     "MANAGED CARE NURSE, EXAMPLE LTD", "SUPPORTED EMPLOYMENT OFFICER", "Supported living worker, Example Care",
+                     "Supported Learning Assistant, Leeds College", "Supported Lodgings Officer, Council",
+                     "Managed Print Engineer, Example Ltd", "Managed Accounts Director \u2013 Example Ltd",
                      "Ledger clerk at Example Ltd, Leeds"):
             with self.subTest(line=line):
                 self.assertEqual(engine.check_bullet_quantification(line)["total_bullets"], 0)
@@ -75,7 +89,7 @@ class LayoutTests(unittest.TestCase):
 
 class LongTextTests(unittest.TestCase):
     def test_long_runs_are_read_quickly(self):
-        for unit in ("2019 - 2023 ", "2019 ", "1 ", "+", "(", "-", "+1 - ", " ", "\n", "\n ", "Managed ", "Managed\n"):
+        for unit in ("2019 - 2023 ", "2019 ", "1 ", "+", "(", "-", "+1 - ", " ", "\n", "\n ", "Managed ", "Managed\n", "Managed And ", "supported  and  "):
             text = unit * (49_000 // len(unit))
             with self.subTest(unit=unit):
                 started = time.time()

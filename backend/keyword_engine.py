@@ -1918,7 +1918,8 @@ _YEARS = re.compile(r"(?<!\d)(?:19|20)\d\d\s*-\s*(?:19|20)\d\d(?!\d)")
 def _has_phone_number(text):
     """A run of at least 8 digits that isn't made of dates ("2019 - 2023")."""
     for run in re.findall(r"\+?[\d\s()-]{10,}", text):
-        if not run.startswith("+"):
+        # "+44" or "020" is a phone number even if it goes on like years: "020 2012-1990"
+        if not re.search(r"^\+|(?<!\d)0\d\d", run):
             run = _YEARS.sub(" ", run)
             numbers = re.findall(r"\d+", run)
             years = [number for number in numbers if re.fullmatch(r"(?:19|20)\d\d", number)]
@@ -2073,21 +2074,24 @@ def check_bullet_quantification(resume_text):
         re.IGNORECASE
     )
 
-    # In capitals only: "managed" in lower case is the rest of a wrapped line.
-    # "Supported living" and "Managed services" start job titles, not achievements.
-    verb_pattern = re.compile(r"(?:" + "|".join(sorted(ACTION_VERBS)) + r")\b"
-                              r"(?<!supported(?=\s+(?:living|housing|accommodation)\b))"
-                              r"(?<!managed(?=\s+services?\b))")
-    care_title = re.compile(r"Managed Care [A-Z]|Supported Employment [A-Z]")
+    verb_pattern = re.compile(r"(?:" + "|".join(sorted(ACTION_VERBS)) + r")\b", re.IGNORECASE)
+    # These start job titles too: "Managed Care Nurse, Example Ltd", "Supported living worker".
+    # A title has no lower-case words before its first comma, dash or bar.
+    job_title = re.compile(r"(?i:supported\s+(?:living|housing|accommodation)|managed\s+services?)\b|"
+                           r"(?i:managed|supported)(?:\s+(?:and|of|the|for|to|in|&|[^a-z\s,|\u2013\u2014-][^\s,|\u2013\u2014]*))+"
+                           r"(?:\s*[,|\u2013\u2014]|\s+-|\s*$)")
+    previous = ""
 
     for line in lines:
         stripped = line.strip()
+        # A lower-case line after a long unfinished one is the rest of that line
+        wrapped = stripped[:1].islower() and len(previous) > 40 and previous[-1] not in ".;:!?"
+        previous = stripped
         if not stripped or len(stripped) < 15:
             continue
 
         is_bullet = bool(bullet_pattern.match(stripped))
-        starts_with_verb = (stripped[0].isupper() and bool(verb_pattern.match(stripped.lower()))
-                            and not care_title.match(stripped))
+        starts_with_verb = bool(verb_pattern.match(stripped)) and not wrapped and not job_title.match(stripped)
 
         if is_bullet or starts_with_verb:
             has_metric = bool(metric_pattern.search(stripped))
