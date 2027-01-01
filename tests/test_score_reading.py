@@ -250,6 +250,13 @@ class SkillsSplitOverTwoLines(unittest.TestCase):
             with self.subTest(text=text):
                 self.assertIn(term, self.found(text))
 
+    def test_a_cv_scores_the_same_when_its_skills_wrap(self):
+        jd = 'Data scientist. Requirements: Python, SQL, machine learning, project management and Kubernetes.'
+        cv = 'Data scientist. Built {} models in Python and SQL. Led {} for two teams.'
+        for skills in (('machine learning', 'project management'), ('machine\nlearning', 'project\nmanagement')):
+            with self.subTest(skills=skills):
+                self.assertEqual(score(cv.format(*skills), jd)['overall_score'], 77.8)  # Kubernetes is missing
+
     def test_neighbouring_list_items_do_not_make_a_skill(self):
         for text, term in (('Time Management\nAccounts Payable', 'management accounts'),
                            ('Team Management\nAccounts', 'management accounts'),
@@ -272,6 +279,14 @@ class SkillsSplitOverTwoLines(unittest.TestCase):
 
     def test_a_denied_skill_stays_denied(self):
         self.assertNotIn('machine learning', self.found('No experience with machine\nlearning.'))
+
+    def test_a_no_reaches_over_a_wrap_only_as_far_as_on_one_line(self):
+        # A known limit: "no" also takes the rest of its list, wrapped or not.
+        for text, held in (('No formal project\nmanagement, Python, SQL\nJava', {'java'}),
+                           ('No formal project\nmanagement.\nPython, SQL', {'python', 'sql'})):
+            with self.subTest(text=text):
+                self.assertEqual(engine.extract_keywords_from_text(text)['technical_skills'], held)
+                self.assertEqual(engine.extract_keywords_from_text(text.replace('\n', ' ', 1))['technical_skills'], held)
 
     def test_the_job_ad_is_read_the_same_way(self):
         jd = 'We need machine\r\nlearning, SQL, Python and deep \r\nlearning.'
