@@ -1912,6 +1912,23 @@ def locate_job_terms(job_description, match_results):
     return segments
 
 
+_YEARS = re.compile(r"(?<!\d)(?:19|20)\d\d\s*-\s*(?:19|20)\d\d(?!\d)")
+
+
+def _has_phone_number(text):
+    """A run of at least 8 digits that isn't made of dates ("2019 - 2023")."""
+    for run in re.findall(r"\+?[\d\s()-]{10,}", text):
+        if not run.startswith("+"):
+            run = _YEARS.sub(" ", run)
+            numbers = re.findall(r"\d+", run)
+            years = [number for number in numbers if re.fullmatch(r"(?:19|20)\d\d", number)]
+            if years and all(len(number) <= 2 or number in years for number in numbers):
+                continue  # "01-2019", "2019 2020 2021"
+        if sum(map(str.isdigit, run)) >= 8:
+            return True
+    return False
+
+
 def analyze_ats_formatting(resume_text):
     """
     Check for common ATS formatting issues in the resume.
@@ -1973,7 +1990,7 @@ def analyze_ats_formatting(resume_text):
     # --- Check 4: Contact info (20 pts) ---
     # One character before the "@" is enough: "[\w.-]+@" reads the same word more than once.
     has_email = bool(re.search(r'[\w.-]@[\w.-]+\.\w', resume_text))
-    has_phone = bool(re.search(r'[\+]?[\d\s\-\(\)]{10,}', resume_text))
+    has_phone = _has_phone_number(resume_text)
     has_linkedin = bool(re.search(r'linkedin', resume_text, re.IGNORECASE))
 
     if not has_email:
@@ -2056,8 +2073,12 @@ def check_bullet_quantification(resume_text):
         re.IGNORECASE
     )
 
-    # Get first 20 action verbs for startswith check
-    action_verb_list = sorted(ACTION_VERBS)[:20]
+    # In capitals only: "managed" in lower case is the rest of a wrapped line.
+    # "Supported living" and "Managed services" start job titles, not achievements.
+    verb_pattern = re.compile(r"(?:" + "|".join(sorted(ACTION_VERBS)) + r")\b"
+                              r"(?<!supported(?=\s+(?:living|housing|accommodation)\b))"
+                              r"(?<!managed(?=\s+services?\b))")
+    care_title = re.compile(r"Managed Care [A-Z]|Supported Employment [A-Z]")
 
     for line in lines:
         stripped = line.strip()
@@ -2065,7 +2086,8 @@ def check_bullet_quantification(resume_text):
             continue
 
         is_bullet = bool(bullet_pattern.match(stripped))
-        starts_with_verb = any(stripped.lower().startswith(verb) for verb in action_verb_list)
+        starts_with_verb = (stripped[0].isupper() and bool(verb_pattern.match(stripped.lower()))
+                            and not care_title.match(stripped))
 
         if is_bullet or starts_with_verb:
             has_metric = bool(metric_pattern.search(stripped))

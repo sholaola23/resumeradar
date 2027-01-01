@@ -1,0 +1,116 @@
+"""Dates are not phone numbers, lines holding only spaces are blank lines, and a
+line starting with any action verb is a bullet (issue #220, points 6 to 8)."""
+import os
+import time
+import unittest
+from unittest.mock import patch
+
+with patch.dict(os.environ, {}, clear=True), patch('dotenv.load_dotenv'):
+    import app as product
+
+from backend import keyword_engine as engine
+from backend import resume_parser as parser
+
+
+def held(line):
+    found = engine.extract_keywords_from_text("Engineer, Example Ltd, 2019 to 2024\n" + line)
+    return set().union(*found.values())
+
+
+class PhoneNumberTests(unittest.TestCase):
+    def _phone(self, text):
+        return engine.analyze_ats_formatting(text)["has_contact_info"]["phone"]
+
+    def test_dates_and_rules_are_not_phone_numbers(self):
+        for text in ("Analyst, 2019 - 2023", "2019 - 2023\n2015 - 2018", "2021\n2020\n2019", "01-2019 - 03-2023",
+                     "----------", "(          )", "2019-2023 2015-2018 12", "2019 - 2023\n100 people"):
+            with self.subTest(text=text):
+                self.assertFalse(self._phone(text))
+
+    def test_phone_numbers_count(self):
+        for text in ("07700 900123", "+44 7700 900123", "+44 (0)20 7946 0000", "(020) 7946 0000", "07700-900-123",
+                     "+65 9123 4567", "12 34 56 78", "+45 20 12 19 90", "+45 2012 1990", "2019 - 2023\n07700 900123",
+                     "07700900123", "+44 7700\n900123"):
+            with self.subTest(text=text):
+                self.assertTrue(self._phone(text))
+
+
+class LayoutTests(unittest.TestCase):
+    def test_lines_holding_only_a_space_are_blank_lines(self):
+        for gap in ("\n\n", "\n \n", "\n \n \n \n \n", "\n\t\n\u00a0\n \n \n", "\n\n\n\n\n"):
+            with self.subTest(gap=gap):
+                text = parser.clean_text("Education" + gap + "BA, History")
+                self.assertEqual(text, "Education\n\nBA, History")
+                self.assertIn("bachelor", held(text))
+
+    def test_a_gap_does_not_change_the_score(self):
+        job = ("We are hiring an engineer. You must have Kubernetes, Docker, Python and project management "
+               "experience. A CSCS card and a degree are essential.")
+        for gap in ("\n", "\n\n", "\n \n \n \n \n"):  # the last one scored 24.2 before
+            with self.subTest(gap=gap):
+                text = parser.clean_text("Engineer, Example Ltd\nPython\nEducation" + gap + "BA, History")
+                found = engine.calculate_match(engine.extract_keywords_from_text(text),
+                                               engine.extract_keywords_from_text(job, strict=True))
+                self.assertEqual(found['overall_score'], 30.3)
+
+    def test_lines_starting_with_any_action_verb_count_as_bullets(self):
+        for verb in sorted(engine.ACTION_VERBS):
+            with self.subTest(verb=verb):
+                result = engine.check_bullet_quantification(verb.capitalize() + " costs by 20% in a year")
+                self.assertEqual((result["total_bullets"], result["quantified_count"]), (1, 1))
+
+    def test_care_achievements_are_bullets(self):
+        for line in ("Managed care plans for 30 clients", "Supported employment for 12 members"):
+            with self.subTest(line=line):
+                self.assertEqual(engine.check_bullet_quantification(line)["total_bullets"], 1)
+
+    def test_job_titles_and_longer_words_are_not_bullets(self):
+        for line in ("Supported Living Worker, Example Care", "Managed Services Engineer, Example Ltd",
+                     "Managed Care Nurse, Example Ltd", "Supported Employment Officer, Example Ltd",
+                     "managed the depot rota and stock",  # the second half of a wrapped bullet
+                     "Ledger clerk at Example Ltd, Leeds"):
+            with self.subTest(line=line):
+                self.assertEqual(engine.check_bullet_quantification(line)["total_bullets"], 0)
+
+
+class LongTextTests(unittest.TestCase):
+    def test_long_runs_are_read_quickly(self):
+        for unit in ("2019 - 2023 ", "2019 ", "1 ", "+", "(", "-", "+1 - ", " ", "\n", "\n ", "Managed ", "Managed\n"):
+            text = unit * (49_000 // len(unit))
+            with self.subTest(unit=unit):
+                started = time.time()
+                parser.clean_text(text + "x")
+                engine._has_phone_number(text)
+                engine.check_bullet_quantification(text)
+                self.assertLess(time.time() - started, 5)  # takes well under 1 second
+
+
+class ScanRouteTests(unittest.TestCase):
+    JOB = "We need an engineer with Python and a bachelor degree to join our friendly team in Leeds. " * 2
+    CV = ("Sam Taylor\nLeeds\nsam@example.com\nProfile\nEngineer building tools for shops.\n"
+          "Experience\nEngineer, Example Ltd, 2019 - 2023\nManaged care plans for 30 clients.\n"
+          "Reduced waste in the main warehouse.\nSkills\nPython\nEducation\n \n \n \n \nBA, History\n")
+
+    def scan(self, cv):
+        product.app.config['TESTING'] = True
+        product.limiter.enabled = False
+        self.addCleanup(setattr, product.limiter, 'enabled', True)
+        with patch.object(product, 'get_ai_suggestions', return_value={"summary": "ok"}):
+            response = product.app.test_client().post(
+                '/api/scan', data={'resume_text': cv, 'job_description': self.JOB})
+        self.assertEqual(response.status_code, 200)
+        return response.get_json()
+
+    def test_the_whole_scan_reads_all_three(self):
+        result = self.scan(self.CV)
+        self.assertFalse(result['ats_formatting']['has_contact_info']['phone'])
+        self.assertIn('bachelor', result['matched_keywords']['education'])
+        results = next(item for item in result['recruiter_tips']['checklist'] if item['label'] == "Measurable results")
+        self.assertEqual(results['detail'], "1/2 bullets include metrics")
+        with_phone = self.scan(self.CV + "07700 900123\n")
+        self.assertTrue(with_phone['ats_formatting']['has_contact_info']['phone'])
+        self.assertEqual(with_phone['match_score'], result['match_score'])
+
+
+if __name__ == "__main__":
+    unittest.main()
