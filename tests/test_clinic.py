@@ -134,6 +134,39 @@ class ClinicTestCase(unittest.TestCase):
         return (client or self.client).post('/api/clinic/scan', data=data)
 
 
+class JobAdvertTests(ClinicTestCase):
+    def test_a_job_advert_without_spaces_is_read(self):
+        self.enter()
+        advert = '我们正在招聘一名业务分析师，要求熟练使用SQL和Power BI，有良好的沟通能力和团队合作精神。'
+        self.assertLess(len(advert.split()), 10)
+        r = self.scan(job_description=advert)
+        self.assertEqual(r.status_code, 200, r.get_json())
+        r = self.client.post('/api/clinic/rewrite', json={'resume_text': CV, 'job_description': advert, 'role': 'ba'})
+        self.assertNotEqual(r.status_code, 400, r.get_json())
+        for path, body in (('scan', {'data': {'resume_text': CV, 'job_description': '招聘业务分析师'}}),
+                           ('rewrite', {'json': {'resume_text': CV, 'job_description': '招聘业务分析师'}})):
+            self.assertEqual(self.client.post('/api/clinic/' + path, **body).status_code, 400)
+
+    def test_hidden_characters_are_gone_before_anything_reads_the_text(self):
+        self.enter()
+        cv = CV[CV.index('Data ana'):]   # the numbers above it have their own test
+        plain = self.scan(resume_text=cv).get_json()
+        for char in ('\u200b', '\u00ad', '\u200d'):
+            hidden = ' '.join(w[:len(w) // 2] + char + w[len(w) // 2:] for w in cv.split(' '))
+            result = self.scan(resume_text=hidden).get_json()
+            self.assertEqual((result['match_score'], result['resume_text']), (plain['match_score'], plain['resume_text']))
+
+    def test_hidden_characters_never_save_an_identifier_from_removal(self):
+        self.enter()
+        for number in ('07700 900123', '+44 7700 900123', '123456-78-9012', 'S1234567D'):
+            for char in ('\u200b', '\u00ad', '\u200d', '\ufeff'):
+                for text in (f'London{char}{number}', f'{number}{char}London', f'{number}{char}{number}'):
+                    with self.subTest(text=ascii(text)):
+                        self.redis.flushdb()   # so the daily limit is not reached
+                        result = self.scan(resume_text=CV + '\n' + text).get_json()
+                        sent = result['resume_text'].rpartition('\n')[2]
+                        self.assertNotRegex(sent.replace('\u200b', ''), r'\d{4}')
+
 class GateTests(ClinicTestCase):
     def test_closed_without_code_or_dates(self):
         for name in ('CLINIC_ACCESS_CODE', 'CLINIC_OPENS', 'CLINIC_CLOSES'):

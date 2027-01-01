@@ -165,7 +165,8 @@
         var jd = $('jobDescription').value.trim();
         var cv = $('resumeText').value.trim();
         var file = $('resumeFile').files[0];
-        if (jd.split(/\s+/).length < 10) { fail('Please paste the full job advert first.', false); $('jobDescription').focus(); return; }
+        // Chinese and Japanese have no spaces to count, so the server checks those.
+        if (jd.split(/\s+/).length < 10 && !/[\u3040-\u30ff\u3400-\u9fff]/.test(jd)) { fail('Please paste the full job advert first.', false); $('jobDescription').focus(); return; }
         if (!cv && !file) { fail('Please paste your CV or choose a file.', false); $('resumeText').focus(); return; }
         var role = document.querySelector('input[name=role]:checked');
         var form = new FormData();

@@ -1318,6 +1318,29 @@ def _extract(text, *, strict=False):
     return found, evidence
 
 
+def name_edges(text):
+    """(starts, ends): every position in `text` where something the matcher
+    counts begins, and where it ends. Word forms and other spellings are
+    included, and so is a skill the text denies or a subject with no degree."""
+    lower, spans = _lower_in_step(text), set()
+
+    def add(patterns, searched):
+        spans.update(match.span() for pattern in patterns for match in pattern.finditer(searched))
+
+    for category, vocabulary in _VOCABULARY + (("action_verbs", ACTION_VERBS),):
+        for term in vocabulary:
+            if term in _CASE_SENSITIVE_TERMS:
+                spans.update(span[:2] for span in _term_spans(term, category, lower, text, strict=False))
+                continue
+            add(_compiled_patterns(term, category != "technical_skills"), lower)
+            if term in _ALIAS_PATTERNS:
+                add([_ALIAS_PATTERNS[term]], lower)
+            if term in _CASED_ALIASES:
+                add([_CASED_ALIASES[term]], text)
+    add(map(_education_pattern, EDUCATION_KEYWORDS), lower)
+    return {start for start, _ in spans}, {end for _, end in spans}
+
+
 def _covered_terms(all_spans, text):
     """Job terms that only ever appear inside a longer recognised term.
 
@@ -1861,7 +1884,7 @@ def _positive_evidence(text):
               # Plans and courses are not experience yet: "keen to grow into X", "Learning: X".
               r"|\b(?:keen|eager|hoping|hope|want(?:ing)?|looking|plan(?:ning)?|beginning|starting)\s+to\s+(?:learn|grow\s+into|"
               r"get\s+into|move\s+into|pick\s+up|gain|develop|study|train\s+in)\s+" + article +
-              r"|(?<!machine\s)(?<!deep\s)\b(?:currently\s+)?(?:learning|studying)(?:\s*:)?\s+"
+              r"|(?<!machine\s)(?<!deep\s)(?<!assessment\sfor\s)\b(?:currently\s+)?(?:learning|studying)(?:\s*:)?\s+"
               r"|\b(?:working|work)\s+(?:towards|through)\s+" + article + r"(?:\w+\s+)?"
               r"|\b(?:route|course|programme|training)\s+leading\s+to\s+" + article +
               r"|\bbuild(?:ing)?\s+up\s+(?:my|more|some)\s+"

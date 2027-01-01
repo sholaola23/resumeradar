@@ -108,5 +108,12 @@ class KeywordQualityTests(unittest.TestCase):
                                         "using Jenkins.\n\nYour profile\n- Python\n- Docker\n- Kubernetes\n"
                                         "- Terraform\n")['overall_score'], 50.0)
 
+    def test_score_reads_assessment_for_learning_as_a_skill(self):
+        # PR 225. "learning CRM" read as a plan to learn it, whatever came before (before: 0.0).
+        ad = ("Teaching assistant\n\nRequirements:\n- Assessment for learning\n- CRM\n- Safeguarding\n"
+              "- Communication\n- Excel\n")
+        self.assertEqual(self.match("Skills: Assessment for learning CRM", ad)['overall_score'], 44.4)
+        self.assertEqual(self.match("Currently learning CRM", ad)['overall_score'], 0.0)
+
 if __name__ == '__main__':
     unittest.main()

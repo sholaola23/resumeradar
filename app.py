@@ -26,14 +26,16 @@ from werkzeug.formparser import FormDataParser
 from werkzeug.middleware.proxy_fix import ProxyFix
 
 from backend import log_safe
-from backend.resume_parser import parse_resume
+from backend.resume_parser import clean_text, parse_resume
 from backend.upload_reader import read_upload
 from backend.fix_ranker import rank_fixes
 from backend.transferable_skills import find_bridges
+from backend.hidden_characters import without_hidden
 from backend.keyword_engine import extract_keywords_from_text, calculate_match, analyze_ats_formatting, calculate_recruiter_tips_score, analyze_requirements, locate_job_terms, keyword_display_map, explain_match
 from backend.ai_analyzer import get_ai_suggestions, generate_cover_letter, enhance_bullet_point, generate_resume_summary, generate_clinic_rewrite, BILLED, FROM_CACHE
 from backend.report_generator import generate_pdf_report
 from backend.score_format import whole_percent
+from backend.word_count import count_words
 from backend import report_signing
 from backend.cv_builder import polish_cv_sections, extract_and_polish
 from backend.role_content import ROLE_CONTENT
@@ -389,6 +391,19 @@ def _too_long(text, limit):
     return len(text) - text.count('\r\n') > limit
 
 
+def _visible(text, limit):
+    """Text a visitor sent, without the characters nobody can see. Text over
+    its limit is about to be refused, so it is left as it came."""
+    text = text.strip()
+    return text if _too_long(text, limit) else without_hidden(text).strip()
+
+
+def _visible_cv(text):
+    """The same for the text of a CV that has been read. This runs here, not in
+    the process that reads an upload, which has no memory to spare."""
+    return clean_text(_visible(text, MAX_RESUME_CHARS))
+
+
 def allowed_file(filename):
     return '.' in filename and filename.rsplit('.', 1)[1].lower() in ALLOWED_EXTENSIONS
 
@@ -722,11 +737,11 @@ def scan_resume():
     """
     try:
         # 1. Get the job description
-        job_description = request.form.get('job_description', '').strip()
+        job_description = _visible(request.form.get('job_description', ''), MAX_JOB_DESCRIPTION_CHARS)
         if not job_description:
             return jsonify({"error": "Please provide a job description."}), 400
 
-        if len(job_description.split()) < 10:
+        if count_words(job_description) < 10:
             return jsonify({"error": "The job description seems too short. Please paste the full job description."}), 400
 
         if _too_long(job_description, MAX_JOB_DESCRIPTION_CHARS):
@@ -752,7 +767,7 @@ def scan_resume():
         if parse_result["error"]:
             return jsonify({"error": parse_result["error"]}), parse_result.get("status", 400)
 
-        extracted_resume_text = parse_result["text"]
+        extracted_resume_text = _visible_cv(parse_result["text"])
 
         # A file passes the 5MB and page limits but can still hold far more
         # text than a CV (for example 50 dense pages), so check what came out.
@@ -827,7 +842,7 @@ def scan_resume():
             "ats_formatting": ats_check,
             "recruiter_tips": recruiter_tips,
             "ai_suggestions": ai_suggestions,
-            "resume_word_count": parse_result["word_count"],
+            "resume_word_count": count_words(extracted_resume_text),
             "resume_text": extracted_resume_text,
         }
         # Lets /api/email-report and /api/download-report prove this result
@@ -877,12 +892,12 @@ def generate_cover_letter_endpoint():
             return jsonify({"error": "We couldn't read that request. Please reload the page and try again."}), 400
 
         resume_text = (data.get('resume_text') or '').strip()
-        job_description = (data.get('job_description') or '').strip()
+        job_description = _visible(data.get('job_description') or '', MAX_JOB_DESCRIPTION_CHARS)
 
         if not resume_text or len(resume_text) < 50:
             return jsonify({"error": "Please provide your resume text (at least 50 characters)."}), 400
 
-        if not job_description or len(job_description.split()) < 10:
+        if not job_description or count_words(job_description) < 10:
             return jsonify({"error": "Please provide a full job description."}), 400
 
         # Same limits as /api/scan. Checked before the bundle credit and the
@@ -977,12 +992,12 @@ def generate_summary_endpoint():
             return jsonify({"error": "Invalid request."}), 400
 
         resume_text = (data.get('resume_text') or '').strip()
-        job_description = (data.get('job_description') or '').strip()
+        job_description = _visible(data.get('job_description') or '', MAX_JOB_DESCRIPTION_CHARS)
 
         if not resume_text or len(resume_text) < 50:
             return jsonify({"error": "Please provide resume text (at least 50 characters)."}), 400
 
-        if not job_description or len(job_description.split()) < 10:
+        if not job_description or count_words(job_description) < 10:
             return jsonify({"error": "Please provide a job description."}), 400
 
         # In-handler daily cap, keyed on the real visitor (_client_ip).
@@ -1769,11 +1784,11 @@ def build_generate_from_upload():
         JSON with polished CV data and a token for payment/download.
     """
     try:
-        job_description = request.form.get('job_description', '').strip()
+        job_description = _visible(request.form.get('job_description', ''), MAX_JOB_DESCRIPTION_CHARS)
         if not job_description:
             return jsonify({"error": "Please provide a target job description."}), 400
 
-        if len(job_description.split()) < 10:
+        if count_words(job_description) < 10:
             return jsonify({"error": "The job description seems too short. Please paste the full job posting."}), 400
 
         resume_file = request.files.get('resume_file')
@@ -3727,8 +3742,8 @@ def clinic_scan():
     if not device:
         return _clinic_json({"error": CLINIC_REENTER_MESSAGE, "reenter": True}, 401)
     try:
-        job_description = request.form.get('job_description', '').strip()
-        if not job_description or len(job_description.split()) < 10:
+        job_description = _visible(request.form.get('job_description', ''), MAX_JOB_DESCRIPTION_CHARS)
+        if not job_description or count_words(job_description) < 10:
             return _clinic_json({"error": "Please paste the full job advert."}, 400)
         if _too_long(job_description, MAX_JOB_DESCRIPTION_CHARS):
             return _clinic_json({"error": f"The job advert is too long (up to {MAX_JOB_DESCRIPTION_CHARS:,} characters)."}, 400)
@@ -3757,7 +3772,12 @@ def clinic_scan():
         # Contact details are removed before anything else sees the text, but
         # the formatting check (local, rule-based) reads the original, so it
         # doesn't tell people to add details they had.
+        # Once on the text as it came, then again: joining a broken word can
+        # hide a number from the removal, or show it one.
         cv_text = clinic.remove_identifiers(parse_result["text"])
+        visible = _visible_cv(cv_text)
+        if visible != cv_text:
+            cv_text = clinic.remove_identifiers(visible)
         if _too_long(cv_text, MAX_RESUME_CHARS):
             return _clinic_json({"error": "That file holds more text than a CV usually does. Please paste just your CV.",
                                  "bad_file": bool(resume_file)}, 400)
@@ -3770,7 +3790,7 @@ def clinic_scan():
         job_keywords = extract_keywords_from_text(job_description, strict=True)
         match_results = calculate_match(resume_keywords, job_keywords)
         match_results['priority_recommendations'] = analyze_requirements(cv_text, job_description, match_results)
-        ats_check = analyze_ats_formatting(parse_result["text"])
+        ats_check = analyze_ats_formatting(_visible_cv(parse_result["text"]))
         recruiter_tips = calculate_recruiter_tips_score(cv_text, job_description)
         bridges = find_bridges(cv_text, match_results, match_results['priority_recommendations'])
         ranked_fixes = rank_fixes(match_results['priority_recommendations'], resume_keywords, job_keywords,
@@ -3822,10 +3842,10 @@ def clinic_rewrite():
     try:
         data = request.get_json(silent=True) or {}
         resume_text = clinic.remove_identifiers(str(data.get('resume_text') or '').strip())
-        job_description = str(data.get('job_description') or '').strip()
+        job_description = _visible(str(data.get('job_description') or ''), MAX_JOB_DESCRIPTION_CHARS)
         if len(resume_text) < 50 or _too_long(resume_text, MAX_RESUME_CHARS):
             return _clinic_json({"error": "Please check your CV first."}, 400)
-        if len(job_description.split()) < 10 or _too_long(job_description, MAX_JOB_DESCRIPTION_CHARS):
+        if count_words(job_description) < 10 or _too_long(job_description, MAX_JOB_DESCRIPTION_CHARS):
             return _clinic_json({"error": "Please paste the full job advert."}, 400)
         role = clinic.ROLES.get(str(data.get('role') or ''))
 
