@@ -5,7 +5,9 @@ was a skill split over two lines.
 Every CV and job ad here is made up.
 """
 import random
+import textwrap
 import unittest
+from unittest import mock
 
 from backend import keyword_engine as engine
 
@@ -177,6 +179,21 @@ class SkillsNextToOtherScripts(unittest.TestCase):
             with self.subTest(jd=jd):
                 self.assertEqual(engine.extract_keywords_from_text(jd, strict=True)['technical_skills'], held)
 
+    def test_or_equivalent_makes_a_choice(self):
+        for jd in ('要求：CIMA、ACCA或同等资格，熟悉Excel和SQL', '必須：CIMA、ACCAまたは同等の資格、ExcelとSQL', 'CIMA, ACCA 또는 동등한 자격, Excel, SQL'):
+            with self.subTest(jd=jd):
+                self.assertEqual(score('CIMA, Excel, SQL', jd)['overall_score'], 100)
+
+    def test_full_width_headings_set_the_priority(self):
+        for heads in (('Desirable：', 'Essential：'), ('Desirable:', 'Essential:')):
+            jd = '{}\nDocker\n{}\nPython, SQL and Excel'.format(*heads)
+            found = {item['keyword']: item['priority'] for item in engine.analyze_requirements('Java', jd, score('Java', jd))}
+            self.assertEqual(found, {'docker': 'preferred', 'python': 'required', 'sql': 'required', 'excel': 'required'})
+        for colon in ':：':
+            jd = f'Requirements{colon}\nPython\nHelpful but not essential{colon}\nDocker'
+            found = {item['keyword']: item['priority'] for item in engine.analyze_requirements('Java', jd, score('Java', jd))}
+            self.assertEqual(found, {'python': 'required', 'docker': 'preferred'})
+
     def test_an_english_waiver_still_drops_the_skill(self):
         jd = '要求：Python和SQL。\nJava is not required.'
         self.assertEqual(engine.extract_keywords_from_text(jd, strict=True)['technical_skills'], {'python', 'sql'})
@@ -280,13 +297,53 @@ class SkillsSplitOverTwoLines(unittest.TestCase):
     def test_a_denied_skill_stays_denied(self):
         self.assertNotIn('machine learning', self.found('No experience with machine\nlearning.'))
 
-    def test_a_no_reaches_over_a_wrap_only_as_far_as_on_one_line(self):
-        # A known limit: "no" also takes the rest of its list, wrapped or not.
-        for text, held in (('No formal project\nmanagement, Python, SQL\nJava', {'java'}),
-                           ('No formal project\nmanagement.\nPython, SQL', {'python', 'sql'})):
-            with self.subTest(text=text):
-                self.assertEqual(engine.extract_keywords_from_text(text)['technical_skills'], held)
-                self.assertEqual(engine.extract_keywords_from_text(text.replace('\n', ' ', 1))['technical_skills'], held)
+    def test_a_denial_does_not_reach_over_a_wrap(self):
+        # "No formal project management" is denied; the rest of that line is not, as when nothing wraps.
+        self.assertEqual(self.found('No formal project\nmanagement, Python, SQL'), {'python', 'sql'})
+        self.assertEqual(self.found('No experience with power\nBI, Python'), {'python'})
+
+    def test_a_skill_still_in_progress_does_not_take_the_line_before(self):
+        jd = 'Requirements: Python, SQL, Excel, Tableau and stakeholder management.'
+        for cv in ('Skilled in Python, SQL, Excel, Tableau and stakeholder management, with a computer\nscience degree expected June 2027.',
+                   'Skilled in Python, SQL, Excel, Tableau, stakeholder management and project\nmanagement (APM qualification in progress)'):
+            with self.subTest(cv=cv):
+                self.assertEqual(score(cv, jd)['overall_score'], 100)
+                self.assertFalse({'computer science', 'project management'} & self.found(cv))
+
+    def test_an_ad_line_keeps_its_own_section(self):
+        for jd in ('Analyst\nHalden is a leading consultancy in cloud\ncomputing. You will use Python and SQL daily.\nRequirements\nDocker',
+                   'Analyst\nDocker\nTo apply, send a CV that shows project\nmanagement, SQL and Python.'):
+            with self.subTest(jd=jd):
+                result = score('Docker', jd)
+                self.assertEqual(terms(result, 'missing_keywords'), {'python', 'sql'})
+                self.assertEqual({item['keyword'] for item in engine.analyze_requirements('Docker', jd, result)}, {'python', 'sql'})
+                self.assertEqual({part['keyword'] for part in engine.locate_job_terms(jd, result) if 'keyword' in part}, {'python', 'sql', 'docker'})
+
+    CVS = ('Skilled in Python, SQL, Excel, Tableau and stakeholder management, with a computer science degree expected June 2027.',
+           'Led customer service with Microsoft Office and Power BI, stakeholder management and project management (APM qualification in progress).',
+           'Have not yet used Terraform, machine learning or data analysis tools; built REST APIs in Java with unit testing and Docker.',
+           'No formal project management, Python, SQL. Learning machine learning. AWS Certified Solutions Architect expected March 2027, Excel and account management.',
+           '熟练使用Python和SQL machine learning 项目。负责project management，BSc Computer Science in progress，用Tableau。')
+    ADS = ('Data Engineer\nHalden is a leading consultancy in cloud computing. You will use Python and SQL daily with machine learning.\n'
+           'Requirements\nDocker, Excel, project management and stakeholder management. Jenkins is not required but power BI is.\n'
+           'Desirable\nCustomer service and Google Cloud.\nTo apply, send a CV that shows project management, SQL and Python.',
+           'Accountant. We need management accounts, financial reporting and Sage 50. Apply by email with project management and SQL examples. '
+           'Machine learning is not required. Penetration testing with unit testing experience.')
+
+    def test_joining_lines_never_loses_a_skill_at_any_width(self):
+        for strict, texts in ((False, self.CVS), (True, self.ADS)):
+            for text in texts:
+                for width in range(25, 111):
+                    wrapped = '\n'.join(textwrap.fill(line, width, break_on_hyphens=False) for line in text.split('\n'))
+                    joined = engine.extract_keywords_from_text(wrapped, strict=strict)
+                    with mock.patch.object(engine, '_wrapped_breaks', return_value=[]):
+                        apart = engine.extract_keywords_from_text(wrapped, strict=strict)
+                    for category in SKILLS:
+                        with self.subTest(text=text[:30], width=width, category=category):
+                            lost = apart[category] - joined[category]
+                            # An ad's "testing" is rightly covered once "penetration testing" is joined.
+                            lost = {term for term in lost if not (strict and any(f' {term}' in longer for longer in joined[category]))}
+                            self.assertEqual(lost, set())
 
     def test_the_job_ad_is_read_the_same_way(self):
         jd = 'We need machine\r\nlearning, SQL, Python and deep \r\nlearning.'
@@ -309,8 +366,7 @@ class AlwaysTrue(unittest.TestCase):
         for _ in range(250):
             cv, jd = (''.join(rng.choice(self.PIECES) + rng.choice((' ', '')) for _ in range(25)) for _ in range(2))
             with self.subTest(cv=cv, jd=jd):
-                shown, reading, _ = engine._as_read(jd)
-                self.assertEqual(len(shown), len(reading))
+                self.assertEqual(len(engine._fold_scripts(jd)), len(jd))
                 result = score(cv, jd)
                 view = engine.locate_job_terms(jd, result)
                 self.assertEqual(''.join(part['text'] for part in view), jd)

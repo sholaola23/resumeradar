@@ -850,9 +850,9 @@ def _job_section_kinds(text):
     return sections
 
 
-def _section_of(span, sections):
+def _section_of(position, sections):
     for start, end, kind in sections:
-        if start <= span[0] < end:
+        if start <= position < end:
             return kind
     return "role"
 
@@ -1019,18 +1019,29 @@ def _close_breaks(text, breaks):
     return "".join(parts) + text[cursor:]
 
 
-def _as_read(text):
-    """(shown, reading, breaks): `text` with wrapped phrases closed up.
+def _kept_reading(folded, breaks, keep):
+    """`keep(folded)` with the wrapped phrases closed up.
 
-    `reading` is what the patterns match and `shown` the same text in the
-    person's own characters; positions in the two line up. `breaks` are the
-    line breaks that became one space, for _original_position.
+    `keep` blanks what does not count, such as a denied skill, in text of the
+    same length. It works line by line, so it must see the lines as written:
+    with the break closed, "computer" / "science expected 2027" would also
+    blank the line before. A phrase that `keep` drops when it is read on one
+    line ("no machine" / "learning") stays two lines, and so does not count.
     """
-    reading = _fold_scripts(text)
-    breaks = _wrapped_breaks(reading)
+    kept = keep(folded)
     if not breaks:
-        return text, reading, breaks
-    return _close_breaks(text, breaks), _close_breaks(reading, breaks), breaks
+        return kept
+    on_one_line = keep(_close_breaks(folded, breaks))
+    parts, cursor, shift = [], 0, 0
+    for start, end in breaks:
+        if end >= len(kept):
+            break
+        after = start - shift + 1  # where the next line starts once closed
+        counts = not on_one_line[after - 2:after - 1].isspace() and not on_one_line[after:after + 1].isspace()
+        parts += [kept[cursor:start], " " if counts else "\n"]
+        cursor = end
+        shift += end - start - 1
+    return "".join(parts) + kept[cursor:]
 
 
 def _original_position(position, breaks):
@@ -1180,19 +1191,18 @@ def _extract(text, *, strict=False):
     returns. evidence maps (category, term) to {"how", "text"}: the first
     wording that counted, preferring the term's own words.
     """
-    text = _as_read(text)[1]
+    folded = _fold_scripts(text)
+    breaks = _wrapped_breaks(folded)
     if strict:
-        # Headings such as "Helpful but not essential" are read as written.
-        as_written = _strip_jd_boilerplate(text)
-        text = _job_requirement_text(text)
-    original = text  # case kept for case-sensitive terms
-    lower = _lower_in_step(text)
-    if not strict:
-        lower = _positive_evidence(lower)
+        original = _kept_reading(folded, breaks, _job_requirement_text)
+        lower = _lower_in_step(original)
+    else:
+        original = _close_breaks(folded, breaks)  # case kept for case-sensitive terms
+        lower = _kept_reading(_lower_in_step(folded), breaks, _positive_evidence)
         if len(original) == len(lower):
             # Blank the same denied stretches in the cased copy, so "no
             # experience with Sage 50" does not count for case-sensitive terms.
-            original = "".join(" " if low == " " and not orig.isspace() else orig
+            original = "".join(low if low in " \n" and low != orig else orig
                                for orig, low in zip(original, lower))
 
     found = {
@@ -1219,10 +1229,12 @@ def _extract(text, *, strict=False):
             found[key[0]].discard(key[1])
             evidence.pop(key, None)
             all_spans.pop(key, None)
-        sections = _job_section_kinds(as_written)
+        # Sections go by whole lines, so they are worked out from the ad's own
+        # lines. Headings such as "Helpful but not essential" are read as written.
+        sections = _job_section_kinds(_strip_jd_boilerplate(folded))
         found["desirable"] = set()
         for key, spans in all_spans.items():
-            kinds = {_section_of(span, sections) for span in spans}
+            kinds = {_section_of(_original_position(span[0], breaks), sections) for span in spans}
             if kinds == {"company"}:
                 found[key[0]].discard(key[1])
                 evidence.pop(key, None)
@@ -1233,7 +1245,8 @@ def _extract(text, *, strict=False):
         if _education_in_text(edu, lower, strict=strict):
             found["education"].add(edu)
             if strict:
-                kinds = {_section_of(span, sections) for span in _job_education_spans(edu, lower)}
+                kinds = {_section_of(_original_position(span[0], breaks), sections)
+                         for span in _job_education_spans(edu, lower)}
                 if kinds == {"company"}:
                     found["education"].discard(edu)
                 elif kinds and "role" not in kinds:
@@ -1411,7 +1424,8 @@ _CERT_JOIN = re.compile(r"(?:\s*(?:[-–]\s*)?(?:\w{1,3}|associate|professional|
                         r"\s*(?:\)\s*)?(?:,\s*(?:or\s+)?|or\s+|/\s*)", re.IGNORECASE)
 # "AWS Certified Solutions Architect", "Certified Kubernetes Administrator (CKA)": one certification.
 _CERT_SAME = re.compile(r"\s*(?:[-–]\s*)?(?:(?:administrator|associate|professional|developer)\s*)?(?:\(\s*)?", re.IGNORECASE)
-_CERT_OR_AFTER = re.compile(r"(?:\s+\w{1,3})?\s*(?:,\s*)?(?:or|/)\s*\w", re.IGNORECASE)
+# "ACCA或同等资格" ("or equivalent") reads as "ACCA/,,,,,".
+_CERT_OR_AFTER = re.compile(r"(?:\s+\w{1,3})?\s*(?:,\s*)?(?:(?:or|/)\s*\w|/\s*,)", re.IGNORECASE)
 
 
 def _certification_alternatives(text, spans):
@@ -1852,34 +1866,40 @@ def analyze_requirements(resume_text, job_description, match_results):
     # "e.g.", "i.e." and "B.S." do not end a sentence (see _JD_SENTENCE_SPLIT).
     # Terms come from the copy with "not required" blanked; the quote shown
     # with the advice comes from the ad as written (positions line up).
-    shown, folded, _ = _as_read(job_description)
-    reading = _job_requirement_text(folded)
+    folded = _fold_scripts(job_description)
+    breaks = _wrapped_breaks(folded)
+    shown, as_written = _close_breaks(job_description, breaks), _close_breaks(folded, breaks)
+    reading = _kept_reading(folded, breaks, _job_requirement_text)
+    lines_kept = _job_requirement_text(folded)
     evidence = []
     section_priority = "unspecified"
-    for start, end in _sentence_bounds(folded[:len(reading)]):
+    for start, end in _sentence_bounds(as_written[:len(reading)]):
         sentence = reading[start:end].strip()
         if not sentence:
             continue
         quote = shown[start:end].strip()
+        heading_kind = _heading_kind(as_written[start:end].strip())
         required = bool(re.search(r'\b(?:required|requirements|must|essential|mandatory)\b', sentence, re.I))
         preferred = bool(re.search(r'\b(?:preferred|desirable|bonus|nice[- ]to[- ]have|optional)\b', sentence, re.I))
         priority = "preferred" if preferred else "required" if required else section_priority
         heading = sentence.strip(' :#-*').lower()
-        if _heading_kind(quote) == "desirable":
+        if heading_kind == "desirable":
             # The same desirable headings the score reads ("Helpful but not essential").
             section_priority = 'preferred'
         elif re.fullmatch(r'(?:key |minimum |essential |required |preferred )?(?:requirements|qualifications|skills)|nice[- ]to[- ]have|desirable|bonus|optional', heading):
             section_priority = priority if required or preferred else 'required'
         elif heading in ('responsibilities', 'about the role', 'about us', 'benefits', 'what you will do'):
             section_priority = 'unspecified'
-        elif _heading_kind(quote) == "role":
+        elif heading_kind == "role":
             # Any other heading the score reads as the job ends a desirable
             # section: "Essential", "Who you are", "Person specification"
             # set out what the job needs; "The role" sets out the work.
             section_priority = 'unspecified' if _DUTIES_HEADING.fullmatch(heading) else 'required'
-        elif _heading_kind(quote) == "company":
+        elif heading_kind == "company":
             section_priority = 'unspecified'
-        terms = extract_keywords_from_text(sentence, strict=True)
+        # With its own line breaks, so it is read exactly as the score reads it.
+        terms = extract_keywords_from_text(
+            lines_kept[_original_position(start, breaks):_original_position(end, breaks)], strict=True)
         alternatives = set()
         one_of = {}  # term -> the other options in an unmet "A, B or C" list
         # A list such as Jenkins, GitHub Actions or CircleCI is one choice.
@@ -1971,8 +1991,9 @@ def explain_match(resume_text, job_description, match_results):
     _, cv_evidence = _extract(resume_text)
     _, job_evidence = _extract(job_description, strict=True)
     resume_education = _expand_education(extract_keywords_from_text(resume_text)["education"])
-    resume_reading = _as_read(resume_text)[1]
-    reading = _job_requirement_text(_as_read(job_description)[1])
+    resume_folded, job_folded = _fold_scripts(resume_text), _fold_scripts(job_description)
+    resume_reading = _close_breaks(resume_folded, _wrapped_breaks(resume_folded))
+    reading = _kept_reading(job_folded, _wrapped_breaks(job_folded), _job_requirement_text)
     explained = {}
     for status, key in (("matched", "matched_keywords"), ("missing", "missing_keywords")):
         for category, terms in match_results.get(key, {}).items():
@@ -2021,8 +2042,9 @@ def locate_job_terms(job_description, match_results):
                 for keyword in keywords:
                     status[(category, keyword)] = label
 
-    _, reading, breaks = _as_read(job_description)
-    scanned = _job_requirement_text(reading)
+    folded = _fold_scripts(job_description)
+    breaks = _wrapped_breaks(folded)
+    scanned = _kept_reading(folded, breaks, _job_requirement_text)
     spans = []
     for (category, keyword), label in status.items():
         if category == "education":
