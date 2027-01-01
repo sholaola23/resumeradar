@@ -2077,7 +2077,7 @@ def check_bullet_quantification(resume_text):
     verb_pattern = re.compile(r"(?:" + "|".join(sorted(ACTION_VERBS)) + r")\b", re.IGNORECASE)
     # These start job titles too: "Managed Care Nurse, Example Ltd", "Supported living worker".
     # A title has no lower-case words before its first comma, dash or bar.
-    job_title = re.compile(r"(?i:supported\s+(?:living|housing|accommodation)|managed\s+services?)\b|"
+    job_title = re.compile(r"(?i:supported\s+(?:living|housing|accommodation)|managed\s+services?)\b(?!-)|"
                            r"(?i:managed|supported)(?:\s+(?:and|of|the|for|to|in|&|[^a-z\s,|\u2013\u2014-][^\s,|\u2013\u2014]*))+"
                            r"(?:\s*[,|\u2013\u2014]|\s+-|\s*$)")
     previous = ""
