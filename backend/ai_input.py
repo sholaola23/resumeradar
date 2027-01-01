@@ -2,7 +2,9 @@
 
 Prompts have length limits, so that each call has a known cost. When a limit
 leaves something out, the result has to say so: PromptText shortens each piece
-of text and collects the sentences to show.
+of text and collects the sentences to show. It also has to say so to Claude, or
+the advice calls things missing that it was never sent: put cut_short() in the
+prompt, after the text.
 
 tests/test_ai_input.py fails if text is shortened for a prompt anywhere else,
 and checks that every function that calls Claude says what it left out.
@@ -56,6 +58,19 @@ class PromptText:
 
     def job(self, text, max_chars):
         return self._start_of("The job description", text, max_chars)
+
+    def cut_short(self):
+        """What to tell Claude about text it was not sent: a line for each
+        piece, or "" when it was sent everything."""
+        lines = []
+        if "Your CV" in self.left_out:
+            lines.append("CV CUT SHORT: The CV carries on after the text above and you have not been sent the rest. "
+                         "Never say or suggest that a skill, tool, qualification, job or section is missing, not "
+                         "mentioned or not known because you did not see it.")
+        if "The job description" in self.left_out:
+            lines.append("JOB DESCRIPTION CUT SHORT: The job description carries on after the text above. "
+                         "Never say that it does not ask for or mention something.")
+        return "".join(f"\n{line}" for line in lines)
 
     def cv_without_middle(self, text, sent):
         """sent: the text already shortened by leaving out its middle."""

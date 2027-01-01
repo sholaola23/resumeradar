@@ -456,6 +456,22 @@ document.addEventListener('DOMContentLoaded', () => {
         hideError();
     }
 
+    // Browsers can't send a file that was edited, moved or deleted after it was
+    // chosen. Chromium fails the request as if there were no connection, and
+    // Firefox sends a broken one. Reading the whole file first finds out, and
+    // the copy it read is what gets sent.
+    function readCV(file, signal) {
+        return new Promise((resolve, reject) => {
+            const reader = new FileReader();
+            reader.onload = () => resolve(new Blob([reader.result], { type: file.type }));
+            // Offline, a file kept in the cloud can't be read either, so that is a connection problem.
+            reader.onerror = () => reject(new Error(navigator.onLine === false ? 'offline' : 'file unreadable'));
+            reader.onabort = () => reject(new DOMException('Too slow', 'AbortError'));
+            signal.addEventListener('abort', () => reader.abort());
+            reader.readAsArrayBuffer(file);
+        });
+    }
+
     // ============================================================
     // FORM SUBMISSION
     // ============================================================
@@ -506,13 +522,15 @@ document.addEventListener('DOMContentLoaded', () => {
             // The example is not someone's CV, so it stays out of the public scan count.
             if (isExample) formData.append('example', '1');
 
-            formData.append(cvField, cv);
+            const sentFile = cvField === 'resume_file' ? cv : null;
+            if (!sentFile) formData.append(cvField, cv);
 
             const controller = new AbortController();
             const timeoutId = setTimeout(() => controller.abort(), 60000);
 
             let response;
             try {
+                if (sentFile) formData.append('resume_file', await readCV(sentFile, controller.signal), sentFile.name);
                 response = await fetch('/api/scan', {
                     method: 'POST',
                     body: formData,
@@ -524,6 +542,14 @@ document.addEventListener('DOMContentLoaded', () => {
                     trackEvent('scan_failed');
                     setLoading(false); // bring the form back first, so the error is not pushed off screen
                     showError('The scan is taking longer than usual. Please try again in a moment. Your text is still here.');
+                    return;
+                }
+                if (err.message === 'file unreadable') {
+                    trackEvent('scan_failed');
+                    // The same file can't work a second time.
+                    if (resumeFile.files[0] === sentFile) removeFileBtn.click();
+                    setLoading(false);
+                    showUploadError('Your CV file could not be read. It may have been changed, moved or deleted. Please choose it again or paste your CV text.', dropZone);
                     return;
                 }
                 throw err;

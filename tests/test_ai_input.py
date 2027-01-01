@@ -125,6 +125,16 @@ class LongTextTests(Base):
             shown = ' '.join(strings(self.answer(name, READERS[name][0])))
             self.assertNotIn('is long, so', shown, name)
 
+    def test_claude_is_told_when_text_was_cut_short(self):
+        """Otherwise it calls things missing that it was never sent (#192)."""
+        off_with_the_builder = {'polish_cv_sections', 'extract_and_polish', 'enhance_bullet_point', 'generate_resume_summary'}
+        for name in set(CALLS) - off_with_the_builder:
+            self.answer(name, CALLS[name][0])
+            for line in ('CV CUT SHORT: ', 'JOB DESCRIPTION CUT SHORT: '):
+                self.assertIn(line, self.prompts[-1], name)
+            self.answer(name, READERS[name][0])
+            self.assertNotIn('CUT SHORT', self.prompts[-1], name)
+
     def test_the_note_says_how_much_was_read(self):
         text = 'Did a thing. ' * 1000
         scan, letter = ai_analyzer.get_ai_suggestions, ai_analyzer.generate_cover_letter
@@ -180,7 +190,11 @@ class LongTextTests(Base):
             self.answer(name, CALLS[name][0])
             long_prompt = self.prompts[-1]
             self.answer(name, READERS[name][0])
-            grown = len(long_prompt) - len(self.prompts[-1])
+            # Our own lines about the cut are counted apart from the visitor's text.
+            ours = [line for line in long_prompt.split('\n')
+                    if line not in self.prompts[-1].split('\n') and 'stock records' not in line]
+            self.assertLessEqual(len('\n'.join(ours)), 800, name)
+            grown = len(long_prompt) - len(self.prompts[-1]) - len(''.join(ours))
             self.assertLessEqual(grown, size, name)
             self.assertGreater(grown, size * 0.7 - 10, name)
 
