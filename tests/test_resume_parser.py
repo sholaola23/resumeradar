@@ -253,11 +253,10 @@ class PasteAndCleanTests(unittest.TestCase):
         raw = "  Jo   Bloggs\t \n\n\n\n  Python  developer  \n"
         self.assertEqual(parser.clean_text(raw), "Jo Bloggs\n\nPython developer")
 
-    def test_clean_text_cuts_only_very_long_gaps(self):
-        for lines, left in ((100, 101), (299, 300), (10_000, 300)):
+    def test_clean_text_keeps_one_blank_line_from_any_gap(self):
+        for lines in (1, 2, 100, 10_000):
             with self.subTest(lines=lines):
-                cleaned = parser.clean_text("Python" + "\n " * lines + "\nSQL")
-                self.assertEqual(cleaned, "Python" + "\n" * left + "SQL")
+                self.assertEqual(parser.clean_text("Python" + "\n " * lines + "\nSQL"), "Python\n\nSQL")
 
     def test_empty_paste(self):
         for text in ("", "   \n  ", None):

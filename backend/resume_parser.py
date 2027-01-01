@@ -397,15 +397,10 @@ def clean_text(text):
     """Clean and normalize extracted text."""
     # Replace multiple whitespace with single space (but preserve newlines)
     text = re.sub(r'[^\S\n]+', ' ', text)
-    # Replace multiple consecutive newlines with double newline
-    text = re.sub(r'\n{3,}', '\n\n', text)
     # Remove leading/trailing whitespace from each line
-    lines = [line.strip() for line in text.split('\n')]
-    text = '\n'.join(lines)
-    # Lines that held only spaces are empty now, so a long gap can still be left.
-    # Cut it to 300 line breaks: more than any reader looks across, so no result
-    # changes.
-    text = re.sub(r'\n{300,}', '\n' * 300, text)
+    text = '\n'.join(line.strip() for line in text.split('\n'))
+    # Then keep at most one blank line, counting lines that held only spaces
+    text = re.sub(r'\n{3,}', '\n\n', text)
     # Remove leading/trailing whitespace from the whole text
     text = text.strip()
     return text
