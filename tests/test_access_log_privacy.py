@@ -7,6 +7,7 @@ switches it on (its default GUNICORN_CMD_ARGS, see
 https://render.com/docs/environment-variables), sends made-up text, and reads
 everything the server wrote.
 """
+import base64
 import os
 import re
 import shlex
@@ -37,6 +38,19 @@ def app(environ, start_response):
         except KeyError as e:
             raise ValueError('second') from e
     raise ValueError(query)
+'''
+
+# An app with a slow page, and one stuck in a search that stops the whole worker,
+# as a scan with a long skill list once did.
+SLOW_APP = '''
+import re, time
+def app(environ, start_response):
+    if environ['PATH_INFO'] == '/slow':
+        time.sleep(0.5)
+    if environ['PATH_INFO'] == '/stuck':
+        re.match('(a+)+$', 'a' * 60 + 'b')
+    start_response('200 OK', [('Content-Type', 'text/plain')])
+    return [b'ok']
 '''
 
 # The real app, plus one page that fails in the same way.
@@ -114,11 +128,11 @@ def _free_port():
 class Server:
     """gunicorn, started by the Procfile's command. `log` is set on exit."""
 
-    def __init__(self, app='app:app', cmd_args=RENDER_ARGS, pythonpath=''):
+    def __init__(self, app='app:app', cmd_args=RENDER_ARGS, pythonpath='', options=()):
         self.port = _free_port()
         command = shlex.split(_start_command().replace('$PORT', str(self.port)))
         assert command[:2] == ['gunicorn', 'app:app'], command
-        self.command = [sys.executable, '-m', 'gunicorn', app] + command[2:]
+        self.command = [sys.executable, '-m', 'gunicorn', app] + command[2:] + list(options)
         # No keys and no Redis, so the app calls nothing outside this machine.
         self.env = {'PATH': os.environ.get('PATH', ''), 'PYTHONPATH': pythonpath,
                     'PYTHON_DOTENV_DISABLED': '1', 'PYTHONUNBUFFERED': '1',
@@ -189,10 +203,10 @@ class AccessLogPrivacyTest(unittest.TestCase):
             server.send(_request(f'/hash#cv={MARKER}', f'Referer: https://example.com/b#cv={MARKER}'))
         self.assertIn('200 OK', reply.splitlines()[0])
         self.assertNotIn(MARKER, server.log)
-        # Address, time, method, path, status, size, referring page, browser.
+        # Address, time, method, path, status, size, referring page, browser, time taken.
         self.assertRegex(server.log, re.compile(
             r'^127\.0\.0\.1 - - \[\d\d/\w{3}/\d{4}:\d\d:\d\d:\d\d [+-]\d{4}\] '
-            r'"GET /privacy HTTP/1\.1" 200 [1-9]\d* "https://example\.com/jobs" "log-test/1\.0"$', re.M))
+            r'"GET /privacy HTTP/1\.1" 200 [1-9]\d* "https://example\.com/jobs" "log-test/1\.0" \d+ms -$', re.M))
         self.assertRegex(server.log, r'"GET /no-such-page HTTP/1\.1" 404 ')
         self.assertRegex(server.log, r'"POST /api/scan HTTP/1\.1" 400 ')
         self.assertRegex(server.log, r'"GET /twice HTTP/1\.1" 404 \d+ "https://example\.com/a"')
@@ -228,13 +242,68 @@ class AccessLogPrivacyTest(unittest.TestCase):
             self.assertIn(f'Invalid request from ip=127.0.0.1: {name}\n', server.log)
         self.assertIn('Ignored premature client disconnection. NoMoreData', server.log)
 
-    def run_module(self, module, *targets):
+    def test_a_post_is_logged_when_it_starts_and_when_it_ends(self):
+        with Server() as server:
+            reply = server.send(_request(
+                f'/api/scan?cv={MARKER}', f'Referer: https://example.com/?cv={MARKER}',
+                'User-Agent: log-test/1.0', f'X-Note: {MARKER}',
+                'Content-Type: application/x-www-form-urlencoded', f'Content-Length: {len(MARKER) + 12}',
+                method='POST') + f'resume_text={MARKER}')
+            server.send(_request(f'/x%253Fcv={MARKER}', 'Content-Length: 0', method='POST'))
+        self.assertIn(' 400 ', reply.splitlines()[0])
+        self.assertNotIn(MARKER, server.log)
+        for path, status in (('/api/scan', 400), ('/x', 404)):
+            # Nothing but the time, the address without its query, and the number.
+            start = re.search(rf'^\[\d\d/\w{{3}}/\d{{4}}:\d\d:\d\d:\d\d [+-]\d{{4}}\] '
+                              rf'"POST {path}" started (\d+-\d+)$', server.log, re.M)
+            self.assertIsNotNone(start, server.log)
+            end = re.search(rf'"POST {path} HTTP/1\.1" {status} .* \d+ms {start[1]}$', server.log, re.M)
+            self.assertIsNotNone(end, server.log)
+            self.assertLess(start.start(), end.start())
+
+    def test_an_address_cannot_fake_a_log_line(self):
+        with Server() as server:
+            server.send(_request('/a\nfaked"line', 'Content-Length: 0', method='POST'))
+            server.send(_request('/b\x85faked', 'Content-Length: 0', method='POST'))
+        self.assertRegex(server.log, r'"POST /a%0Afaked%22line" started \d+-\d+\n')
+        self.assertIn('"POST /a%0Afaked%22line HTTP/1.1" 404 ', server.log)
+        self.assertEqual(server.log.count('"POST /b%85faked'), 2)
+        self.assertNotIn('\nfaked', server.log)
+        self.assertNotIn('\x85', server.log)
+
+    def test_a_user_name_is_not_logged(self):
+        sent = base64.b64encode(f'{MARKER}\n{MARKER}:x'.encode()).decode()
+        with Server() as server:
+            server.send(_request('/privacy', f'Authorization: Basic {sent}'))
+        self.assertIn('127.0.0.1 - - [', server.log)
+        self.assertNotIn(MARKER, server.log)
+
+    def test_another_logger_does_not_break_requests(self):
+        with Server(options=['--logger-class', 'gunicorn.glogging.Logger']) as server:
+            reply = server.send(_request('/api/scan', 'Content-Length: 0', method='POST'))
+        self.assertIn(' 400 ', reply.splitlines()[0])
+
+    def test_the_log_shows_how_long_a_request_took(self):
+        log = self.run_module(SLOW_APP, '/slow', '/quick')
+        took = {path: int(ms) for path, ms in re.findall(r'"GET (/\w+) HTTP/1\.1" 200 .* (\d+)ms -$', log, re.M)}
+        self.assertGreaterEqual(took['/slow'], 500)
+        self.assertLess(took['/quick'], 500)
+
+    def test_a_request_that_never_finishes_leaves_its_start_in_the_log(self):
+        log = self.run_module(SLOW_APP, f'/stuck?cv={MARKER}', method='POST', options=['--timeout', '2'])
+        worker = re.search(r'"POST /stuck" started (\d+)-\d+$', log, re.M)
+        self.assertIsNotNone(worker, log)
+        self.assertNotIn('"POST /stuck HTTP/1.1"', log)
+        # gunicorn names the same worker when it stops it.
+        self.assertIn(f'WORKER TIMEOUT (pid:{worker[1]})', log)
+
+    def run_module(self, module, *targets, method='GET', options=()):
         with tempfile.TemporaryDirectory() as folder:
             with open(os.path.join(folder, 'crashing.py'), 'w', encoding='utf-8') as fh:
                 fh.write(module)
-            with Server(app='crashing:app', pythonpath=folder) as server:
+            with Server(app='crashing:app', pythonpath=folder, options=options) as server:
                 for target in targets:
-                    server.send(_request(target))
+                    server.send(_request(target, method=method))
         self.assertNotIn(MARKER, server.log)
         return server.log
 
