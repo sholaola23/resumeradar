@@ -1009,13 +1009,19 @@ def _extract(text, *, strict=False):
         text = _job_requirement_text(text)
     original = text  # case kept for case-sensitive terms
     lower = _lower_in_step(text)
+    qualifications = (lower, original)  # cards, certificates and degrees are denied in their own words
     if not strict:
-        lower = _positive_evidence(lower)
-        if len(original) == len(lower):
-            # Blank the same denied stretches in the cased copy, so "no
-            # experience with Sage 50" does not count for case-sensitive terms.
-            original = "".join(" " if low == " " and not orig.isspace() else orig
-                               for orig, low in zip(original, lower))
+        readings = []
+        held = _qualification_evidence(lower)
+        for reading in (_with_certificate_names(_positive_evidence(lower), held, lower), held):
+            cased = original
+            if len(original) == len(reading):
+                # Blank the same denied stretches in the cased copy, so "no
+                # experience with Sage 50" does not count for case-sensitive terms.
+                cased = "".join(" " if low == " " and not orig.isspace() else orig
+                                for orig, low in zip(original, reading))
+            readings.append((reading, cased))
+        (lower, original), qualifications = readings
 
     found = {
         "technical_skills": set(),
@@ -1026,14 +1032,15 @@ def _extract(text, *, strict=False):
     }
     evidence, all_spans = {}, {}
     for category, vocabulary in _VOCABULARY:
+        read, cased = qualifications if category == "certifications" else (lower, original)
         for term in vocabulary:
-            spans = _term_spans(term, category, lower, original, strict=strict)
+            spans = _term_spans(term, category, read, cased, strict=strict)
             if spans:
                 found[category].add(term)
                 all_spans[(category, term)] = spans
                 start, end, how, wording = min(spans, key=lambda span: (span[2] != "same words", span[0]))
-                if len(original) == len(lower):
-                    wording = original[start:end]  # as the person wrote it
+                if len(cased) == len(read):
+                    wording = cased[start:end]  # as the person wrote it
                 evidence[(category, term)] = {"how": how, "text": wording.strip()}
 
     if strict:
@@ -1052,7 +1059,7 @@ def _extract(text, *, strict=False):
                 found["desirable"].add(key[1])
 
     for edu in EDUCATION_KEYWORDS:
-        if _education_in_text(edu, lower, strict=strict):
+        if _education_in_text(edu, qualifications[0], strict=strict):
             found["education"].add(edu)
             if strict:
                 kinds = {_section_of(span, sections) for span in _job_education_spans(edu, lower)}
@@ -1592,98 +1599,83 @@ NOT_HELD = (
     r"(?:(?:the|my|an?)\s+)?(?:exams?|assessments?|proficiency|competen\w+|fluency)\b)))"
     r"|\s*:\s*(?:limited|minimal)\b(?!" + _GAP + r"(?:(?:(?!practi|training|commercial|hands|use)\w+" + _GAP + r")?" + _KEPT_LOW + r"|" + _KIND + r"{0,3}" + _HELD +
     r"\b(?!" + _GAP + r"in\b)" + _OF_SOMETHING_ELSE + r"))))")
-# A card or qualification can also be denied by its own name ("CSCS gold card:
-# none") or as a qualification ("PRINCE2 – not yet certified"). "AWS – no
-# certification" says nothing about AWS as a skill, so these apply to
-# qualifications only. Someone "working towards" the next stage holds this one:
-# "PRINCE2 Foundation – working towards Practitioner".
-_QUALIFICATION = r"(?:cards?|certificat(?:es?|ions?)|qualifications?|licen[cs]es?)"
-_NO_QUALIFICATION = (r"no\s+(?:(?:formal|current|valid|such|official|relevant)\s+)?" +
-                     _QUALIFICATION + r"\b(?:" + _SO_FAR + r"|" + _GAP + r"(?:in|for)" + _GAP + _THE_SAME + r")")
-_NO_STAGE = r"(?:" + _MARK + r"|" + _GAP + r")no\s+(?:foundation|practitioner|professional)\s+" + _QUALIFICATION + r"\b" + _SO_FAR
-_WHEN = (r"(?:\d|early|mid|late|spring|summer|autumn|winter|this|next|jan|feb|mar(?:ch)?\b|apr|may\b|june?\b|july?\b|"
-         r"aug|sep|oct|nov|dec)")
-_WHOLE_GOAL = (r"(?:" + _SO_FAR + r"|" + _GAP + r"(?:it\b|this\b|(?:(?:the|my|its|full|final|an?(?=" + _GAP + r"(?:distinction|merit|first|pass)\b))" + _GAP + r"){0,2}"
-               r"(?:exams?|assessments?|certification|qualification|accreditation|membership|completion|finals|final(?=" + _SO_FAR + r")|papers?|"
-               r"distinction|(?:merit|first|pass)(?=" + _SO_FAR + r"|" + _GAP + r"(?:class\b|in" + _GAP + _WHEN + r")))\b(?!" + _GAP + r"(?:(?:in|as|of|for)\b|(?:with|by|from)" + _GAP + _NAMED + r")(?!" + _GAP + _WHEN + r"))))")
-_FIRST_STAGE = (_GAP + r"(?:(?:the|my|full)" + _GAP + r")?(?:(?:foundation|practitioner|level|chartered)\b"
-                r"|(?:\w+" + _GAP + r"){0,2}card\b)")
-# "MSc: working towards" anything but a job or another certificate.
-_TOWARDS_IT = (
-    r"\s*:\s*working\s+towards\b(?!" + _GAP + r"(?:(?:(?:my|the|an?)" + _GAP + r")?" + _NAMED +
-    r"|(?:\w+" + _GAP + r"){0,3}(?:career|promotion|role|job|position)\b))")
-# "Not yet" and one word denies a qualification ("not yet begun", "not yet issued"), unless the
-# word is about using it, working or the next stage. With more words, only what they
-# name can deny it: "not yet passed the exam" does, "not yet started my first job" doesn't.
-_ABOUT_WORK = (r"(?:use[ds]?|utilised|employed|hired|deployed|worked|practi[sc]ed|needed|required|necessary|relevant|useful|expired|lapsed|"
-               r"experienced|promoted|relocated|moved|travelled|settled|decided|upgraded|updated|published|retired|confident|proficient|comfortable|fluent|expert|advanced|senior|chartered|practitioner|"
-               r"fellow|gold|blue|black|skilled|\w+ing|\d\w*|" + _NAMED + r")\b")
-_ITS_PARTS = (r"(?:exams?|examinations?|tests?|assessments?|papers?|course|cards?|certificates?|certification|qualification|"
-              r"licen[cs]e|accreditation|membership|degree|dissertation|thesis|modules?|units?|finals|coursework|final" + _GAP + r"year)\b"
-              r"(?!" + _GAP + r"(?:in|for|with|of|as)\b(?!" + _GAP + r"(?:\d|(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)\w*\b)))")
-_A_DATE = (r"(?:(?:in|on|until|till|before|for)" + _GAP + r")?(?:(?:early|mid|late|this|next)" + _GAP + r")?(?:\d{1,4}\b|(?:january|february|"
-           r"march|april|may|june|july|august|september|october|november|december|jan|feb|mar|apr|jun|jul|aug|sept?|oct|nov|dec|"
-           r"spring|summer|autumn|winter|year|month|week|term)\b)")
-# What can follow "not yet passed", "not held" or "not yet issued" when it is the qualification that is missing.
-_NOTHING_ELSE = (r"(?:" + _SO_FAR + r"|" + _GAP + r"(?:(?:for|it|this|one|mine|in" + _GAP + r"full)" + _SO_FAR + r"|(?:by|because|due|owing|as" + _GAP + r"a" + _GAP + r"result)\b|" + _A_DATE +
-                 r"|(?:(?:for|on|onto|the|my|an?|its|all|any|of|full|final|last|remaining|first|theory|practical|written|citb|two|three|[a-z]?\d+)" + _GAP + r"){0,4}" + _ITS_PARTS + r"))")
-_NOT_YET_GOT = (r"not\s+yet(?:(?!" + _GAP + r"held\b)" + _SO_FAR + r"|" + _GAP + r"(?:(?:fully|actually|formally|officially|even|quite|been)" + _GAP + r")?(?:"
-                r"(?!" + _ABOUT_WORK + r")\w+" + _NOTHING_ELSE + r"|in" + _GAP + r"(?:hand|place)\b|started" + _GAP +
-                r"(?:studying|revising|training|revision)" + _SO_FAR + r"))")
-_NOT_A_MEMBER = (r"not\s+yet" + _GAP + r"an?" + _GAP + r"(?:(?:full|registered)" + _GAP + r")?(?:holder|card\s?holder|member)\b")
-# "PRINCE2 – no commercial experience" and "CSCS card – not yet used on site" still hold
-# them, so only words about getting the qualification count here.
-_NOT_THERE = (r"(?:(?:" + _MARK + r"|\s+)(?:" + _NOT_YET_GOT + r"|" + _NOT_A_MEMBER + r")"
-              r"|(?<!foundation)(?:" + _MARK + r"|" + _GAP + r")not\s+yet" + _GAP + r"an?" + _GAP + r"(?:qualified|certified)" + _GAP + r"practitioner\b|" + _MARK + _NONE +
-              r"|(?:" + _MARK + r"|" + _GAP + r")(?:no|zero)\s+" + _KIND + r"{0,3}(?!experience|skill)" + _HELD + r"\b(?!" + _OF_SOMETHING_ELSE + r")"
-              r"|\s*:\s*(?:limited|minimal)(?:" + _SO_FAR + r"|" + _GAP + r"(?!experience)" + _HELD + r"\b(?!" + _OF_SOMETHING_ELSE + r")))")
-# "PRINCE2, Kubernetes – none" denies the whole list, so the qualification too.
-_ALL_OF_IT = (_MARK + r"(?:" + _NONE + r"|(?:not\s+yet(?:" + _GAP + r"(?:started|held)|(?!" + _GAP + r"held\b))|working\s+towards)" + _SO_FAR + r")")
-# Certificates whose names are also everyday skills, so "no experience" does deny them.
-_SKILLS_TOO = TECHNICAL_SKILLS | {"advanced networking", "data analytics"}
-_NOT_QUALIFIED = (
-    r"(?:(?:" + _GAP + r"(?:\w+" + _GAP + r"){0,2}" + _QUALIFICATION +
-    r"|" + _GAP + r"(?:foundation|practitioner|associate|professional|v?\d\w*))?(?:" + _NOT_THERE + r"|(?:" + _MARK + r"|" + _GAP + r")(?:"
-    + _NO_QUALIFICATION + r"|not\s+(?:(?!chartered)" + _NOW_QUALIFIED + r"|(?:held|obtained|achieved|passed|completed)\b)" + _NOTHING_ELSE + r"))"
-    r"|" + _TOWARDS_IT + r"|" + _NO_STAGE + r"|" + _MARK + r"working\s+towards" + _GAP + r"(?:(?:the|my|an?)" + _GAP + r")?(?:first|green|cscs)" + _GAP + r"card\b"
-    r"|(?<!card)" + _MARK + r"working\s+towards" + _FIRST_STAGE +
-    r"|(?:" + _GAP + r"\w+){0,4}" + _MARK + r"working\s+towards" + _WHOLE_GOAL + r")")
-# "BSc Computer Science – no commercial experience" is still a degree, and so is
-# "BSc Accounting – not yet qualified", which is about the profession.
-_NOT_GRADUATED = (
-    r"(?:(?:" + _GAP + r"\w+){0,4}" + _MARK + r"(?:working\s+towards" + _WHOLE_GOAL +
-    r"|not\s+(?:started|held|obtained|achieved|passed|completed|finished|awarded|graduated|submitted)\b" + _NOTHING_ELSE +
-    r"|no\s+qualification\b" + _SO_FAR + r")"
-    # With no mark before it, "a degree but have not yet travelled" is about the person.
-    r"|(?:(?:" + _GAP + r"\w+){0,4}" + _MARK + r"|(?:" + _GAP + r"(?!(?:and|but|have|has|who|though|although|so|with|plus|while)\b|" + _NAMED + r")\w+){0,4}" + _GAP + r")"
-    r"(?!not\s+yet\s+(?:fully\s+)?" + _NOW_QUALIFIED + r")" + _NOT_YET_GOT +
-    r"|" + _MARK + _NONE + r"|" + _TOWARDS_IT + r")")
 
 
-def _blank_denied_lists(text, words, term, join, suffix):
+_TERMS = TECHNICAL_SKILLS | SOFT_SKILLS | CERTIFICATIONS | EDUCATION_KEYWORDS
+_TERM_WORDS = [re.escape(word) for word in sorted(_TERMS, key=len, reverse=True)]
+_TERM_WORDS += [alias for aliases in TERM_ALIASES.values() for alias in aliases]  # "No K8s experience"
+_TERM_WORDS += [pattern.pattern.lower() for pattern in _CASED_ALIASES.values()]  # "No ML experience"
+_TERM = r'(?<!\w)(?:' + '|'.join(_TERM_WORDS) + r')(?!\w)'
+# "AZ-104 (Azure Administrator)" names one thing twice, so a bracket also joins terms.
+# Each space can be read one way only.
+_JOIN = r'\s*(?:,\s*(?:(?:or|and)\s+)?|(?:and|or)\s+|[/(]\s*)(?!\s)'
+_EXPERIENCE = r'(?:experience|expertise|knowledge|proficiency|familiarity|exposure|skills?|certification)'
+# "no hands-on Git experience", "no commercial SwiftUI yet"
+_KINDS = r"(?:(?:hands[- ]on|commercial|professional|practical|production|direct|formal|prior|real)\s+)*"
+_ARTICLE = r"(?:(?:an?|any|the)\s+)?"
+_LEAD_IN = (r"\b(?:no|without|lack(?:s|ed|ing)?)\s+" + _KINDS + r"(?:" + _EXPERIENCE + r"\s+(?:in|with|of|\w+ing)\s+)?"
+            r"|\b(?:never|haven['’]t|hasn['’]t|have\s+not|has\s+not|do\s+not|don['’]t|doesn['’]t|did\s+not|"
+            r"didn['’]t|not\s+yet|yet\s+to)\s+(?:yet\s+)?(?:used?|worked\s+with|learned|known|know|written|"
+            r"write|done|held|hold|had|have|handled|managed|been\s+trained\s+in)\s+" + _ARTICLE +
+            r"|\b(?:did|does|do)\s+not\s+(?:include|involve|cover)\s+" + _ARTICLE +
+            r"|\bnot\s+(?:yet\s+)?(?:familiar|experienced|proficient|trained|qualified|confident)\s+(?:in|with)\s+"
+            r"|\bnot\s+(?:yet\s+)?(?:using|under)\s+"
+            # Plans and courses are not experience yet: "keen to grow into X", "Learning: X".
+            r"|\b(?:keen|eager|hoping|hope|want(?:ing)?|looking|plan(?:ning)?|beginning|starting)\s+to\s+(?:learn|grow\s+into|"
+            r"get\s+into|move\s+into|pick\s+up|gain|develop|study|train\s+in)\s+" + _ARTICLE +
+            r"|(?<!machine\s)(?<!deep\s)\b(?:currently\s+)?(?:learning|studying)(?:\s*:)?\s+"
+            r"|\b(?:working|work)\s+(?:towards|through)\s+" + _ARTICLE + r"(?:\w+\s+)?"
+            r"|\b(?:route|course|programme|training)\s+leading\s+to\s+" + _ARTICLE +
+            r"|\bbuild(?:ing)?\s+up\s+(?:my|more|some)\s+"
+            # A career change names where the person is heading, not what they have done.
+            r"|\b(?:moving|move|transition(?:ing)?|switching|retraining)\s+(?:into|to|as)\s+" + _ARTICLE +
+            r"|\b(?:will\s+|plan\s+to\s+)?apply(?:ing)?\s+for\s+(?:(?:my|a|an|the)\s+)?"
+            r"|\bwould\s+welcome\s+" + _ARTICLE + r"(?:funded\s+)?"
+            r"|\b(?:booked|enrolled|registered)\s+(?:on|onto|for)\s+" + _ARTICLE + r"(?:\w+\s+)?")
+_DENIED_BEFORE = re.compile(r'(?:' + _LEAD_IN + r')(?!\s)' + _TERM + r'(?:' + _JOIN + _TERM + r')*(?:\s+' + _EXPERIENCE + r')?', re.I)
+# "I have not yet held a site role or managed trades": everything up to
+# the end of that clause is something the person has not done.
+_NOT_DONE = (r"\b(?:have\s+not|haven['’]t|has\s+not|hasn['’]t|(?:do|does)\s+not\s+yet|(?:don|doesn)['’]t\s+yet|"
+             r"not\s+yet|did\s+not|didn['’]t)\b[^.;\n]*?(?=[.;\n]|,\s*but\b|$)")
+# What follows a denied card, certificate or degree: "PRINCE2: none", "MSc not yet".
+_QUALIFICATION_DENIED = (r"(?:\s*(?:[:—-]\s*)?(?:no\s+" + _EXPERIENCE + r"|not\s+(?:known|used|learned)|not\s+yet)\b"
+                         r"|\s*:\s*(?:none|limited|minimal|working\s+towards)\b)")
+
+
+def _blank(match):
+    """Spaces of the same length, so positions still line up with the CV."""
+    return ' ' * len(match.group(0))
+
+
+@functools.lru_cache(maxsize=None)
+def _terms_starting(char):
+    """The patterns in _TERM that can start with `char`, in the order they are tried."""
+    names = {re.escape(word): word for word in _TERMS}
+    return [(word, _whole_word(word)) for word in _TERM_WORDS
+            if word not in names or not char.isascii() or names[word][0] == char.lower()]
+
+
+def _blank_denied_lists(text, suffix):
     """Blank each list of terms that ends in a denial ("Excel, SQL: none").
 
-    `words` are the patterns that make up `term`, in the order they are tried.
     Works from the last term back to the first and remembers where each
     position leads, so nothing is read twice.
     Every reading of a term still counts: "ECS/CSCS gold card: none" is one
     denied card, although "ECS" and "CSCS" are terms too.
-    Returns the text, and for each blanked list where it, its denial and its end are.
     """
-    joined, denied = re.compile(join, re.I), re.compile(suffix, re.I)
-    words = [(word, _whole_word(word)) for word in words]
-    ends = {}  # where a denied list can start -> where its denial starts and ends
+    joined, denied = re.compile(_JOIN, re.I), re.compile(suffix, re.I)
+    ends = {}  # where a denied list can start -> where its denial ends
     leads = {}  # where a term can end -> the same, or None
 
     def leads_to(end):
         if end not in leads:
             joiner = joined.match(text, end)
             denial = denied.match(text, end)
-            leads[end] = (joiner and ends.get(joiner.end())) or (denial and denial.span())
+            leads[end] = (joiner and ends.get(joiner.end())) or (denial and denial.end())
         return leads[end]
 
     def denial_from(start):
-        for word, pattern in words:
+        for word, pattern in _terms_starting(text[start]):
             longest = pattern.match(text, start)
             if not longest:
                 continue
@@ -1699,60 +1691,20 @@ def _blank_denied_lists(text, words, term, join, suffix):
                     return leads_to(end)
         return None
 
-    for start in reversed([match.start() for match in re.finditer(r'(?=' + term + r')', text, re.I)]):
+    for start in reversed([match.start() for match in re.finditer(r'(?=\S)(?=' + _TERM + r')', text, re.I)]):
         end = denial_from(start)
         if end:
             ends[start] = end
-    pieces, cursor, spans = [], 0, []
+    pieces, cursor = [], 0
     for start in sorted(ends):
         if start >= cursor:
-            denial, end = ends[start]
-            pieces += [text[cursor:start], ' ' * (end - start)]
-            spans.append((start, denial, end))
-            cursor = end
-    return ''.join(pieces) + text[cursor:], spans
+            pieces += [text[cursor:start], ' ' * (ends[start] - start)]
+            cursor = ends[start]
+    return ''.join(pieces) + text[cursor:]
 
 
-def _positive_evidence(text):
-    """Remove explicit skill denials without discarding unrelated achievements.
-
-    Limit negation to recognized terms and experience verbs. Phrases such as
-    'without downtime' and 'never missed a deadline' are positive evidence.
-    This is intentionally a lexical check, not a semantic understanding claim.
-    """
-    vocabulary = TECHNICAL_SKILLS | SOFT_SKILLS | CERTIFICATIONS | EDUCATION_KEYWORDS
-    words = [re.escape(word) for word in sorted(vocabulary, key=len, reverse=True)]
-    words += [alias for aliases in TERM_ALIASES.values() for alias in aliases]  # "No K8s experience"
-    words += [pattern.pattern.lower() for pattern in _CASED_ALIASES.values()]  # "No ML experience"
-    term = r'(?<!\w)(?:' + '|'.join(words) + r')(?!\w)'
-    # "AZ-104 (Azure Administrator)" names one thing twice, so a bracket also joins terms.
-    # Each space can be read one way only.
-    join = r'\s*(?:,\s*(?:(?:or|and)\s+)?|(?:and|or)\s+|[/(]\s*)(?!\s)'
-    experience = r'(?:experience|expertise|knowledge|proficiency|familiarity|exposure|skills?|certification)'
-    # "no hands-on Git experience", "no commercial SwiftUI yet"
-    kind = r"(?:(?:hands[- ]on|commercial|professional|practical|production|direct|formal|prior|real)\s+)*"
-    article = r"(?:(?:an?|any|the)\s+)?"
-    prefix = (r"\b(?:no|without|lack(?:s|ed|ing)?)\s+" + kind + r"(?:" + experience + r"\s+(?:in|with|of|\w+ing)\s+)?"
-              r"|\b(?:never|haven['’]t|hasn['’]t|have\s+not|has\s+not|do\s+not|don['’]t|doesn['’]t|did\s+not|"
-              r"didn['’]t|not\s+yet|yet\s+to)\s+(?:yet\s+)?(?:used?|worked\s+with|learned|known|know|written|"
-              r"write|done|held|hold|had|have|handled|managed|been\s+trained\s+in)\s+" + article +
-              r"|\b(?:did|does|do)\s+not\s+(?:include|involve|cover)\s+" + article +
-              r"|\bnot\s+(?:yet\s+)?(?:familiar|experienced|proficient|trained|qualified|confident)\s+(?:in|with)\s+"
-              r"|\bnot\s+(?:yet\s+)?(?:using|under)\s+"
-              # Plans and courses are not experience yet: "keen to grow into X", "Learning: X".
-              r"|\b(?:keen|eager|hoping|hope|want(?:ing)?|looking|plan(?:ning)?|beginning|starting)\s+to\s+(?:learn|grow\s+into|"
-              r"get\s+into|move\s+into|pick\s+up|gain|develop|study|train\s+in)\s+" + article +
-              r"|(?<!machine\s)(?<!deep\s)\b(?:currently\s+)?(?:learning|studying)(?:\s*:)?\s+"
-              r"|\b(?:working|work)\s+(?:towards|through)\s+" + article + r"(?:\w+\s+)?"
-              r"|\b(?:route|course|programme|training)\s+leading\s+to\s+" + article +
-              r"|\bbuild(?:ing)?\s+up\s+(?:my|more|some)\s+"
-              # A career change names where the person is heading, not what they have done.
-              r"|\b(?:moving|move|transition(?:ing)?|switching|retraining)\s+(?:into|to|as)\s+" + article +
-              r"|\b(?:will\s+|plan\s+to\s+)?apply(?:ing)?\s+for\s+(?:(?:my|a|an|the)\s+)?"
-              r"|\bwould\s+welcome\s+" + article + r"(?:funded\s+)?"
-              r"|\b(?:booked|enrolled|registered)\s+(?:on|onto|for)\s+" + article + r"(?:\w+\s+)?")
-    # Blank with spaces of the same length, so positions still line up with the CV.
-    blank = lambda match: ' ' * len(match.group(0))
+def _without_courses(text):
+    """Blank each qualification still being studied for, and "present" in a date range."""
     # A qualification still being studied for is not held yet:
     # "MA Social Work (in progress, due 2025)", "Diploma (due to finish June 2025)".
     # Find the cue, then blank its whole clause by hand: a regex that starts
@@ -1763,46 +1715,64 @@ def _positive_evidence(text):
         end = min(ends) if ends else len(text)
         text = text[:start] + " " * (end - start) + text[end:]
     # "2023 – present" is a date range, not presentation skills.
-    text = re.sub(r"(?<=\d)\s*(?:[–—-]|to)\s*present\b", blank, text, flags=re.I)
-    skills_read, denied = _blank_denied_lists(text, words, term, join, NOT_HELD)
-    read = {}
-    degrees = EDUCATION_KEYWORDS - TECHNICAL_SKILLS
-    # "MSc, PRINCE2: none" is one list, so certificates are read with degrees too.
-    for group, suffix in ((CERTIFICATIONS, _NOT_QUALIFIED), (CERTIFICATIONS | degrees, _NOT_GRADUATED)):
-        names = [re.escape(word) for word in sorted(group, key=len, reverse=True)]
-        names += [alias for word in sorted(group) for alias in TERM_ALIASES.get(word, ())]
-        any_name = r'(?<!\w)(?:' + '|'.join(names) + r')(?!\w)'
-        read[suffix], _ = _blank_denied_lists(text, names, any_name, join, suffix)
-    # A qualification is only denied as one, whatever the CV says about experience,
-    # unless the whole list is: "PRINCE2, SQL – none".
-    skills_read = list(skills_read)
-    whole = re.compile(_ALL_OF_IT, re.I)
-    for start, denial, end in denied:
-        if whole.match(text, denial):
-            continue
-        for name in re.finditer(any_name, text[start:end], re.I):
-            if name.group(0).lower() not in _SKILLS_TOO:
-                skills_read[start + name.start():start + name.end()] = name.group(0)
+    return re.sub(r"(?<=\d)\s*(?:[–—-]|to)\s*present\b", _blank, text, flags=re.I)
+
+
+def _positive_evidence(text):
+    """Remove explicit skill denials without discarding unrelated achievements.
+
+    Limit negation to recognized terms and experience verbs. Phrases such as
+    'without downtime' and 'never missed a deadline' are positive evidence.
+    This is intentionally a lexical check, not a semantic understanding claim.
+    Cards, certificates and degrees are read by _qualification_evidence.
+    """
+    text = _without_courses(text)
     # A denied word is held as "\0", which isn't a space, until the lead-ins are read:
     # "Learning SQL – no experience" and "SQL: never used" both stop at their own line.
-    text = "".join("\0" if any(char != original for char in chars) else original
-                   for original, *chars in zip(text, skills_read, *read.values()))
+    text = "".join("\0" if char != original else original for original, char in
+                   zip(text, _blank_denied_lists(text, NOT_HELD)))
     # "Learning: SQL – not yet used, Python" is still one list.
     study = r"(?<!machine\s)(?<!deep\s)\b(?:learning|studying)(?:\s*:)?\s+(?!\s)"
-    listed = r'(?:' + term + r'|\0+(?:' + _GAP + r'\0+)*\)?)'
-    text = re.sub(study + listed + r'(?:' + join + listed + r')*', blank, text, flags=re.I)
-    terms = term + r'(?:' + join + term + r')*'
-    # "Working towards certification in PRINCE2, Python": only the name straight after it,
-    # and a certificate joined to it by "and" ("in PRINCE2 and ITIL").
-    certificate = r"(?<!\w)(?:" + "|".join(re.escape(name) for name in sorted(CERTIFICATIONS - _SKILLS_TOO, key=len, reverse=True)) + r")(?!\w)"
-    text = re.sub(r"\bworking\s+towards\s+" + article + r"(?:my\s+)?(?:exams?|accreditation|certification|qualification|"
-                  r"membership|registration)\s+(?:with|of|in|from)\s+(?!\s)" + term + r"(?:\s+(?:and|or)\s+(?!\s)" + certificate + r")*", blank, text, flags=re.I)
-    text = re.sub(r'(?:' + prefix + r')(?!\s)' + terms + r'(?:\s+' + experience + r')?', blank, text, flags=re.I).replace("\0", " ")
-    # "I have not yet held a site role or managed trades": everything up to
-    # the end of that clause is something the person has not done.
-    # "CIPD – not yet chartered, Excel" is one word long, so the list after it stays.
-    return re.sub(r"\bnot\s+yet" + _GAP + r"\w+(?=[^\S\n]*[,)])|\b(?:have\s+not|haven['’]t|has\s+not|hasn['’]t|(?:do|does)\s+not\s+yet|(?:don|doesn)['’]t\s+yet|"
-                  r"not\s+yet|did\s+not|didn['’]t)\b[^.;\n]*?(?=[.;\n]|,\s*but\b|$)", blank, text, flags=re.I)
+    listed = r'(?:' + _TERM + r'|\0+(?:' + _GAP + r'\0+)*\)?)'
+    text = re.sub(study + listed + r'(?:' + _JOIN + listed + r')*', _blank, text, flags=re.I)
+    # "Working towards certification in Python, SQL": only the name straight after it.
+    text = re.sub(r"\bworking\s+towards\s+" + _ARTICLE + r"(?:my\s+)?(?:exams?|accreditation|certification|qualification|"
+                  r"membership|registration)\s+(?:with|of|in|from)\s+(?!\s)" + _TERM, _blank, text, flags=re.I)
+    text = _DENIED_BEFORE.sub(_blank, text).replace("\0", " ")
+    # "SQL – not yet fluent, Excel" is one word long, so the list after it stays.
+    return re.sub(r"\bnot\s+yet" + _GAP + r"\w+(?=[^\S\n]*[,)])|" + _NOT_DONE, _blank, text, flags=re.I)
+
+
+def _qualification_evidence(text):
+    """The same for cards, certificates and degrees, with a shorter list of denials.
+
+    What a CV says about experience or work doesn't say whether a qualification is
+    held, so the wider wording in NOT_HELD is for skills only.
+    """
+    text = _DENIED_BEFORE.sub(_blank, _without_courses(text))
+    text = _blank_denied_lists(text, _QUALIFICATION_DENIED)
+    return re.sub(_NOT_DONE, _blank, text, flags=re.I)
+
+
+_CERTIFICATE_NAME = re.compile(r'(?=\S)(?<!\w)(?:' + '|'.join(
+    re.escape(name) for name in sorted(CERTIFICATIONS, key=len, reverse=True)) + r')(?!\w)')
+
+
+def _with_certificate_names(skills, qualifications, text):
+    """Read each certificate's name as the qualification reading does.
+
+    "Azure Administrator – no commercial experience" still shows Azure, and
+    "Azure Administrator: none" doesn't.
+    """
+    pieces, cursor = [], 0
+    for name in _CERTIFICATE_NAME.finditer(text):
+        start, end = name.span()
+        # These two are everyday skills as well, so "data analytics – no experience" denies them.
+        if name.group(0) in ("advanced networking", "data analytics") and skills[start:end].isspace():
+            continue
+        pieces += [skills[cursor:start], qualifications[start:end]]
+        cursor = end
+    return ''.join(pieces) + skills[cursor:]
 
 
 # A list introduced as examples ("monitoring tools (A, B, C)", "such as A, B")

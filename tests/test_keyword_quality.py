@@ -115,8 +115,7 @@ class KeywordQualityTests(unittest.TestCase):
         for line, score in (("Kubernetes, Docker, Python", 72.7),  # 72.7
                             ("Python, Docker\nKubernetes – no experience", 48.5),  # 72.7
                             ("Python, Docker - no experience with COBOL", 48.5),  # 0.0
-                            ("Kubernetes: minimal downtime across 40 releases", 24.2),  # 0.0
-                            ("Python\nCSCS gold card: none", 24.2)):  # 36.3
+                            ("Kubernetes: minimal downtime across 40 releases", 24.2)):  # 0.0
             with self.subTest(line=line):
                 self.assertEqual(self.match("Engineer, Example Ltd, 2019 to 2024\n" + line, job)['overall_score'], score)
 

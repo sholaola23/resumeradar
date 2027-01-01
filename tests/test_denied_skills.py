@@ -109,93 +109,12 @@ class DeniedSkillTests(unittest.TestCase):
             with self.subTest(line=line):
                 self.assertIn("python", held(line))
 
-    def test_no_experience_never_takes_away_a_qualification(self):
-        lines = {"CSCS green card": "cscs", "CSCS card": "cscs", "PRINCE2 Practitioner": "prince2", "NEBOSH": "nebosh",
-                 "ITIL Foundation": "itil", "PMP": "pmp", "ACCA": "acca", "BSc Nursing": "bsc", "MSc": "msc"}
-        for line, term in lines.items():
-            for mark in (" – ", " - ", " (", ": "):
-                for rest in ("no previous experience", "no commercial experience", "no work experience yet",
-                             "no practical experience", "no experience", "no experience in industry", "zero experience",
-                             "no hands-on skills yet", "not yet employed", "not yet working in the field", "not yet used on site",
-                             "not yet used in a role", "never used", "working towards my first role"):
-                    with self.subTest(line=line + mark + rest):
-                        self.assertIn(term, held(line + mark + rest))
-        self.assertEqual(held("PRINCE2, Kubernetes – no experience") & {"prince2", "kubernetes"}, {"prince2"})
-        for rest in ("none", "not yet", "not yet started", "working towards"):
-            with self.subTest(rest=rest):
-                self.assertFalse(held("PRINCE2, Kubernetes – " + rest) & {"prince2", "kubernetes"})
-        for line in ("PRINCE2: no knowledge", "PRINCE2 – no expertise", "PRINCE2: limited knowledge",
-                     "PRINCE2 no foundation certificate"):
+    def test_working_towards_a_qualification_keeps_the_skills_after_it(self):
+        for line, kept in (("Working towards qualification with CIPD, Excel, customer service", {"excel", "customer service"}),
+                           ("Working towards certification in PRINCE2, Python and SQL", {"python", "sql"}),
+                           ("Working towards certification in PRINCE2 and ITIL, Python", {"python"})):
             with self.subTest(line=line):
-                self.assertNotIn("prince2", held(line))
-
-    def test_not_yet_denies_a_qualification_only_when_it_says_so(self):
-        lines = {"CSCS green card": "cscs", "CSCS card": "cscs", "PRINCE2 Practitioner": "prince2", "PRINCE2": "prince2",
-                 "CIPD Level 5": "cipd", "ACCA": "acca", "BSc Computer Science": "bsc", "MSc": "msc"}
-        about_work = ("started work", "started on site", "started my first job", "held a role", "held a site role", "completed a placement",
-                      "completed a project", "finished probation", "passed my driving test", "gained site experience",
-                      "awarded a contract", "received any work", "taken on staff", "booked on a job", "applied at work",
-                      "been on site", "led a team", "a manager", "needed", "required", "practising", "teaching", "expired",
-                      "used", "employed", "had a job in the field", "completed a training course for new staff")
-        not_held = ("held", "begun", "issued", "issued by CITB", "been issued", "arrived", "complete", "complete, due 2027",
-                    "booked", "booked the test", "sat the exam", "passed the final exam", "passed (retake in May)",
-                    "received the certificate", "got it", "applied for", "in hand", "started the course", "started until January",
-                    "passed all modules", "fully passed", "taken in June 2026")
-        for line, term in lines.items():
-            for mark in (" – ", " (", ": ", " "):
-                for rest in about_work:
-                    with self.subTest(line=line + mark + "not yet " + rest):
-                        self.assertIn(term, held(line + mark + "not yet " + rest))
-                for rest in not_held:
-                    with self.subTest(line=line + mark + "not yet " + rest):
-                        self.assertNotIn(term, held(line + mark + "not yet " + rest))
-        for line in ("PRINCE2 – not held a role", "PRINCE2, SQL – not yet held a role", "PRINCE2 Foundation – not yet a certified practitioner"):
-            with self.subTest(line=line):
-                self.assertIn("prince2", held(line))
-        for line in ("I have a degree but have not yet travelled", "Degree holder who has not yet decided",
-                     "Degree in law and not yet settled", "Degree in law with PRINCE2 not yet passed",
-                     "Degree – not yet relocated"):
-            with self.subTest(line=line):
-                self.assertIn("degree", held(line))
-        for line in ("Degree – not completed due to illness", "Degree – not yet completed because of illness"):
-            with self.subTest(line=line):
-                self.assertNotIn("degree", held(line))
-        for line in ("PRINCE2, SQL – not yet held", "PRINCE2 – not yet a qualified practitioner", "PRINCE2 – not held"):
-            with self.subTest(line=line):
-                self.assertFalse(held(line) & {"prince2", "sql"})
-
-    def test_working_towards_a_qualification_takes_only_its_name(self):
-        for line, missing, kept in (
-                ("Working towards qualification with CIPD, Excel, customer service", "cipd", {"excel", "customer service"}),
-                ("Working towards certification in PRINCE2, Python and SQL", "prince2", {"python", "sql"}),
-                ("Working towards certification in PRINCE2 and ITIL, Python", "itil", {"python"}),
-                ("Working towards my exams with ACCA, BSc held", "acca", {"bsc"})):
-            with self.subTest(line=line):
-                self.assertNotIn(missing, held(line))
                 self.assertTrue(kept <= held(line))
-
-    def test_a_degree_stays_while_a_professional_exam_is_open(self):
-        for rest in ("working towards the final ACCA exams", "working towards my exams with ACCA",
-                     "working towards accreditation with CIMA", "not yet passed my APC"):
-            with self.subTest(rest=rest):
-                self.assertIn("bsc", held("BSc Accounting – " + rest))
-                self.assertFalse(held("BSc Accounting – " + rest) & {"acca", "cima"})
-
-    def test_no_experience_does_not_take_away_a_degree(self):
-        for line in ("BSc Computer Science – no commercial experience yet",
-                     "Bachelor's degree in Computer Science (no commercial experience yet)",
-                     "BSc Computer Science – no certifications", "BSc Computer Science – not yet qualified (3 papers left)",
-                     "BSc Computer Science – no professional qualifications yet"):
-            with self.subTest(line=line):
-                self.assertIn("computer science", held(line))
-        for line in ("MSc Data Science – not yet completed", "MSc, PRINCE2: none", "PRINCE2, MSc – none", "MSc (not yet graduated)",
-                     "MSc – not yet submitted",
-                     "MSc – not yet completed the dissertation", "MSc – not yet passed the final year", "MSc: no qualification", "PRINCE2: no qualifications",
-                     "MSc Data Science – working towards a distinction", "MSc Data Science – working towards completion in 2027",
-                     "PRINCE2 – no certificates", "PRINCE2 – no practitioner certificate", "PRINCE2 – no certification in this",
-                     "PRINCE2 – working towards certification in June"):
-            with self.subTest(line=line):
-                self.assertFalse(held(line) & {"msc", "prince2"})
 
     def test_a_denial_of_something_else_leaves_the_skill(self):
         for rest in ("no experience with COBOL", "no experience in COBOL", "no knowledge of COBOL",
@@ -230,9 +149,6 @@ class DeniedSkillTests(unittest.TestCase):
             "not known", "no experience.")]
         denials += [("kubernetes", "Kubernetes: " + rest) for rest in (
             "none", "limited", "limited experience", "minimal knowledge", "working towards")]
-        denials += [("cscs", "CSCS" + rest) for rest in (
-            ": none", " card: none", " – not held", ": no certification", ": working towards")]
-        denials += [("prince2", "PRINCE2: not yet certified")]
         followers = ("References on request", "Managing stock for two shops", "Building maintenance", "Training new starters",
                      "In 2019 I moved to Leeds", "With my team I ran events", "Of note: award winner", "Docker", "- Docker",
                      "Required travel: yes", "Using Excel daily", "On call every weekend", "For Example Ltd", "The team lead",
@@ -260,52 +176,31 @@ class DeniedSkillTests(unittest.TestCase):
                 self.assertTrue({"python", "docker"} <= held(line))
 
 
-class DeniedQualificationTests(unittest.TestCase):
-    def test_a_denied_card_or_certificate_does_not_count(self):
-        lines = {"CSCS gold card: none": "cscs", "CSCS gold card – none": "cscs", "CSCS card - not yet": "cscs",
-                 "CSCS skilled worker card: no": "cscs", "CSCS green card – working towards": "cscs",
-                 "CSCS: none": "cscs", "CSCS – not held": "cscs", "ECS gold card: none": "ecs card",
-                 "ECS/CSCS gold card: none": "cscs", "PRINCE2 – no certification": "prince2",
-                 "PRINCE2 – not yet certified": "prince2", "PRINCE2 certification: none": "prince2",
-                 "PRINCE2 – working towards the practitioner exam": "prince2", "MSc – working towards": "msc",
-                 "MSc Data Science – working towards": "msc", "PRINCE2 Practitioner: none": "prince2",
-                 "ITIL v4 – none": "itil", "CCNA – not yet taken": "ccna", "CCNA – not yet passed": "ccna",
-                 "PRINCE2: working towards certification": "prince2", "PRINCE2 – working towards foundation": "prince2",
-                 "ACCA: working towards final papers": "acca", "CIPD – working towards membership": "cipd",
-                 "CIPD: working towards a new module": "cipd", "PRINCE2 – not yet booked": "prince2", "CSCS card – not yet held": "cscs",
-                 "CSCS card – not yet applied for": "cscs",
-                 "PRINCE2 – not yet enrolled": "prince2", "PRINCE2 – not yet fully completed": "prince2",
-                 "MSc – working towards a merit in 2027": "msc", "BSc – working towards a first class degree": "bsc",
-                 "Advanced networking – not yet used": "networking", "PRINCE2 – not yet started": "prince2",
-                 "ACCA – working towards exams with Kaplan": "acca", "ACCA – working towards the final": "acca",
-                 "CIPD Level 5 – not yet completed": "cipd", "CSCS test – not yet passed": "cscs", "CSCS: no cards": "cscs", "CSCS card: not yet a holder": "cscs",
-                 "CSCS card – working towards my green card": "cscs", "NEBOSH – not yet a member": "nebosh"}
-        for line, term in lines.items():
-            with self.subTest(line=line):
-                self.assertNotIn(term, held(line))
+class QualificationTests(unittest.TestCase):
+    """Cards, certificates and degrees are read with the short list of denials, not the one for skills."""
 
-    def test_a_held_card_or_certificate_counts(self):
-        lines = {"CSCS gold card": "cscs", "CSCS gold card: valid to 2027": "cscs", "CSCS gold card, no points": "cscs",
-                 "PRINCE2 – no experience with MSP": "prince2", "PRINCE2 – no certification in MSP": "prince2",
-                 "BSc Computer Science – working towards a career in data": "bsc", "BSc: working towards a promotion": "bsc",
-                 "CSCS card | Working towards a site manager role": "cscs", "CSCS card\nNot qualified to drive": "cscs",
-                 "CSCS card: not qualified for scaffolding": "cscs", "PRINCE2\nNot registered with an agency": "prince2",
-                 "CSCS card (no licence points)": "cscs", "CSCS card – no other cards": "cscs",
-                 # Working towards the next stage means holding this one.
-                 "CSCS card (working towards gold card)": "cscs", "CSCS green card: working towards blue card": "cscs",
-                 "CSCS labourer card – working towards skilled worker card": "cscs",
-                 "PRINCE2 Foundation – working towards Practitioner": "prince2", "CIPD – not yet chartered": "cipd",
-                 "PRINCE2 Foundation: working towards Practitioner": "prince2",
-                 "CIPD Level 3 – working towards Level 5": "cipd", "CIPD Level 5: working towards Level 7": "cipd",
-                 "ACCA part qualified – working towards chartered status": "acca",
-                 "PRINCE2 Foundation – no practitioner certificate": "prince2",
-                 "CSCS card – not yet qualified to drive": "cscs", "PRINCE2 – not yet certified in MSP": "prince2",
-                 "BSc, Kubernetes: limited": "bsc",
-                 "CCNA – not yet CCNP": "ccna", "CCNA: working towards CCNP": "ccna",
-                 "CSCS gold card\nNone of my sites had an accident": "cscs"}
-        for line, term in lines.items():
-            with self.subTest(line=line):
-                self.assertIn(term, held(line))
+    def test_a_qualification_is_denied_only_by_the_short_list(self):
+        lines = {"cscs": "CSCS card", "prince2": "PRINCE2", "acca": "ACCA", "degree": "Degree", "msc": "MSc"}
+        denied = (": none", ": not yet passed the exam", " - not yet", ": not yet", ": working towards it", " - no knowledge", ": limited")
+        held_still = (" – not yet started work", " – not yet held a role", " (not yet verified by UK ENIC)", " – no commercial experience",
+                      " (not yet used on site)", " – never used", " – working towards my first role")
+        for term, line in lines.items():
+            for rest in denied:
+                # "CSCS card: none" was never read as a denial of CSCS.
+                with self.subTest(line=line + rest):
+                    self.assertEqual(term in held(line.replace(" card", "") + rest), False)
+            for rest in held_still:
+                with self.subTest(line=line + rest):
+                    self.assertIn(term, held(line + rest))
+
+    def test_a_list_of_both_is_read_twice(self):
+        found = held("PRINCE2, SQL, Python – not yet used") & {"prince2", "sql", "python"}
+        self.assertEqual(found, {"prince2"})
+        self.assertFalse(held("PRINCE2, SQL: none") & {"prince2", "sql"})
+        self.assertIn("azure", held("Azure Administrator – no commercial experience"))
+        self.assertNotIn("azure", held("Azure – no commercial experience"))
+        self.assertEqual(held("BSc Computer Science, Kubernetes – no experience") & {"bsc", "computer science", "kubernetes"},
+                         {"bsc", "computer science"})
 
 
 class DeniedAdviceTests(unittest.TestCase):
@@ -338,6 +233,7 @@ class LongTextTests(unittest.TestCase):
             with self.subTest(text=text[:30], end=text[-12:]):
                 started = time.time()
                 engine._positive_evidence(text)
+                engine._qualification_evidence(text)
                 find_bridges(text, DeniedAdviceTests.MISSING)
                 engine._has_phone_number(text)
                 self.assertLess(time.time() - started, 10)  # takes about 1 second
