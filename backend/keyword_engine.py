@@ -893,14 +893,19 @@ def _fold_character(match):
 # Words for "or". Same length, so positions still line up.
 _OTHER_SCRIPT_OR = re.compile("或者|或是|または|又は|もしくは|あるいは|또는|혹은")
 # "CIMA、ACCA或同等资格" is "CIMA, ACCA or equivalent". The "0" stands for the
-# equivalent, so the list reads as a choice. "CIMA和ACCA或同等资格" asks for both.
+# equivalent, so the list reads as a choice. That is only so when list marks are
+# all that stands between the names: any other word there may be an "and".
 _OR_EQUIVALENT = re.compile("(?:" + _OTHER_SCRIPT_OR.pattern + "|或)[ ]?[同相类類동유](?=[等当當似등사])")
-_JOINED_BY_AND = re.compile("(?:[和及與与とや와과]|以及|하고)[ ]?[A-Za-z][^。；;：:，\r\n]*$")
+_ONLY_LISTED = re.compile(r"[。；;：:\r\n][^A-Za-z。；;：:\r\n]*([A-Za-z0-9 .+#()'/,，、-]+)$")
 
 
 def _or_equivalent(match):
-    before = match.string[max(0, match.start() - 80):match.start()]
-    return match.group(0) if _JOINED_BY_AND.search(before) else "/".ljust(len(match.group(0)) - 1) + "0"
+    start = match.start()
+    before = match.string[start - 200:start] if start > 200 else "\n" + match.string[:start]
+    listed = _ONLY_LISTED.search(before)
+    if not listed or re.search(r"\band\b", listed.group(1), re.IGNORECASE):
+        return match.group(0)
+    return "/".ljust(len(match.group(0)) - 1) + "0"
 
 # "No Python experience" and "Python not needed" are not read in those
 # languages, in a CV or an ad, so the skill counts (Shola, 29 Dec 2026 and

@@ -185,7 +185,9 @@ class SkillsNextToOtherScripts(unittest.TestCase):
                 self.assertEqual(score('CIMA, Excel, SQL', jd)['overall_score'], 100)
 
     def test_and_or_equivalent_still_asks_for_both(self):
-        for jd in ('要求：PMP和CISSP或同等资格', '要求：PMP和CISSP或相关经验', 'PMPとCISSPまたは同等の資格'):
+        for jd in ('要求：PMP和CISSP或同等资格', '要求：PMP和CISSP或相关经验', 'PMPとCISSPまたは同等の資格',
+                   'PMP 및 CISSP 또는 동등 자격 필수', '持有 PMP 且 CISSP 或同等资格', 'PMP 并 CISSP 或同等资格',
+                   'PMP和CISSP、CIMA或同等资格', 'PMP and CISSP、CIMA 或同等资格', 'PMP 两者 CISSP 或同等资格'):
             with self.subTest(jd=jd):
                 self.assertEqual(engine.extract_keywords_from_text(jd, strict=True)['certification_alternatives'], [])
 
