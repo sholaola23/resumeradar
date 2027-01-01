@@ -23,14 +23,16 @@ class PhoneNumberTests(unittest.TestCase):
 
     def test_dates_and_rules_are_not_phone_numbers(self):
         for text in ("Analyst, 2019 - 2023", "2019 - 2023\n2015 - 2018", "2021\n2020\n2019", "01-2019 - 03-2023",
-                     "----------", "(          )", "2019-2023 2015-2018 12", "2019 - 2023\n100 people"):
+                     "----------", "(          )", "2019-2023 2015-2018 12", "2019 - 2023\n100 people", "01-02-2019 - 03-04-2023"):
             with self.subTest(text=text):
                 self.assertFalse(self._phone(text))
 
     def test_phone_numbers_count(self):
         for text in ("07700 900123", "+44 7700 900123", "+44 (0)20 7946 0000", "(020) 7946 0000", "07700-900-123",
                      "+65 9123 4567", "12 34 56 78", "+45 20 12 19 90", "+45 2012 1990", "2019 - 2023\n07700 900123",
-                     "07700900123", "+44 7700\n900123", "020 2012-1990", "(020) 1999-2000", "0161 496 2000-2010"):
+                     "07700900123", "+44 7700\n900123", "020 2012-1990", "(020) 1999-2000", "0161 496 2000-2010",
+                     "Date of birth: 12 May 1990\n06 12 34 56 78", "06 12 34 56 78\n2021 to 2023 Engineer",
+                     "2019 - 2023\n20-12-19-90"):
             with self.subTest(text=text):
                 self.assertTrue(self._phone(text))
 
@@ -71,10 +73,17 @@ class LayoutTests(unittest.TestCase):
                 self.assertEqual(engine.check_bullet_quantification(line)["total_bullets"], 1)
 
     def test_lower_case_lines(self):
-        whole = "Experience\nled a team of 12 employees\nmanaged a rota for 30 clients\n\u2022\nreduced costs by 20% in Leeds"
-        self.assertEqual(engine.check_bullet_quantification(whole)["quantified_count"], 3)
-        wrapped = "\u2022 Worked with the warehouse supervisor and the team who\nmanaged the depot rota and stock"
-        self.assertEqual(engine.check_bullet_quantification(wrapped)["total_bullets"], 1)
+        long = ("developed a booking site used by 300 customers every month\n"
+                "led a team of 12 employees across three shops in Leeds\n"
+                "improved stock accuracy by 20% in the main warehouse")
+        title = "Senior Developer, Example Software Ltd, Leeds, 2019 to 2023\n"
+        for text in (long, title + long, long.replace("\n", "\n\u2022\n")):
+            with self.subTest(text=text):
+                self.assertEqual(engine.check_bullet_quantification(text)["quantified_count"], 3)
+        for wrapped in ("Experienced shop manager who has\nmanaged 12 employees and\nsupported 200 customers a day",
+                        "managed the depot rota and stock"):
+            with self.subTest(text=wrapped):
+                self.assertEqual(engine.check_bullet_quantification(wrapped)["total_bullets"], 0)
 
     def test_job_titles_and_longer_words_are_not_bullets(self):
         for line in ("Supported Living Worker, Example Care", "Managed Services Engineer, Example Ltd",
