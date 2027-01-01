@@ -893,80 +893,16 @@ def _fold_character(match):
 # Words for "or". Same length, so positions still line up.
 _OTHER_SCRIPT_OR = re.compile("或者|或是|または|又は|もしくは|あるいは|또는|혹은")
 
-# "Python not required" in an ad in those languages. The English patterns in
-# _positive_evidence cannot read it once the letters are folded. An ad drops a
-# skill only when it says that skill is not needed: "no Python" alone usually
-# turns people away ("没有Python经验的不要"), so it keeps the skill.
-# A CV's "no Python experience" is not read, so the skill counts (Shola, 29 Dec
-# 2026): the same words are often about a team, a customer or the past, and
-# reading them took away skills people have.
-# "，" starts a new clause ("不要求Java，Python熟练"); "、" goes on with the list.
-# Nothing here crosses a line. The limits, and "+" (never give a match back), keep long lists quick.
-_LATIN_ITEM = r"(?<![A-Za-z0-9+#./_-])[A-Za-z][A-Za-z0-9+#./_-]{0,60}+"
-_AND = r"[ ]?(?:以及|及び|および|並びに|或者|或是|または|又は|또는|하고|이나|[、和或与與及跟とや나와과])[ ]?"
-_LATIN_LIST = _LATIN_ITEM + r"(?:" + _AND + _LATIN_ITEM + r"){0,12}+"
-# "无需Java，Python，SQL经验" waives the whole list; the items are bare to the end.
-_LATIN_COMMA_LIST = _LATIN_ITEM + r"(?:(?:" + _AND + r"|[ ]?[,，][ ]?)" + _LATIN_ITEM + r"){1,12}"
-_CLAUSE_END = r"(?=[ ]*(?:$|[。．，、,;；)）/|\r\n]))"
-_LIST_END = r"(?=[ ]*(?:$|[。；;\r\n]))"
-_KNOWLEDGE = (r"(?:经验|經驗|経験|经历|經歷|能力|知识|知識|基础|基礎|技能|背景|认证|認證|证书|證書|スキル|資格|경험|경력|지식)")
-_EXPERIENCE_OF_IT = (r"(?=[ ]?(?:等|的|之|方面|相关|相關|関連|実務|業務|实际|實際|开发|開發|開発|编程|編程|语言|語言|项目|項目|工作|使用){0,3}"
-                     + _KNOWLEDGE + r")")
-_ABOUT_IT = r"(?:" + _EXPERIENCE_OF_IT + r"|(?=[ ]?(?:开发|開發|编程|編程|语言|語言)" + _CLAUSE_END + r"))"
-_BEYOND = r"(?![^。；;，,\r\n]{0,8}(?:以外|之外))"
-_CANNOT = r"(?:不太会|不太會|不太熟悉|不会|不會|不懂|不熟悉|不了解|不擅长|不擅長|未掌握)"
-_HAVE_NOT = (r"(?:从未|從未|从没(?!有)|從沒(?!有)|没有|沒有|没|沒|未曾|未|无|無|缺乏)(?:掌握|熟悉|具备|具備|会|會|有)?(?:使用|接触|接觸|学习|學習|用|学|學|做)?[过過]?"
-             r"(?:任何|什么|什麼|实际|實際|相关|相關)?")
+# "No Python experience" and "Python not needed" are not read in those
+# languages, in a CV or an ad, so the skill counts (Shola, 29 Dec 2026 and
+# 1 Jan 2027). The same words are often about a team, the past or the level
+# ("Java 经验不限"), and reading them took away skills that do count.
 
 
-def _denied(words):
-    """`words` ("不要求"), then the skills they are about."""
-    return (words + r"[ ]?(?:" + _LATIN_COMMA_LIST + r"(?:" + _EXPERIENCE_OF_IT + r"|" + _LIST_END + r")|"
-            + _LATIN_LIST + r"(?:" + _ABOUT_IT + r"|" + _CLAUSE_END + r"))" + _BEYOND)
-
-
-_NOT_NEEDED = r"(?:无需|無需|无须|無須|不需要|不需|不必|不要求|不用)(?:掌握|熟悉|具备|具備|会|會|有|使用|任何|相关|相關){0,2}"
-_FINE_TOO = (r"(?:的|者|的人|的同学)?[ ]?(?:[也亦](?:可(?!能|不)|行|欢迎|歡迎|能)|[也亦]?(?:没关系|没有关系|沒關係|沒有關係|没问题|沒問題|不要紧|不要緊|无妨|無妨)|"
-             r"均可|可以?(?:申请|申請|投递|应聘|报名|" + _CLAUSE_END + r"))")
-_WELCOME = r"(?:可(?!能)|OK|ＯＫ|大丈夫|応募可|歓迎(?!(?:し|いたし|致し)[^。\n]{0,5}(?:ません|ない|かね)))"
-_AD_WAIVER = re.compile(
-    # "无需Java经验", "不要求Java"
-    _denied(_NOT_NEEDED) +
-    # "没有Java经验也可以", "不会Java也没关系"
-    r"|(?:" + _HAVE_NOT + r"|" + _CANNOT + r")[ ]?" + _LATIN_LIST + r"[ ]?(?:(?:的|相关|相關|开发|開發)?" + _KNOWLEDGE + r")?(?:" + _FINE_TOO + r"|要求" + _CLAUSE_END + r")" +
-    r"|" + _LATIN_LIST + r"[ ]?(?:"
-    # "Java经验不是必须", "Java不要", "Java経験不問"
-    r"(?:的|の)?(?:実務|業務|開発|相关|相關)?" + _KNOWLEDGE + r"?[はがも]?[ ]?(?:不要(?=[ ]*(?:$|[。，、,;；)）\r\n\u3040-\u30ff]))|不問|(?:不是|并非|並非|非)必[需须須]|必須では(?:な|ありません|ございません)|"
-    # "Java经验不限", "对Java没有要求", "Java経験は問いません", "Javaは必要ありません"
-    r"不限" + _CLAUSE_END + r"|(?:没有|沒有|没|无|無|不做|不作)(?:硬性|强制|強制|特别|特別|具体)?要求|零基础" + _FINE_TOO +
-    r"|(?:(?<=経験)|(?<=経験[はがも])|(?<=知識)|(?<=知識[はがも]))を?問わず|を?(?:一切|特に)?(?:問いません|問わない|必要(?:は|が)?(?:ありません|ございません|ない|なし)(?!わけ|とは)|必要とし(?:ません|ない)))"
-    # "Java未経験可", "Java経験がなくても可"
-    r"|(?:の)?(?:実務|業務)?未経験(?:者|の方)?[はもで]{0,2}[ ]?" + _WELCOME +
-    r"|(?:の)?(?:使用|実務|業務|開発)?(?:経験|知識|スキル)?[はがも]?(?:なくても|なしでも|(?:なし|無し)[ ]?" + _WELCOME + r"|(?:ない|無い)(?:方|人)で?も[ ]?(?:" + _WELCOME + r"|応募でき(?!ま(?:せ|す?か))))"
-    # "Java 경험 없어도 가능", "Java 경험 무관"
-    r"|(?:[은는이가을를])?[ ]?(?:관련[ ]?|실무[ ]?)?(?:경험|경력|지식)?[은이]?[ ]?(?:없어도|없으셔도|없는[ ]?(?:분|지원자|사람)들?(?:도|[ ]?지원[ ]?가능(?!하지))|무관|불문|불필요|"
-    r"상관[ ]?없(?!이)|필요(?:[는은가][ ]?)?[ ]?없|필요하지[ ]?않|필수(?:[는은가])?[ ]?(?:아님|아니(?!면)|아닙)|미경험자?도?[ ]?(?:지원[ ]?)?(?:가능(?!하지)|환영(?!하지))))", re.MULTILINE)
-_TURNED_AWAY = re.compile(r"(?:" + _HAVE_NOT + r"|" + _CANNOT + r")[ ]?(?:" + _LATIN_ITEM + r"[ ]?[,，、][ ]?){0,12}$")
-
-
-def _ad_waives(text, start, end):
-    # "没有Java经验不要" turns people away; the waiver "Java经验不要" is inside it.
-    return re.match(_HAVE_NOT + "|" + _CANNOT, text[start:end]) or not _TURNED_AWAY.search(text[max(0, start - 60):start])
-
-
-def _fold_scripts(text, ad=False):
+def _fold_scripts(text):
     """`text` as the English-language patterns can read it, the same length."""
     if not _OTHER_SCRIPT.search(text):
         return text
-    if ad:
-        # "machine learning" is one item in a list, so a waiver takes it whole.
-        items = _PHRASE_WITH_SPACES.sub(lambda match: match.group(0).replace(" ", "_"), text)
-        parts, cursor = [], 0
-        for match in _AD_WAIVER.finditer(items):
-            if _ad_waives(items, *match.span()):
-                parts += [text[cursor:match.start()], " " * len(match.group(0))]
-                cursor = match.end()
-        text = "".join(parts) + text[cursor:]
     text = _OTHER_SCRIPT_OR.sub(lambda match: "/".ljust(len(match.group(0))), text)
     return _OTHER_SCRIPT.sub(_fold_character, text)
 
@@ -1008,9 +944,6 @@ _REAL_MACHINE = re.compile(r"\b(?:sewing|milling|washing|coffee|espresso|vending
 
 _PHRASE_WORDS = {words for found in _WRAPPED_PHRASES.values() for words, _ in found} | {
     (term,) for vocabulary in (TECHNICAL_SKILLS, SOFT_SKILLS, CERTIFICATIONS) for term in vocabulary}
-_PHRASE_WITH_SPACES = re.compile(r"(?<![A-Za-z0-9])(?:" + "|".join(
-    re.escape(" ".join(words)) for words in sorted(_PHRASE_WORDS, key=len, reverse=True) if len(words) > 1)
-    + r")(?![A-Za-z0-9])", re.IGNORECASE)
 
 
 def _wrapped_breaks(text):
@@ -1086,14 +1019,14 @@ def _close_breaks(text, breaks):
     return "".join(parts) + text[cursor:]
 
 
-def _as_read(text, ad=False):
+def _as_read(text):
     """(shown, reading, breaks): `text` with wrapped phrases closed up.
 
     `reading` is what the patterns match and `shown` the same text in the
     person's own characters; positions in the two line up. `breaks` are the
     line breaks that became one space, for _original_position.
     """
-    reading = _fold_scripts(text, ad)
+    reading = _fold_scripts(text)
     breaks = _wrapped_breaks(reading)
     if not breaks:
         return text, reading, breaks
@@ -1247,7 +1180,7 @@ def _extract(text, *, strict=False):
     returns. evidence maps (category, term) to {"how", "text"}: the first
     wording that counted, preferring the term's own words.
     """
-    text = _as_read(text, ad=strict)[1]
+    text = _as_read(text)[1]
     if strict:
         # Headings such as "Helpful but not essential" are read as written.
         as_written = _strip_jd_boilerplate(text)
@@ -1919,7 +1852,7 @@ def analyze_requirements(resume_text, job_description, match_results):
     # "e.g.", "i.e." and "B.S." do not end a sentence (see _JD_SENTENCE_SPLIT).
     # Terms come from the copy with "not required" blanked; the quote shown
     # with the advice comes from the ad as written (positions line up).
-    shown, folded, _ = _as_read(job_description, ad=True)
+    shown, folded, _ = _as_read(job_description)
     reading = _job_requirement_text(folded)
     evidence = []
     section_priority = "unspecified"
@@ -2039,7 +1972,7 @@ def explain_match(resume_text, job_description, match_results):
     _, job_evidence = _extract(job_description, strict=True)
     resume_education = _expand_education(extract_keywords_from_text(resume_text)["education"])
     resume_reading = _as_read(resume_text)[1]
-    reading = _job_requirement_text(_as_read(job_description, ad=True)[1])
+    reading = _job_requirement_text(_as_read(job_description)[1])
     explained = {}
     for status, key in (("matched", "matched_keywords"), ("missing", "missing_keywords")):
         for category, terms in match_results.get(key, {}).items():
@@ -2088,7 +2021,7 @@ def locate_job_terms(job_description, match_results):
                 for keyword in keywords:
                     status[(category, keyword)] = label
 
-    _, reading, breaks = _as_read(job_description, ad=True)
+    _, reading, breaks = _as_read(job_description)
     scanned = _job_requirement_text(reading)
     spans = []
     for (category, keyword), label in status.items():
@@ -2418,7 +2351,7 @@ def calculate_recruiter_tips_score(resume_text, job_description=""):
     # --- Job title alignment (25 pts) ---
     jt_points = 15  # default when can't assess
     if job_description:
-        jd_first_lines = ' '.join(_fold_scripts(job_description, ad=True).split('\n')[:3]).lower()
+        jd_first_lines = ' '.join(_fold_scripts(job_description).split('\n')[:3]).lower()
         stopwords = {'the', 'and', 'for', 'are', 'our', 'you', 'will', 'with', 'this', 'that', 'have', 'from', 'your', 'about', 'who', 'can', 'all', 'has', 'not', 'but', 'what', 'been', 'looking', 'seeking', 'role', 'position', 'join', 'team'}
         title_words = [w for w in re.findall(r'\b[a-z]{3,}\b', jd_first_lines) if w not in stopwords][:10]
 
