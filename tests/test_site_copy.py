@@ -281,6 +281,11 @@ class SiteCopyTest(unittest.TestCase):
         err = RuntimeError('quoted prompt text')
         err.status_code = 429
         self.assertEqual(log_safe.describe(err), 'RuntimeError (status 429)')
+        # Resend keeps the status in `code`; anything else there stays out.
+        from resend.exceptions import ResendError
+        self.assertEqual(log_safe.describe(ResendError('422', 'validation_error', 'to jane@example.com', '')), 'ResendError (status 422)')
+        self.assertEqual(log_safe.describe(ResendError(429, 'rate_limit_exceeded', 'no', '')), 'ResendError (status 429)')
+        self.assertEqual(log_safe.describe(ResendError('jane@example.com', 'x', 'no', '')), 'ResendError')
 
         free_routes = {'scan_resume', 'generate_cover_letter_endpoint', 'enhance_bullet_endpoint',
                        'generate_summary_endpoint', 'download_report', 'email_report',

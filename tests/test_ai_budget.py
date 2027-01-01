@@ -137,7 +137,7 @@ def _one_call(i):
         result = ai_analyzer.generate_resume_summary(cv, JOB)
     if 'error' not in result:
         return True
-    return False if result['error'] == ai_budget.BUDGET_EXCEEDED_MESSAGE else None
+    return False if result['error'] in ai_budget.REFUSED_MESSAGES else None
 
 
 class _RedisTestCase(unittest.TestCase):
@@ -235,7 +235,7 @@ class LoadTest(_RedisTestCase):
         with patch.object(cv_builder, 'make_client', fake), \
                 ThreadPoolExecutor(max_workers=32) as pool:
             results = list(pool.map(lambda _: cv_builder.polish_cv_sections(cv_data), range(400)))
-        refused = sum(1 for r in results if r.get('error') == ai_budget.BUDGET_EXCEEDED_MESSAGE)
+        refused = sum(1 for r in results if r.get('error') in ai_budget.REFUSED_MESSAGES)
         self.assertGreater(refused, 0)
         self.assertLessEqual(fake.billed, CAP + 1e-9)
         self.assertGreaterEqual(self.recorded_cost() + 1e-9, fake.billed)
@@ -319,6 +319,40 @@ class ReservationTest(_RedisTestCase):
         self._create(fake)
         self.assertAlmostEqual(self.recorded_cost(),
                                ai_budget._worst_case_cost(self.MODEL, 'x' * 4000, 1000), places=9)
+
+    def test_a_refusal_says_the_day_is_spent_only_when_it_is(self):
+        def refusal():
+            self.assertIsNone(self._create(FakeClaude()))
+            return ai_budget.refused_message()
+
+        # Held by calls still running: it clears when they finish.
+        held = []
+        while (r := ai_budget.reserve(self.MODEL, 'x' * 20000, 3000)) is not None:
+            held.append(r)
+        while (r := ai_budget.reserve(self.MODEL, 'x' * 4000, 1000)) is not None:
+            held.append(r)
+        self.assertEqual(refusal(), ai_budget.AI_UNAVAILABLE_MESSAGE)
+        # Unless they died and nothing will settle them: a day of "try again" would be wrong.
+        self.redis.delete(ai_budget._running_key(ai_budget.PUBLIC, ai_budget._today_key()))
+        self.assertEqual(refusal(), ai_budget.BUDGET_EXCEEDED_MESSAGE)
+        # The same money, really spent.
+        for r in held:
+            ai_budget.settle(r, 10_000_000, 0)
+        self.assertEqual(refusal(), ai_budget.BUDGET_EXCEEDED_MESSAGE)
+        # Redis down is not a spent budget, even straight after one.
+        with patch.object(ai_budget, '_redis', None), patch.dict(os.environ, {'REDIS_URL': 'redis://x'}):
+            self.assertEqual(refusal(), ai_budget.AI_UNAVAILABLE_MESSAGE)
+        # The day's number of calls is a daily limit too.
+        self.redis.flushdb()
+        with patch.dict(os.environ, {'AI_DAILY_CALL_LIMIT': '1'}):
+            self._create(FakeClaude())
+            self.assertEqual(refusal(), ai_budget.BUDGET_EXCEEDED_MESSAGE)
+
+    def test_no_ai_tool_names_a_reason_itself(self):
+        """Every tool asks the budget why it was refused, new ones too."""
+        for module in (ai_analyzer, cv_builder):
+            with open(module.__file__, encoding='utf-8') as f:
+                self.assertNotRegex(f.read(), r'BUDGET_EXCEEDED_MESSAGE|AI_UNAVAILABLE_MESSAGE|high demand')
 
     def test_the_call_cap_holds_as_well(self):
         with patch.dict(os.environ, {'AI_DAILY_CALL_LIMIT': '3'}):

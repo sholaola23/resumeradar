@@ -94,7 +94,7 @@ class ReportConfirmTest(unittest.TestCase):
         done = self.client.post('/confirm-email', data={'t': token})
         self.assertEqual(done.status_code, 200)
         self.assertIn(b'Address confirmed', done.data)
-        self.assertEqual(self.status().get_json(), {'confirmed': True})
+        self.assertEqual(self.status().get_json(), {'confirmed': True, 'report_sent': False})
 
     def test_head_and_options_do_not_confirm(self):
         self.ask()
@@ -136,7 +136,7 @@ class ReportConfirmTest(unittest.TestCase):
     def test_confirmation_covers_only_that_address_and_scan(self):
         self.ask()
         click_confirm(self.client, self.send.call_args[0][0])
-        self.assertEqual(self.status('ME@Example.com').get_json(), {'confirmed': True})
+        self.assertEqual(self.status('ME@Example.com').get_json(), {'confirmed': True, 'report_sent': False})
         self.assertEqual(self.status('other@example.com').get_json(), {'confirmed': False})
         self.assertEqual(self.status(scan=self.rescan(60)).get_json(), {'confirmed': False})
         self.send.reset_mock()
@@ -237,9 +237,75 @@ class ReportConfirmTest(unittest.TestCase):
         self.assertNotIn('resumeradar:report_sends:gone', self.redis.counts)
 
     def test_failed_confirm_email_gives_both_slots_back(self):
-        self.send.side_effect = RuntimeError('resend down')
+        from resend.exceptions import ResendError
+        self.send.side_effect = ResendError(429, 'rate_limit_exceeded', 'no', '')
         self.assertEqual(self.ask().status_code, 500)
         self.assertTrue(all(v == 0 for v in self.redis.counts.values()), self.redis.counts)
+
+    # --- what we say when Resend fails --------------------------------------
+
+    def test_not_sent_is_only_said_when_it_is_known(self):
+        import requests
+        from resend.exceptions import ResendError
+        from urllib3.exceptions import MaxRetryError, NewConnectionError, ProtocolError
+
+        def no_connection():
+            return requests.ConnectionError(MaxRetryError(None, '/', NewConnectionError(None, 'refused')))
+        not_sent = [ResendError(429, 'rate_limit_exceeded', 'no', ''), ResendError('422', 'validation_error', 'no', ''),
+                    no_connection()]
+        maybe_sent = [requests.ReadTimeout('slow'), requests.ConnectionError(ProtocolError('dropped')),
+                      requests.ConnectionError(), ResendError(500, 'application_error', 'no', ''),
+                      RuntimeError('anything else')]
+        for kind in ('confirm link', 'report'):
+            for error in not_sent + maybe_sent:
+                with self.subTest(kind=kind, error=repr(error)):
+                    self.redis.counts.clear()
+                    self.send.side_effect = error
+                    r = self.ask()
+                    self.assertEqual(r.status_code, 500)
+                    body = r.get_json()
+                    if error in maybe_sent:
+                        self.assertEqual(body, {'error': app_module.EMAIL_NOT_CONFIRMED_MESSAGE, 'unconfirmed': True})
+                    else:
+                        self.assertEqual(body, {'error': app_module.EMAIL_NOT_SENT_MESSAGE})
+                    # One that may have gone counts towards the caps.
+                    used = 1 if error in maybe_sent else 0
+                    self.assertTrue(self.redis.counts)
+                    self.assertTrue(all(v == used for v in self.redis.counts.values()), self.redis.counts)
+            if kind == 'confirm link':
+                self.send.side_effect = None
+                self.ask()
+                click_confirm(self.client, self.send.call_args[0][0])
+
+    def test_a_reply_without_an_id_is_not_confirmed(self):
+        # The SDK returns, not raises, a failed reply that isn't in Resend's own format.
+        for confirmed in (False, True):
+            with self.subTest(confirmed=confirmed):
+                self.redis.counts.clear()
+                self.send.return_value = {'message': 'Internal error'}
+                self.assertEqual(self.ask().get_json()['error'], app_module.EMAIL_NOT_CONFIRMED_MESSAGE)
+                self.assertTrue(all(v == 1 for v in self.redis.counts.values()), self.redis.counts)
+                self.send.return_value = {'id': 'abc'}
+                self.assertNotIn('error', self.ask().get_json())
+                click_confirm(self.client, self.send.call_args_list[0][0][0])
+
+    def test_a_report_that_cannot_be_built_was_not_sent(self):
+        self.ask()
+        click_confirm(self.client, self.send.call_args[0][0])
+        with patch.object(app_module, 'generate_pdf_report', side_effect=RuntimeError('no pdf')):
+            # More tries than the cap of three: none was sent, so none counts.
+            for _ in range(4):
+                self.assertEqual(self.ask().get_json(), {'error': app_module.EMAIL_NOT_SENT_MESSAGE})
+            self.assertEqual(self.status().get_json(), {'confirmed': True, 'report_sent': False})
+        self.assertEqual([self.ask().status_code for _ in range(4)], [200, 200, 200, 429])
+
+    def test_status_says_when_the_report_may_have_gone(self):
+        self.ask()
+        click_confirm(self.client, self.send.call_args[0][0])
+        self.send.side_effect = ConnectionResetError('answer lost')
+        self.assertEqual(self.ask().get_json()['error'], app_module.EMAIL_NOT_CONFIRMED_MESSAGE)
+        self.assertEqual(self.status().get_json(), {'confirmed': True, 'report_sent': True})
+        self.assertEqual(self.status('other@example.com').get_json(), {'confirmed': False})
 
     # --- fail closed -------------------------------------------------------
 
