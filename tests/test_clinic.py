@@ -29,6 +29,7 @@ with patch.dict(os.environ, {}, clear=True), patch('dotenv.load_dotenv'):
 
 from backend import ai_analyzer, ai_budget, ai_cache, clinic, keyword_engine  # noqa: E402
 from backend.keyword_engine import CERTIFICATIONS, TECHNICAL_SKILLS  # noqa: E402
+from backend.resume_parser import extract_text_from_pdf  # noqa: E402
 
 app = app_module.app
 
@@ -689,6 +690,31 @@ class IdentifierTests(unittest.TestCase):
                      'Software Intern@Google\nReact.js work', 'Intern@Google\nB.Sc Computing', 'Intern@Google\nLondon\nB.Tech Computing',
                      'React.js\n@example.com', 'Engineer @ Yahoo.com', 'Scores 07 85 90 78 92', 'Scores: 07 85 90 78 92'):
             self.assertEqual(clinic.remove_identifiers(text), text)
+
+    def test_signs_as_the_font_inter_saves_them(self):
+        """A browser's PDF in Inter has private characters for some signs and figures."""
+        drawn = str.maketrans({'-': '\ue088', '(': '\ue081', ')': '\ue082', '@': '\ue087', ':': '\ue092', '+': '\ue09d', '\u2013': '\ue089'})
+        figures = str.maketrans('0123456789', ''.join(map(chr, range(0xe071, 0xe07b))))
+        for text in ('NRIC: 900101-14-5678', '900101-14-5678', 'Phone: 012-345 6789', '+60 12-345 6789', '555-123-4567', '(020) 7946-0958', 'JANE@EXAMPLE.COM',
+                     'Passport No: A12345678', 'AZ-104, 2019-2023, 2019 \u2013 2021', 'Salary 45000-60000', 'React.js @ example.com'):
+            for name in (text.translate(drawn), text.translate(figures), text.translate({**drawn, **figures})):
+                self.assertEqual(clinic.remove_identifiers(name), clinic.remove_identifiers(text), text)
+        for text in ('\uf0b7 Python 3 \uf0b7 SQL', '45000\uf0731200', '2019\uf095'):   # another font's icons
+            self.assertEqual(clinic.remove_identifiers(text), text)
+        self.assertEqual(clinic.remove_identifiers('2019\uf09507700 900123'), '2019\uf095[removed]')
+
+    def test_a_pdf_in_the_font_inter(self):
+        """tests/fixtures/inter-font.pdf: eight made-up lines printed from Chrome
+        in Inter 4.1, then the same lines with figures of equal width."""
+        text, error = extract_text_from_pdf(os.path.join(os.path.dirname(__file__), 'fixtures', 'inter-font.pdf'))
+        self.assertIsNone(error)
+        self.assertIn('\ue088', text)
+        once = 'NRIC: [removed]\n[removed]\nPhone: [removed]\n[removed]\n[removed]\n[removed]\n[removed]\nAZ-104, 2019-2023'
+        self.assertEqual(clinic.remove_identifiers(text).strip(), once + '\n' + once)
+
+    def test_an_id_card_number_with_invisible_marks(self):
+        for mark in ('\xad', '\u200b', '\xad\xad'):
+            self.assertEqual(clinic.remove_identifiers(f'900101{mark}14{mark}5678'), clinic.REMOVED, ascii(mark))
 
     def test_every_skill_before_an_at_sign_kept(self):
         spellings = {alias for aliases in keyword_engine.TERM_ALIASES.values() for alias in aliases if re.fullmatch(r'[\w .+#/&-]+', alias)}

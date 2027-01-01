@@ -285,6 +285,11 @@ _NO_WIDTH = "\u200b"
 _PLAIN = {**dict.fromkeys([0xa0, 0x1680, *range(0x2000, 0x200b), 0x202f, 0x205f, 0x3000, 0x0d], " "),
           **dict.fromkeys([0xad, *range(0x200c, 0x2010), *range(0x202a, 0x202f), *range(0x2060, 0x206a), 0xfeff], _NO_WIDTH),
           0x2010: "-", 0x2011: "-", 0x2012: "-", 0xff0d: "-", 0xff0b: "+", 0xff08: "(", 0xff09: ")", 0xff20: "@", 0xff1a: ":", 0xff0e: "."}
+# The font Inter draws some signs, and figures of equal width, with private
+# characters. A PDF saved from a browser gives those instead of "-", "@" or "7".
+_FONT_SIGNS = {start + i: sign for start, signs in (
+    (0xe06b, "0134690123456789013469()[]{}@-\u2013-\u2014\u2022\u25e6\u2043\u2023\u204c\u204d:,.:;<>\u2264\u2265=\u2260+-"),
+    (0xee47, ":(){}[](){}[]--"), (0xee5c, "+-"), (0xee6a, "+-")) for i, sign in enumerate(signs)}
 
 # "*+", "++" and "?+" keep all they matched, so a very long run stays quick.
 _EMAIL_RE = re.compile(r"(?P<n>[A-Za-z0-9._%+'\-]++(?P<at>@[A-Za-z0-9.\-]+\.[A-Za-z]{2,})?)")
@@ -436,7 +441,7 @@ _BROKEN_PHONE_RE = re.compile(
 _TIMES_RE = re.compile(r"(?:[01]\d|2[0-4])[0-5]\d ?[" + _DASH + r"/] ?(?:[01]\d|2[0-4])[0-5]\d(?!\d)")
 
 # ID numbers.
-_BROKEN_DASH = " ?[" + _DASH + r"] ?(?:[ \t]{0,2}\n[ \t]{0,3})?"   # the line may end after it
+_BROKEN_DASH = " ?[" + _DASH + _NO_WIDTH + r"]{1,2} ?(?:[ \t]{0,2}\n[ \t]{0,3})?"   # the line may end after it
 _WIDE_ID_CARD_RE = re.compile(r"(?<![\d+])(?P<n>\d{6}" + _BROKEN_DASH + r"\d\d" + _BROKEN_DASH + r"\d{4})" + _END)
 # A National Insurance number: two letters that can start one (or the usual
 # example, QQ), six digits in pairs and the last letter.
@@ -811,7 +816,7 @@ def remove_identifiers(text):
     if not text:
         return text
     # What an earlier run took out still answers its label.
-    text = text.replace(REMOVED, _CUT * len(REMOVED))
+    text = text.translate(_FONT_SIGNS).replace(REMOVED, _CUT * len(REMOVED))
     plain = text.translate(_PLAIN)
     cut = bytearray(len(text))
 
