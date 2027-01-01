@@ -23,9 +23,17 @@ class PhoneNumberTests(unittest.TestCase):
 
     def test_dates_and_rules_are_not_phone_numbers(self):
         for text in ("Analyst, 2019 - 2023", "2019 - 2023\n2015 - 2018", "2021\n2020\n2019", "01-2019 - 03-2023",
-                     "----------", "(          )", "2019-2023 2015-2018 12", "2019 - 2023\n100 people", "01-02-2019 - 03-04-2023"):
+                     "----------", "(          )", "2019-2023 2015-2018 12", "2019 - 2023\n100 people", "01-02-2019 - 03-04-2023",
+                     "2019 - 20\n2020 - 21\n2021 - 22\n2022 - 23", "05 2019 - 08 2021\n01 2017 - 04 2019", "Page 3\n----------"):
             with self.subTest(text=text):
                 self.assertFalse(self._phone(text))
+
+    def test_a_number_cut_by_other_marks_counts(self):
+        for number in ("030 / 123 45 67", "0475 / 12 34 56", "02/123 45 67", "+44 (0) 7700.900.123", "+1 (202) 555.0123",
+                       "(202) 555\u20130123", "0113 \u2013 496 0000", "9123 2034"):
+            for cv in ("Sam Taylor\nLeeds\n{}\nProfile", "Tel: {}\n\nProfile", "12 May 1990\n{}\n2019 - 2023\n"):
+                with self.subTest(number=number, cv=cv):
+                    self.assertTrue(self._phone(parser.clean_text(cv.format(number))))
 
     def test_phone_numbers_count(self):
         for text in ("07700 900123", "+44 7700 900123", "+44 (0)20 7946 0000", "(020) 7946 0000", "07700-900-123",

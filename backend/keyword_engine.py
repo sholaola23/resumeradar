@@ -1913,19 +1913,23 @@ def locate_job_terms(job_description, match_results):
 
 
 _YEARS = re.compile(r"(?<!\d)(?:19|20)\d\d\s*-\s*(?:19|20)\d\d(?!\d)")
+_DATE = re.compile(r"(?<!\d)(?:\d\d?[ -]){0,2}(?:19|20)\d\d(?:\s?-\s?\d\d?){0,2}(?!\d)")  # "01-2019", "2019 - 20"
+# "+44", "020" or four pairs in a row ("06 12 34 56 78") are a phone number, even beside a year
+_PHONE_SIGN = re.compile(r"^\+\D*\d|(?<!\d)0\d\d|(?<!\d)\d\d([ -])\d\d(?:\1\d\d){2,}(?!\d)")
 
 
 def _has_phone_number(text):
-    """A run of at least 8 digits that isn't made of dates ("2019 - 2023")."""
+    """A run of digits that isn't made of dates ("2019 - 2023"). Six are enough, because a
+    slash, full stop or long dash cuts a number short: "030 / 123 45 67"."""
+    def digits(run):
+        return sum(map(str.isdigit, run))
+
     for run in re.findall(r"\+?[\d\s()-]{10,}", text):
-        # "+44", "020" or four pairs in a row ("06 12 34 56 78") are a phone number, even beside a year
-        if not re.search(r"^\+|(?<!\d)0\d\d|(?<!\d)\d\d([ -])\d\d(?:\1\d\d){2,}(?!\d)", run):
-            run = _YEARS.sub(" ", run)
-            numbers = re.findall(r"\d+", run)
-            years = [number for number in numbers if re.fullmatch(r"(?:19|20)\d\d", number)]
-            if years and all(len(number) <= 2 or number in years for number in numbers):
-                continue  # "01-2019", "2019 2020 2021"
-        if sum(map(str.isdigit, run)) >= 8:
+        if _PHONE_SIGN.search(run) or digits(_DATE.sub(" ", run)) >= 6:
+            return True
+        # Half a number can look like a year: "9123 2034"
+        run = _YEARS.sub(" ", run)
+        if digits(run) >= 8 and re.search(r"(?<!\d)(?!(?:19|20)\d\d(?!\d))\d{3}", run):
             return True
     return False
 
