@@ -1612,23 +1612,39 @@ _FIRST_STAGE = (_GAP + r"(?:(?:the|my|full)" + _GAP + r")?(?:(?:foundation|pract
 _TOWARDS_IT = (
     r"\s*:\s*working\s+towards\b(?!" + _GAP + r"(?:(?:(?:my|the|an?)" + _GAP + r")?" + _NAMED +
     r"|(?:\w+" + _GAP + r"){0,3}(?:career|promotion|role|job|position)\b))")
+# "Not yet" and one word denies a qualification ("not yet begun", "not yet issued"), unless the
+# word is about using it, working or the next stage. With more words, only what they
+# name can deny it: "not yet passed the exam" does, "not yet started my first job" doesn't.
+_ABOUT_WORK = (r"(?:use[ds]?|utilised|employed|hired|deployed|worked|practi[sc]ed|needed|required|necessary|relevant|useful|expired|lapsed|"
+               r"experienced|promoted|relocated|moved|travelled|settled|decided|upgraded|updated|published|retired|confident|proficient|comfortable|fluent|expert|advanced|senior|chartered|practitioner|"
+               r"fellow|gold|blue|black|skilled|\w+ing|\d\w*|" + _NAMED + r")\b")
+_ITS_PARTS = (r"(?:exams?|examinations?|tests?|assessments?|papers?|course|cards?|certificates?|certification|qualification|"
+              r"licen[cs]e|accreditation|membership|degree|dissertation|thesis|modules?|units?|finals|coursework|final" + _GAP + r"year)\b"
+              r"(?!" + _GAP + r"(?:in|for|with|of|as)\b(?!" + _GAP + r"(?:\d|(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)\w*\b)))")
+_A_DATE = (r"(?:(?:in|on|until|till|before|for)" + _GAP + r")?(?:(?:early|mid|late|this|next)" + _GAP + r")?(?:\d{1,4}\b|(?:january|february|"
+           r"march|april|may|june|july|august|september|october|november|december|jan|feb|mar|apr|jun|jul|aug|sept?|oct|nov|dec|"
+           r"spring|summer|autumn|winter|year|month|week|term)\b)")
+# What can follow "not yet passed", "not held" or "not yet issued" when it is the qualification that is missing.
+_NOTHING_ELSE = (r"(?:" + _SO_FAR + r"|" + _GAP + r"(?:(?:for|it|this|one|mine|in" + _GAP + r"full)" + _SO_FAR + r"|(?:by|because|due|owing|as" + _GAP + r"a" + _GAP + r"result)\b|" + _A_DATE +
+                 r"|(?:(?:for|on|onto|the|my|an?|its|all|any|of|full|final|last|remaining|first|theory|practical|written|citb|two|three|[a-z]?\d+)" + _GAP + r"){0,4}" + _ITS_PARTS + r"))")
+_NOT_YET_GOT = (r"not\s+yet(?:(?!" + _GAP + r"held\b)" + _SO_FAR + r"|" + _GAP + r"(?:(?:fully|actually|formally|officially|even|quite|been)" + _GAP + r")?(?:"
+                r"(?!" + _ABOUT_WORK + r")\w+" + _NOTHING_ELSE + r"|in" + _GAP + r"(?:hand|place)\b|started" + _GAP +
+                r"(?:studying|revising|training|revision)" + _SO_FAR + r"))")
+_NOT_A_MEMBER = (r"not\s+yet" + _GAP + r"an?" + _GAP + r"(?:(?:full|registered)" + _GAP + r")?(?:holder|card\s?holder|member)\b")
 # "PRINCE2 – no commercial experience" and "CSCS card – not yet used on site" still hold
 # them, so only words about getting the qualification count here.
-_NOT_THERE = (r"(?:(?:" + _MARK + r"|\s+)not\s+yet\b(?:" + _SO_FAR + r"|" + _GAP +
-              r"(?:(?:fully|actually|formally)" + _GAP + r")?(?:held|passed|started|applied|enrolled|taken|sat|booked|issued|obtained|"
-              r"acquired|earned|achieved|gained|attempted|completed?|finished|awarded|received|an?" + _GAP + r"(?:full" + _GAP +
-              r")?(?:holder|member))\b(?!" + _GAP + r"(?:to|on|with|in|as|by)\b))|" + _MARK + _NONE +
+_NOT_THERE = (r"(?:(?:" + _MARK + r"|\s+)(?:" + _NOT_YET_GOT + r"|" + _NOT_A_MEMBER + r")"
+              r"|(?<!foundation)(?:" + _MARK + r"|" + _GAP + r")not\s+yet" + _GAP + r"an?" + _GAP + r"(?:qualified|certified)" + _GAP + r"practitioner\b|" + _MARK + _NONE +
               r"|(?:" + _MARK + r"|" + _GAP + r")(?:no|zero)\s+" + _KIND + r"{0,3}(?!experience|skill)" + _HELD + r"\b(?!" + _OF_SOMETHING_ELSE + r")"
               r"|\s*:\s*(?:limited|minimal)(?:" + _SO_FAR + r"|" + _GAP + r"(?!experience)" + _HELD + r"\b(?!" + _OF_SOMETHING_ELSE + r")))")
 # "PRINCE2, Kubernetes – none" denies the whole list, so the qualification too.
-_ALL_OF_IT = (_MARK + r"(?:" + _NONE + r"|(?:not\s+yet(?:" + _GAP + r"started)?|working\s+towards)" + _SO_FAR + r")")
+_ALL_OF_IT = (_MARK + r"(?:" + _NONE + r"|(?:not\s+yet(?:" + _GAP + r"(?:started|held)|(?!" + _GAP + r"held\b))|working\s+towards)" + _SO_FAR + r")")
 # Certificates whose names are also everyday skills, so "no experience" does deny them.
 _SKILLS_TOO = TECHNICAL_SKILLS | {"advanced networking", "data analytics"}
 _NOT_QUALIFIED = (
     r"(?:(?:" + _GAP + r"(?:\w+" + _GAP + r"){0,2}" + _QUALIFICATION +
     r"|" + _GAP + r"(?:foundation|practitioner|associate|professional|v?\d\w*))?(?:" + _NOT_THERE + r"|(?:" + _MARK + r"|" + _GAP + r")(?:"
-    + _NO_QUALIFICATION + r"|not\s+(?:yet\s+)?(?:(?!chartered)" + _NOW_QUALIFIED + r"|(?:held|obtained|achieved|passed|completed)\b)"
-    r"(?!" + _GAP + r"(?:for|to|with|in|as|by)\b)))"
+    + _NO_QUALIFICATION + r"|not\s+(?:(?!chartered)" + _NOW_QUALIFIED + r"|(?:held|obtained|achieved|passed|completed)\b)" + _NOTHING_ELSE + r"))"
     r"|" + _TOWARDS_IT + r"|" + _NO_STAGE + r"|" + _MARK + r"working\s+towards" + _GAP + r"(?:(?:the|my|an?)" + _GAP + r")?(?:first|green|cscs)" + _GAP + r"card\b"
     r"|(?<!card)" + _MARK + r"working\s+towards" + _FIRST_STAGE +
     r"|(?:" + _GAP + r"\w+){0,4}" + _MARK + r"working\s+towards" + _WHOLE_GOAL + r")")
@@ -1636,9 +1652,11 @@ _NOT_QUALIFIED = (
 # "BSc Accounting – not yet qualified", which is about the profession.
 _NOT_GRADUATED = (
     r"(?:(?:" + _GAP + r"\w+){0,4}" + _MARK + r"(?:working\s+towards" + _WHOLE_GOAL +
-    r"|not\s+(?:yet\s+)?(?:started|held|obtained|achieved|passed|completed|finished|awarded|graduated|submitted)\b"
-    r"(?!" + _GAP + r"(?:for|to|with|in|as|by)\b)(?<!passed(?=" + _GAP + r"(?:my|the)" + _GAP +
-    r"(?!final|last|exam|course|degree|year|module)))|not\s+yet" + _SO_FAR + r"|no\s+qualification\b" + _SO_FAR + r")"
+    r"|not\s+(?:started|held|obtained|achieved|passed|completed|finished|awarded|graduated|submitted)\b" + _NOTHING_ELSE +
+    r"|no\s+qualification\b" + _SO_FAR + r")"
+    # With no mark before it, "a degree but have not yet travelled" is about the person.
+    r"|(?:(?:" + _GAP + r"\w+){0,4}" + _MARK + r"|(?:" + _GAP + r"(?!(?:and|but|have|has|who|though|although|so|with|plus|while)\b|" + _NAMED + r")\w+){0,4}" + _GAP + r")"
+    r"(?!not\s+yet\s+(?:fully\s+)?" + _NOW_QUALIFIED + r")" + _NOT_YET_GOT +
     r"|" + _MARK + _NONE + r"|" + _TOWARDS_IT + r")")
 
 
@@ -1726,8 +1744,6 @@ def _positive_evidence(text):
               r"get\s+into|move\s+into|pick\s+up|gain|develop|study|train\s+in)\s+" + article +
               r"|(?<!machine\s)(?<!deep\s)\b(?:currently\s+)?(?:learning|studying)(?:\s*:)?\s+"
               r"|\b(?:working|work)\s+(?:towards|through)\s+" + article + r"(?:\w+\s+)?"
-              r"|\bworking\s+towards\s+" + article + r"(?:my\s+)?(?:exams?|accreditation|certification|"
-              r"qualification|membership|registration)\s+(?:with|of|in|from)\s+"
               r"|\b(?:route|course|programme|training)\s+leading\s+to\s+" + article +
               r"|\bbuild(?:ing)?\s+up\s+(?:my|more|some)\s+"
               # A career change names where the person is heading, not what they have done.
@@ -1776,6 +1792,11 @@ def _positive_evidence(text):
     listed = r'(?:' + term + r'|\0+(?:' + _GAP + r'\0+)*\)?)'
     text = re.sub(study + listed + r'(?:' + join + listed + r')*', blank, text, flags=re.I)
     terms = term + r'(?:' + join + term + r')*'
+    # "Working towards certification in PRINCE2, Python": only the name straight after it,
+    # and a certificate joined to it by "and" ("in PRINCE2 and ITIL").
+    certificate = r"(?<!\w)(?:" + "|".join(re.escape(name) for name in sorted(CERTIFICATIONS - _SKILLS_TOO, key=len, reverse=True)) + r")(?!\w)"
+    text = re.sub(r"\bworking\s+towards\s+" + article + r"(?:my\s+)?(?:exams?|accreditation|certification|qualification|"
+                  r"membership|registration)\s+(?:with|of|in|from)\s+(?!\s)" + term + r"(?:\s+(?:and|or)\s+(?!\s)" + certificate + r")*", blank, text, flags=re.I)
     text = re.sub(r'(?:' + prefix + r')(?!\s)' + terms + r'(?:\s+' + experience + r')?', blank, text, flags=re.I).replace("\0", " ")
     # "I have not yet held a site role or managed trades": everything up to
     # the end of that clause is something the person has not done.
