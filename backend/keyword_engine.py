@@ -896,7 +896,9 @@ _OTHER_SCRIPT_OR = re.compile("或者|或是|または|又は|もしくは|あ�
 # equivalent, so the list reads as a choice. That is only so when list marks are
 # all that stands between the names: any other word there may be an "and".
 _OR_EQUIVALENT = re.compile("(?:" + _OTHER_SCRIPT_OR.pattern + "|或)[ ]?[同相类類동유](?=[等当當似등사])")
-_ONLY_LISTED = re.compile(r"[。；;：:\r\n][^A-Za-z。；;：:\r\n]*([A-Za-z0-9 .+#()'/,，、-]+)$")
+# The list starts a sentence or line, or a clause of its own ("，持有CIMA、ACCA").
+_ONLY_LISTED = re.compile(r"(?:[。；;：:\r\n][^A-Za-zＡ-Ｚａ-ｚ。；;：:\r\n]*|[，,][^\x00-\x7f，。；：Ａ-Ｚａ-ｚ]+[ ]?)"
+                          r"([A-Za-z0-9Ａ-Ｚａ-ｚ０-９ .+#()'/,，、-]+)$")
 
 
 def _or_equivalent(match):
