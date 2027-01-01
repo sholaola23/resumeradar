@@ -249,6 +249,21 @@ class ScanTests(ClinicTestCase):
         spill.assert_not_called()
         self.assertNotIn('jane@example.com', self.fake.prompts[-1])
 
+    def test_a_cv_over_the_limit_is_refused_before_the_clean_up(self):
+        from docx import Document
+        buf = io.BytesIO()
+        doc = Document()
+        doc.add_paragraph('Python and SQL. ' * 4000)
+        doc.save(buf)
+        self.enter()
+        with patch.object(clinic, 'remove_identifiers') as clean_up:
+            r = self.client.post('/api/clinic/scan', data={
+                'job_description': JD, 'resume_file': (io.BytesIO(buf.getvalue()), 'cv.docx')})
+            self.assertIn('more text than a CV', r.get_json()['error'])
+            r = self.client.post('/api/clinic/rewrite', json={'resume_text': 'Python ' * 9000, 'job_description': JD})
+            self.assertEqual(r.status_code, 400)
+        clean_up.assert_not_called()
+
     def test_daily_device_limit_and_separate_devices(self):
         self.enter()
         for i in range(clinic.DAILY_LIMITS['scan']):

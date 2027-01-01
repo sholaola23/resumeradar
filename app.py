@@ -3757,8 +3757,8 @@ def clinic_scan():
         # Contact details are removed before anything else sees the text, but
         # the formatting check (local, rule-based) reads the original, so it
         # doesn't tell people to add details they had.
-        cv_text = clinic.remove_identifiers(parse_result["text"])
-        if _too_long(cv_text, MAX_RESUME_CHARS):
+        cv_text = parse_result["text"]   # its length is checked first, because the clean-up reads all of it
+        if _too_long(cv_text, MAX_RESUME_CHARS) or _too_long(cv_text := clinic.remove_identifiers(cv_text), MAX_RESUME_CHARS):
             return _clinic_json({"error": "That file holds more text than a CV usually does. Please paste just your CV.",
                                  "bad_file": bool(resume_file)}, 400)
 
