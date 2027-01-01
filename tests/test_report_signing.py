@@ -10,7 +10,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 with patch.dict(os.environ, {}, clear=True), patch('dotenv.load_dotenv'):
     import app as app_module  # noqa: E402
-from backend import report_signing  # noqa: E402
+from backend import ai_input, report_signing  # noqa: E402
 
 JOB = (
     'We are looking for a Cloud Engineer with AWS experience including EC2 S3 Lambda '
@@ -250,7 +250,13 @@ class ReportRoutesTest(unittest.TestCase):
 
     def test_email_says_when_ai_advice_is_missing(self):
         note = 'Some of the AI advice for this scan did not come through: strengths & <b>more</b>.'
-        for ai, says in (({'summary': 'Looks good.', 'partial_note': note}, True), ({'summary': 'Looks good.'}, False)):
+        cut = []
+        for cv, job in ((9000, 10), (10, 9000), (9000, 9000)):  # which text was too long for Claude
+            sent = ai_input.PromptText()
+            sent.cv('a b ' * cv, 6000), sent.job('a b ' * job, 3000)
+            cut.append(sent.note('The advice can miss, or be wrong about, anything after that.'))
+        for ai, says in (({'summary': 'Looks good.', 'partial_note': note}, True), ({'summary': 'Looks good.'}, False),
+                         *(({'summary': 'Looks good.', 'partial_note': text}, False) for text in cut)):
             with patch.object(app_module, 'get_ai_suggestions', return_value=ai):
                 scan = browser_round_trip(app_module.app.test_client().post(
                     '/api/scan', data={'job_description': JOB, 'resume_text': CV}).get_json())
@@ -262,6 +268,7 @@ class ReportRoutesTest(unittest.TestCase):
             html = send.call_args[0][0]['html']
             self.assertEqual('did not come through: strengths &amp; &lt;b&gt;more' in html, says)
             self.assertNotIn('<b>more', html)
+            self.assertEqual([text for text in cut if f'>{text}<' in html], [ai['partial_note']] if ai.get('partial_note') in cut else [])
 
     def test_unconfigured_email_does_not_use_a_send(self):
         redis = FakeRedis()
