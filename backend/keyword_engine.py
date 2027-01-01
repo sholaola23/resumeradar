@@ -893,18 +893,19 @@ def _fold_character(match):
 # Words for "or". Same length, so positions still line up.
 _OTHER_SCRIPT_OR = re.compile("或者|或是|または|又は|もしくは|あるいは|또는|혹은")
 
-# "No Python experience" and "Python not required" in those languages. The
-# English patterns in _positive_evidence cannot read them once the letters are
-# folded. A CV and an ad are read by separate patterns: "no Python" on a CV is
-# about its owner, but in an ad it usually turns people away ("没有Python经验的不要"),
-# so an ad drops a skill only when it says that skill is not needed.
-# Unclear wording keeps the skill: "没有 AWS 中断" is "no AWS outages".
-# "，" starts a new clause ("不会Java，Python熟练"); "、" goes on with the list.
+# "Python not required" in an ad in those languages. The English patterns in
+# _positive_evidence cannot read it once the letters are folded. An ad drops a
+# skill only when it says that skill is not needed: "no Python" alone usually
+# turns people away ("没有Python经验的不要"), so it keeps the skill.
+# A CV's "no Python experience" is not read, so the skill counts (Shola, 29 Dec
+# 2026): the same words are often about a team, a customer or the past, and
+# reading them took away skills people have.
+# "，" starts a new clause ("不要求Java，Python熟练"); "、" goes on with the list.
 # Nothing here crosses a line. The limits, and "+" (never give a match back), keep long lists quick.
 _LATIN_ITEM = r"(?<![A-Za-z0-9+#./_-])[A-Za-z][A-Za-z0-9+#./_-]{0,60}+"
 _AND = r"[ ]?(?:以及|及び|および|並びに|或者|或是|または|又は|또는|하고|이나|[、和或与與及跟とや나와과])[ ]?"
 _LATIN_LIST = _LATIN_ITEM + r"(?:" + _AND + _LATIN_ITEM + r"){0,12}+"
-# "没有Java，Python，SQL经验" denies the whole list; the items are bare to the end.
+# "无需Java，Python，SQL经验" waives the whole list; the items are bare to the end.
 _LATIN_COMMA_LIST = _LATIN_ITEM + r"(?:(?:" + _AND + r"|[ ]?[,，][ ]?)" + _LATIN_ITEM + r"){1,12}"
 _CLAUSE_END = r"(?=[ ]*(?:$|[。．，、,;；)）/|\r\n]))"
 _LIST_END = r"(?=[ ]*(?:$|[。；;\r\n]))"
@@ -916,62 +917,12 @@ _BEYOND = r"(?![^。；;，,\r\n]{0,8}(?:以外|之外))"
 _CANNOT = r"(?:不太会|不太會|不太熟悉|不会|不會|不懂|不熟悉|不了解|不擅长|不擅長|未掌握)"
 _HAVE_NOT = (r"(?:从未|從未|从没(?!有)|從沒(?!有)|没有|沒有|没|沒|未曾|未|无|無|缺乏)(?:掌握|熟悉|具备|具備|会|會|有)?(?:使用|接触|接觸|学习|學習|用|学|學|做)?[过過]?"
              r"(?:任何|什么|什麼|实际|實際|相关|相關)?")
-_NONE = r"(?:没有|沒有|无|無|なし|無し|未経験|経験なし|없음)"
 
 
 def _denied(words):
-    """`words` ("没有"), then the skills they are about."""
+    """`words` ("不要求"), then the skills they are about."""
     return (words + r"[ ]?(?:" + _LATIN_COMMA_LIST + r"(?:" + _EXPERIENCE_OF_IT + r"|" + _LIST_END + r")|"
             + _LATIN_LIST + r"(?:" + _ABOUT_IT + r"|" + _CLAUSE_END + r"))" + _BEYOND)
-
-
-_CV_DENIAL = re.compile(
-    _denied(_HAVE_NOT) + r"|" + _denied(_CANNOT) + r"|" + _CANNOT + r"(?:使用|用)?[ ]?" + _LATIN_LIST + _BEYOND +
-    # "Java，Python経験なし", "Pythonを使ったことがない", "Pythonは使えません"
-    r"|(?:(?<![^\n。；;])" + _LATIN_COMMA_LIST + r"|" + _LATIN_LIST + r")[ ]?"
-    r"(?:に関する|[のはをがも])?[ ]?(?:(?:使用した|使用|実務|業務|開発|使った|触った){0,2}(?:経験|知識|スキル|資格|こと)[はがも]?[ ]?(?:全く|まったく|全然|一切|まだ)?[ ]?"
-    r"(?:ない|なし|無し|無い|無|ありません|有りません|ございません)|(?:実務|業務)?未経験|(?:使えません|使えない|できません|できない|苦手(?:です)?|未使用)" + _CLAUSE_END + r")" +
-    r"|" + _LATIN_LIST + r"[ ]?(?:"
-    # "Python经验：无", "Python：なし", "Python: 없음"
-    r"(?:(?:的|の)?[ ]?(?:실무[ ]?|実務|開発)?" + _KNOWLEDGE + r"[ ]?[:：]?|[:：])[ ]?" + _NONE + _CLAUSE_END +
-    # "Python没有经验", "Python没用过", "Java不会"
-    r"|(?:方面|完全|从未|從未)?(?:(?:没有|沒有|没|沒|无|無)(?:经验|經驗|基础|基礎|(?:使用|接触|接觸|学习|學習|用|学|學|做)[过過])|不会|不會|不熟悉|不熟|不懂|不擅长|不擅長|不太了解|不了解|一无所知|一無所知)" + _CLAUSE_END + r"|(?:方面)?零基[础礎]" + _CLAUSE_END +
-    # "Python 경험 없음", "Python 못함". "없이", "없던" and "없으면" are "without", "had no" and "if not"
-    r"|(?:에[ ]?대한|[은는을를도])?[ ]?(?:(?:관련|실무|개발|사용(?:한|해[ ]?본)?)[ ]?){0,2}(?:(?:경험|경력|지식|적)[은이도]?[ ]?(?:전혀|아직)?[ ]?(?:없(?![이던으어])|전무)|미경험|못함|못합니다|모름|모릅니다)"
-    r"|(?:[은는을를])?[ ]?사용할[ ]?수[ ]?없습니다|[을를]?[ ]?(?:사용[ ]?|다룰[ ]?)?(?:할[ ]?)?줄[ ]?(?:모르(?!던)|모름|모릅|몰라))", re.MULTILINE)
-
-# The same words about somebody else, about the past, or taken back.
-_TEACHES = re.compile("培训|培訓|指导|指導|辅导|輔導|帮助|幫助|协助|協助|教授|授课|授課|讲解|講解|带领|帶領|带教|培养|培養|育成|研修|"
-                      "を教育|教育を|教育した|教育担当|説明|支援|サポート|向け|교육|지도|지원|멘토|설명|가르")
-_SOMEBODY = re.compile(r"[ ]?(?:方面|相关|相關|开发|開發|编程|編程|项目|項目|工作|使用){0,3}" + _KNOWLEDGE + r"?[ ]?"
-                       "(?:的(?!应届|應屆)|者|学员|學員|学生|同事|客户|团队|な(?!ので)|の(?!ため|状態)|는(?![ ]?(?:관계|상태))|新人|メンバー|社員|顧客|部下|학생|고객|팀원)")
-_KEEPS_BEFORE = re.compile("(?:并非|並非|不是|不能|不可|不得|绝非)[ ]?$|"
-                           "最初|起初|原本|当初|當初|当时|當時|以前|(?:入社時|入社当時)(?!から|より)|当時は|はじめは|入职时|入職時|刚入职|입사[ ]?당시|처음")
-_FROM_NONE = (re.compile("[从從][ ]?$"), re.compile("[^。；;]{0,6}(?:到|开始|開始|起步|成长|成長)"))
-_KEEPS_AFTER = re.compile("[ ]?(?:から|[时時]|之前|以前|前)")
-_NONE_THEN_SPACE = re.compile("(?:没有|沒有|无|無)[ ]")
-_FOR_SOMEBODY = re.compile("(?:(?<![因以])[为為]|[向给給对對帮幫教带帶让讓与與令]|(?<![即假])使|说服|說服|招聘|招募|录用|錄用|聘用|管理|面向|针对|針對|支持|鼓励|鼓勵|推动|組織|组织|安排|服务)[ ]?$")
-# People who are never the CV's owner: "没有AWS经验的管理层", "Python未経験者を採用し".
-_OTHERS = re.compile(r"[ ]?(?:方面|相关|相關|开发|開發|编程|編程|项目|項目|工作|使用){0,3}" + _KNOWLEDGE + r"?[ ]?(?:"
-                     "的[ ]?(?:同事|管理层|管理層|团队|團隊|客户|客戶|用户|用戶|员工|員工|部门|部門|业务人员|業務人員)|"
-                     "(?:の)?(?:者|人|方|新人|社員|メンバー|部下|チーム|顧客|部署|ユーザー)(?:たち)?(?:を|に|へ|と(?!して)|向け)|の(?:チーム|部署|顧客)|"
-                     "는[ ]?(?:팀|고객|동료|직원|부서|사용자|경영진))")
-_SKILL_LABEL = re.compile("(?:技能|语言|語言|技术|技術|工具|软件|スキル|言語|기술|언어)[^:：]{0,6}[:：][ ]?$")
-_CLAUSE_START = re.compile(r"[^。；;，,、()（）\r\n]*$")
-_CLAUSE = re.compile(r"(?:(?!但)[^。；;，,、()（）\r\n])*")
-
-
-def _cv_denies(text, start, end):
-    """Whether text[start:end], a denial, says the CV's owner lacks the skill."""
-    before = _CLAUSE_START.search(text[max(0, start - 60):start]).group(0)
-    after = _CLAUSE.match(text, end, end + 60).group(0)
-    if _KEEPS_BEFORE.search(before) or _KEEPS_AFTER.match(after) or _FROM_NONE[0].search(before) and _FROM_NONE[1].match(after):
-        return False
-    # "为没有Python经验的同事提供培训", not "无Python经验但参加过培训".
-    if _OTHERS.match(after) or _SOMEBODY.match(after) and (_FOR_SOMEBODY.search(before) or _TEACHES.search(before + after)):
-        return False
-    # "离职原因：无 Python, SQL": "none" answers what stands before it.
-    return not (re.search(r"[:：][ ]?$", before) and not _SKILL_LABEL.search(before) and _NONE_THEN_SPACE.match(text, start) and not re.match(_ABOUT_IT, after))
 
 
 _NOT_NEEDED = r"(?:无需|無需|无须|無須|不需要|不需|不必|不要求|不用)(?:掌握|熟悉|具备|具備|会|會|有|使用|任何|相关|相關){0,2}"
@@ -1007,16 +958,15 @@ def _fold_scripts(text, ad=False):
     """`text` as the English-language patterns can read it, the same length."""
     if not _OTHER_SCRIPT.search(text):
         return text
-    # "machine learning" is one item in a list, so a denial takes it whole, and
-    # never the words after it ("没有Java but strong Python").
-    items = _PHRASE_WITH_SPACES.sub(lambda match: match.group(0).replace(" ", "_"), text)
-    pattern, applies = (_AD_WAIVER, _ad_waives) if ad else (_CV_DENIAL, _cv_denies)
-    parts, cursor = [], 0
-    for match in pattern.finditer(items):
-        if applies(items, *match.span()):
-            parts += [text[cursor:match.start()], " " * len(match.group(0))]
-            cursor = match.end()
-    text = "".join(parts) + text[cursor:]
+    if ad:
+        # "machine learning" is one item in a list, so a waiver takes it whole.
+        items = _PHRASE_WITH_SPACES.sub(lambda match: match.group(0).replace(" ", "_"), text)
+        parts, cursor = [], 0
+        for match in _AD_WAIVER.finditer(items):
+            if _ad_waives(items, *match.span()):
+                parts += [text[cursor:match.start()], " " * len(match.group(0))]
+                cursor = match.end()
+        text = "".join(parts) + text[cursor:]
     text = _OTHER_SCRIPT_OR.sub(lambda match: "/".ljust(len(match.group(0))), text)
     return _OTHER_SCRIPT.sub(_fold_character, text)
 
