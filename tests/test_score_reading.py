@@ -184,6 +184,11 @@ class SkillsNextToOtherScripts(unittest.TestCase):
             with self.subTest(jd=jd):
                 self.assertEqual(score('CIMA, Excel, SQL', jd)['overall_score'], 100)
 
+    def test_and_or_equivalent_still_asks_for_both(self):
+        for jd in ('要求：PMP和CISSP或同等资格', '要求：PMP和CISSP或相关经验', 'PMPとCISSPまたは同等の資格'):
+            with self.subTest(jd=jd):
+                self.assertEqual(engine.extract_keywords_from_text(jd, strict=True)['certification_alternatives'], [])
+
     def test_full_width_headings_set_the_priority(self):
         for heads in (('Desirable：', 'Essential：'), ('Desirable:', 'Essential:')):
             jd = '{}\nDocker\n{}\nPython, SQL and Excel'.format(*heads)
@@ -301,6 +306,18 @@ class SkillsSplitOverTwoLines(unittest.TestCase):
         # "No formal project management" is denied; the rest of that line is not, as when nothing wraps.
         self.assertEqual(self.found('No formal project\nmanagement, Python, SQL'), {'python', 'sql'})
         self.assertEqual(self.found('No experience with power\nBI, Python'), {'python'})
+
+    def test_spaces_at_the_wrap_make_no_difference(self):
+        # "learning Python" alone is a skill still being learned; after "machine" it is not.
+        for wrap in ('\n', '\r\n', ' \n', '\n   '):
+            with self.subTest(wrap=wrap):
+                self.assertEqual(self.found(f'Delivered projects in machine{wrap}learning Python, SQL and Excel daily.'),
+                                 {'machine learning', 'python', 'sql', 'excel'})
+
+    def test_advice_covers_a_skill_split_at_the_start_of_a_sentence(self):
+        jd = 'Requirements\nYou know tools. AWS\nCertified is used with Jira, Kafka.'
+        advice = {item['keyword'] for item in engine.analyze_requirements('Java', jd, score('Java', jd))}
+        self.assertEqual(advice, {'aws certified', 'jira', 'kafka'})
 
     def test_a_skill_still_in_progress_does_not_take_the_line_before(self):
         jd = 'Requirements: Python, SQL, Excel, Tableau and stakeholder management.'
