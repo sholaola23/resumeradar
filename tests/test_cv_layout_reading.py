@@ -35,6 +35,23 @@ class PhoneNumberTests(unittest.TestCase):
                 with self.subTest(number=number, cv=cv):
                     self.assertTrue(self._phone(parser.clean_text(cv.format(number))))
 
+    def test_a_number_with_any_marks_is_read_whole(self):
+        for number in ("07700.900.123", "202.555.0123", "06.12.34.56.78", "0161 \u2013 496 2019", "0171/1234567",
+                       "+33 6.12.34.56.78", "(0161) \u2013 496 2019", "0602 \u2013 381 2082", "02/12 34 56 78"):
+            for dates in ("2019 - 2023", "2019 \u2013 2023", "01/2019 \u2013 03/2023", ""):
+                with self.subTest(number=number, dates=dates):
+                    cv = f"Sam Taylor\nLeeds\n{number}\nEXPERIENCE\nAnalyst, Example Ltd, {dates}\nManaged 12 people"
+                    self.assertTrue(self._phone(parser.clean_text(cv)))
+
+    def test_dates_times_and_money_with_any_marks(self):
+        for text in ("01/2019 \u2013 03/2023", "01.02.19 \u2013 03.04.23", "2019-01-02 \u2013 2023-03-04", "01/19 \u2013 03/23 2 years",
+                     "05 2019 \u2013 08 2021", "01/02/2019 \u2013 03/04/2023", "09.30 \u2013 17.30 7 days a week", "1.200.000 EUR",
+                     "2019/20 \u2013 2020/21", "Version 10.0.0.1", "01/2019\n03/2020\n05/2021", "01.02.2019 01.02.2020",
+                     "05.11.1992-03.09.1997 37.5 hours", "Analyst 03/2011 37.5 hours", "Analyst 05-02-16 Leeds",
+                     "Salary £25,000\n2019 - 2023", "Salary £25,000\n03 2026 - 05 2026"):
+            with self.subTest(text=text):
+                self.assertFalse(self._phone(text))
+
     def test_phone_numbers_count(self):
         for text in ("07700 900123", "+44 7700 900123", "+44 (0)20 7946 0000", "(020) 7946 0000", "07700-900-123",
                      "+65 9123 4567", "12 34 56 78", "+45 20 12 19 90", "+45 2012 1990", "2019 - 2023\n07700 900123",

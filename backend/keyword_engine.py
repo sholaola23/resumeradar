@@ -1913,14 +1913,32 @@ def locate_job_terms(job_description, match_results):
 
 
 _YEARS = re.compile(r"(?<!\d)(?:19|20)\d\d\s*-\s*(?:19|20)\d\d(?!\d)")
-_DATE = re.compile(r"(?<!\d)(?:\d\d?[ -]){0,2}(?:19|20)\d\d(?:\s?-\s?\d\d?){0,2}(?!\d)")  # "01-2019", "2019 - 20"
-# "+44", "020" or four pairs in a row ("06 12 34 56 78") are a phone number, even beside a year
-_PHONE_SIGN = re.compile(r"^\+\D*\d|(?<!\d)0\d\d|(?<!\d)\d\d([ -])\d\d(?:\1\d\d){2,}(?!\d)")
+_DATE = re.compile(r"(?<!\d)(?:\d\d?[ -]){0,2}(?:19|20)\d\d(?:\s?-\s?\d\d?){0,2}(?!\d)"
+                   r"|(?<![\d-])\d\d?-\d\d?-\d\d(?![\d-])")  # "01-2019", "2019 - 20"
+# "+44", "020" or four pairs in a row ("06 12 34 56 78") are a phone number, even beside a year.
+# "000" is the end of "£25,000".
+_PHONE_SIGN = re.compile(r"^\+\D*\d|(?<!\d)0(?!00)\d\d|(?<!\d)\d\d([ -])\d\d(?:\1\d\d){2,}(?!\d)")
+
+_DASH = r"\s*[-\u2010-\u2015\u2212]\s*"
+_MONTH_YEAR = r"(?:(?:0?[1-9]|1[0-2])[ ./-])?(?:19|20)\d\d"
+_FULL_DATE = (r"(?:(?:\d\d?[./-])?(?:0?[1-9]|1[0-2])[./-](?:19|20)\d\d|(?:19|20)\d\d[./-]\d\d?(?:[./-]\d\d?)?"
+              r"|\d\d?[./-]\d\d?[./-]\d\d)")
+# "01/02/2019", "2019-01-02", and from one date or time to another: "01/19 \u2013 03/23", "2019 \u2013 2023"
+_WHOLE_DATES = re.compile(r"(?<![\d./-])(?:" + _FULL_DATE + "(?:" + _DASH + _FULL_DATE + ")?"
+                          r"|\d\d?[./-]\d\d" + _DASH + r"\d\d?[./-]\d\d"
+                          r"|" + _MONTH_YEAR + _DASH + _MONTH_YEAR + r")(?![./-]?\d)")
+# 9 to 15 digits starting with "+" or "0", or 3-3-4 ("202.555.0123"), whatever marks are between them
+_MARKS = r"[ .()/\u2010-\u2015\u2212-]"
+_WHOLE_NUMBER = re.compile(r"(?<![\d.])(?<!\d[/-])(?:(?:\+(?=\d)\d?|\(?0(?=\d))(?:" + _MARKS + r"{0,4}\d){8,14}"
+                           r"|\(?\d{3}" + _MARKS + r"{1,4}\d{3}" + _MARKS + r"{1,3}\d{4})(?![./]?\d)")
 
 
 def _has_phone_number(text):
     """A run of digits that isn't made of dates ("2019 - 2023"). Six are enough, because a
     slash, full stop or long dash cuts a number short: "030 / 123 45 67"."""
+    if _WHOLE_NUMBER.search(_WHOLE_DATES.sub("|", text)):
+        return True
+
     def digits(run):
         return sum(map(str.isdigit, run))
 
@@ -1929,7 +1947,7 @@ def _has_phone_number(text):
             return True
         # Half a number can look like a year: "9123 2034"
         run = _YEARS.sub(" ", run)
-        if digits(run) >= 8 and re.search(r"(?<!\d)(?!(?:19|20)\d\d(?!\d))\d{3}", run):
+        if digits(run) >= 8 and re.search(r"(?<!\d)(?!(?:(?:19|20)\d\d|000)(?!\d))\d{3}", run):
             return True
     return False
 
