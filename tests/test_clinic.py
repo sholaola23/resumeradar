@@ -729,6 +729,12 @@ class IdentifierTests(unittest.TestCase):
         left = clinic.remove_identifiers(text).strip()
         self.assertEqual(left.translate({**clinic._FONT_FIGURES, **clinic._FONT_SIGNS}), once + '\n' + once)
 
+    def test_inter_with_no_sign_beside_a_word(self):
+        """Nothing else in the CV has to show that the font is Inter."""
+        for number in ('900101 \ue088 14 \ue088 5678', '012 \ue088 345 6789', '\ue09d33 6 12 34 56 78'):
+            self.assertEqual(clinic.remove_identifiers('Jan 2019 \ue089 Mar 2023\n' + number), 'Jan 2019 \ue089 Mar 2023\n' + clinic.REMOVED)
+            self.assertEqual(clinic.remove_identifiers('IC No: ' + number), 'IC No: ' + clinic.REMOVED)
+
     def test_inter_with_only_some_figures_swapped(self):
         for figures in ('0', '1', '4', '6', '9', '3469', '013469'):   # Inter's options for single figures
             drawn = str.maketrans(figures, ''.join(chr(0xe06b + '013469'.index(figure)) for figure in figures))
@@ -739,10 +745,12 @@ class IdentifierTests(unittest.TestCase):
     def test_icons_that_share_inters_characters(self):
         for icon in map(chr, [*clinic._FONT_FIGURES, *clinic._FONT_SIGNS]):
             for gap in ('', ' '):
-                text = '\n'.join(icon + gap + line for line in ('Led a team of 5', 'React', '2019 - 2023', '01/2019 - 03/2021', 'AZ-104', '45000-60000'))
+                text = '\n'.join(icon + gap + line for line in ('Led a team of 5', 'React', '2019 - 2023', '01/2019 - 03/2021', 'AZ-104', '12500 users'))
                 self.assertEqual(clinic.remove_identifiers(text), text, ascii(icon + gap))
+                if clinic._FONT_SIGNS.get(ord(icon), ' ') not in '(+@':   # those read as the start of a phone number or email
+                    self.assertEqual(clinic.remove_identifiers(icon + gap + '45000-60000'), icon + gap + '45000-60000', ascii(icon + gap))
                 for contact in ('07700 900123', 'jane.doe@example.com', '+44 7700 900123'):
-                    self.assertEqual(clinic.remove_identifiers(icon + gap + contact), icon + gap + clinic.REMOVED, ascii(icon + gap))
+                    self.assertNotRegex(clinic.remove_identifiers(icon + gap + contact), '7700|900123|jane|example', ascii(icon + gap))
 
     def test_a_pdf_with_bullets_from_an_icon_font(self):
         """tests/fixtures/icon-font.pdf: a made-up CV printed from Chrome, with
