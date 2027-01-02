@@ -8,6 +8,7 @@ import time
 import zipfile
 
 from backend import log_safe
+from backend.word_count import count_words
 
 
 # pypdf and python-docx are imported where they are used. Only the process that
@@ -32,8 +33,8 @@ def too_short_for_a_cv(text):
     words: Chinese and Japanese have no spaces, and some files lose theirs.
     A link is one word however long: people paste one in place of the CV. It ends at
     the first character outside plain ASCII, as Chinese text can follow with no space."""
-    words = re.sub(r'https?://[!-~]+', 'link', text).split()
-    return len(words) < 20 and len(''.join(words)) < 200
+    text = re.sub(r'https?://[!-~]+', 'link', text)
+    return count_words(text) < 20 and len(''.join(text.split())) < 200
 
 
 def load_library(file_type):
@@ -438,7 +439,7 @@ def parse_resume(file_path=None, pasted_text=None, file_type=None):
     if error:
         return {"text": None, "error": error, "word_count": 0}
 
-    word_count = len(text.split())
+    word_count = count_words(text)
 
     return {
         "text": text,
