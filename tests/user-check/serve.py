@@ -55,6 +55,7 @@ OUTBOX = []
 BEEHIIV = []
 # How the fake senders answer: 'ok', or a way they fail. Set through
 # /__user-check/beehiiv/<mode> and /__user-check/resend/<mode>; reset puts 'ok' back.
+# resend/down: refuses the email. resend/lost: sends it, but its answer never arrives.
 SENDERS = {'beehiiv': 'ok', 'resend': 'ok'}
 BLOCKED = []
 _lock = threading.Lock()
@@ -237,8 +238,8 @@ import resend  # noqa: E402
 
 
 def _fake_resend_send(params, *_, **__):
-    if SENDERS['resend'] != 'ok':
-        raise ConnectionError('user check: fake Resend is down')
+    if SENDERS['resend'] == 'down':
+        raise resend.exceptions.ResendError(429, 'rate_limit_exceeded', 'user check: refused', '')
     with _lock:
         OUTBOX.append({
             'to': list(params.get('to') or []),
@@ -247,6 +248,8 @@ def _fake_resend_send(params, *_, **__):
             'html': params.get('html', ''),
             'attachments': [a.get('filename') for a in params.get('attachments') or []],
         })
+    if SENDERS['resend'] == 'lost':
+        raise requests.ConnectionError('user check: the answer was lost')
     return {'id': f'fake-{len(OUTBOX)}'}
 
 
@@ -385,9 +388,18 @@ def _ai_mode(mode):
 
 @flask_app.get('/__user-check/sample-cv.docx')
 def _sample_docx():
+    return _docx(FIXTURES['cv_text'])
+
+
+@flask_app.get('/__user-check/short-cv.docx')
+def _short_docx():
+    return _docx('Jordan Example\nData analyst')  # its text is in a picture, say
+
+
+def _docx(text):
     from docx import Document
     doc = Document()
-    for line in FIXTURES['cv_text'].split('\n'):
+    for line in text.split('\n'):
         doc.add_paragraph(line)
     buf = io.BytesIO()
     doc.save(buf)
@@ -397,7 +409,7 @@ def _sample_docx():
 
 
 # The user check's own routes skip the app's rate limits.
-for _name in ('_outbox', '_beehiiv', '_blocked', '_reset', '_sample_docx', '_ai_mode', '_ai_reply', '_sender_mode'):
+for _name in ('_outbox', '_beehiiv', '_blocked', '_reset', '_sample_docx', '_short_docx', '_ai_mode', '_ai_reply', '_sender_mode'):
     resumeradar.limiter.exempt(flask_app.view_functions[_name])
 
 

@@ -26,8 +26,7 @@ SOURCES = [ROOT / 'app.py', *sorted((ROOT / 'backend').glob('*.py'))]
 # Where each outside call is made, and the test that breaks the service.
 CHECKED = {
     'app.py:_beehiiv_sign_up': 'test_newsletter_says_what_beehiiv_answered',
-    'app.py:_send_confirm_email': 'test_report_emails_say_when_resend_fails',
-    'app.py:email_report': 'test_report_emails_say_when_resend_fails',
+    'app.py:_send_email': 'test_report_emails_say_when_resend_fails',  # both report emails go through it
     'backend/ai_budget.py:billed_create': 'test_cover_letter_says_when_claude_fails',
 }
 # The switched-off CV builder (404) sends and charges through these files and functions.

@@ -28,6 +28,15 @@ def _load_docx():
     return Document
 
 
+def too_short_for_a_cv(text):
+    """The minimum for every CV, pasted or uploaded. Characters count as well as
+    words: Chinese and Japanese have no spaces, and some files lose theirs.
+    A link is one word however long: people paste one in place of the CV. It ends at
+    the first character outside plain ASCII, as Chinese text can follow with no space."""
+    text = re.sub(r'https?://[!-~]+', 'link', text)
+    return count_words(text) < 20 and len(''.join(text.split())) < 200
+
+
 def load_library(file_type):
     """Import what reading this type needs, ahead of reading it."""
     return {'pdf': _load_pypdf, 'docx': _load_docx}[file_type]()
@@ -379,7 +388,7 @@ def extract_text_from_paste(text):
 
     cleaned = clean_text(text)
 
-    if count_words(cleaned) < 20:
+    if too_short_for_a_cv(cleaned):
         return None, "The pasted text seems too short to be a CV. Please paste your full CV content."
 
     return cleaned, None
