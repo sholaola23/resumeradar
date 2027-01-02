@@ -208,12 +208,28 @@ class SkillsNextToOtherScripts(unittest.TestCase):
                 self.assertEqual(engine.extract_keywords_from_text(jd, strict=True)['certification_alternatives'],
                                  [{'cima', 'acca'}])
 
-    def test_and_or_equivalent_still_asks_for_both(self):
-        for jd in ('要求：PMP和CISSP或同等资格', '要求：PMP和CISSP或相关经验', 'PMPとCISSPまたは同等の資格',
-                   'PMP 및 CISSP 또는 동등 자격 필수', '持有 PMP 且 CISSP 或同等资格', 'PMP 并 CISSP 或同等资格',
-                   'PMP和CISSP、CIMA或同等资格', '持有PMP和CISSP，CIMA或同等资格', 'PMP 两者 CISSP 或同等资格'):
-            with self.subTest(jd=jd):
-                self.assertEqual(engine.extract_keywords_from_text(jd, strict=True)['certification_alternatives'], [])
+    def test_a_word_between_names_ends_the_choice(self):
+        # As "and" does in English. Someone with only the PMP is told what is missing.
+        skills = '. Excel, SQL.'
+        for names in ('PMP和CISSP或同等资格', 'PMP和CISSP或相关经验', 'PMPとCISSPまたは同等の資格',
+                      'PMP 및 CISSP 또는 동등 자격 필수', '持有 PMP 且 CISSP 或同等资格', 'PMP 并 CISSP 或同等资格',
+                      'PMP和CISSP、CIMA或同等资格', '持有PMP和CISSP，CIMA或同等资格', 'PMP and CISSP、CIMA 或同等资格',
+                      'PMP 两者 CISSP 或同等资格'):
+            with self.subTest(names=names):
+                choices = engine.extract_keywords_from_text(names + skills, strict=True)['certification_alternatives']
+                self.assertNotIn('pmp', set().union(*choices))
+                missing = terms(score('PMP, Excel, SQL', names + skills), 'missing_keywords')
+                self.assertEqual(missing, {'cissp', 'cima'} if 'CIMA' in names else {'cissp'})
+
+    def test_a_choice_beside_another_certificate_is_kept(self):
+        for names in ('PMP优先\nCISSP或CISM', 'CISSP或CISM证书，PMP优先', 'CISSP 또는 CISM 자격증 PMP 우대', 'CISSP或CISM和PMP'):
+            with self.subTest(names=names):
+                self.assertEqual(engine.extract_keywords_from_text(names, strict=True)['certification_alternatives'],
+                                 [{'cissp', 'cism'}])
+        # One certificate read in two parts is still one.
+        jd = 'PMP和Certified Kubernetes Administrator (CKA)'
+        self.assertEqual(engine.extract_keywords_from_text(jd, strict=True)['certification_alternatives'],
+                         [{'certified kubernetes', 'cka'}])
 
     def test_full_width_headings_set_the_priority(self):
         for heads in (('Desirable：', 'Essential：'), ('Desirable:', 'Essential:')):

@@ -1454,22 +1454,12 @@ _CERT_JOIN = re.compile(r"(?:\s*(?:[-–]\s*)?(?:\w{1,3}|associate|professional|
 _CERT_SAME = re.compile(r"\s*(?:[-–]\s*)?(?:(?:administrator|associate|professional|developer)\s*)?(?:\(\s*)?", re.IGNORECASE)
 _CERT_OR_AFTER = re.compile(r"(?:\s+\w{1,3})?\s*(?:,\s*)?(?:or|/)\s*\w", re.IGNORECASE)
 
-# Nothing but Chinese, Japanese or Korean words between two names, such as "和".
-_WORDS_ONLY = re.compile(rf"(?=.*{_WORD_MARK})[\s{_WORD_MARK}]+")
-
 
 def _certification_alternatives(text, spans):
     """Groups of certifications a job ad offers as a choice, as frozensets."""
     groups, run = [], []
-    # "PMP和CISSP或CISM" isn't plainly "one of these", so it asks for them all.
-    spans = sorted(spans)
-    words = [(left[1], right[0]) for left, right in zip(spans, spans[1:])
-             if _WORDS_ONLY.fullmatch(text[left[1]:right[0]])]
-    words_start, words_end = {start for start, _ in words}, {end for _, end in words}
 
     def close():
-        if run[0][0] in words_end or run[-1][1] in words_start:
-            return
         terms = {term for _, _, joined in run for term in joined.split("\0")}
         joiners = [text[a[1]:b[0]] for a, b in zip(run, run[1:])]
         same = any("\0" in joined for _, _, joined in run)
@@ -1480,7 +1470,7 @@ def _certification_alternatives(text, spans):
                 groups.remove(other)
             groups.append(frozenset(terms))
 
-    for span in spans:
+    for span in sorted(spans):
         if run and span[0] >= run[-1][1] and _CERT_SAME.fullmatch(text[run[-1][1]:span[0]]):
             run[-1] = (run[-1][0], max(run[-1][1], span[1]), run[-1][2] + "\0" + span[2])
             continue
