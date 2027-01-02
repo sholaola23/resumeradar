@@ -3819,8 +3819,8 @@ def clinic_scan():
         # Contact details are removed before anything else sees the text, but
         # the formatting check (local, rule-based) reads the original, so it
         # doesn't tell people to add details they had.
-        cv_text = clinic.remove_identifiers(parse_result["text"])
-        if _too_long(cv_text, MAX_RESUME_CHARS):
+        cv_text = parse_result["text"]   # its length is checked first, because the clean-up reads all of it
+        if _too_long(cv_text, MAX_RESUME_CHARS) or _too_long(cv_text := clinic.remove_identifiers(cv_text), MAX_RESUME_CHARS):
             return _clinic_json({"error": "That file holds more text than a CV usually does. Please paste just your CV.",
                                  "bad_file": bool(resume_file)}, 400)
 
@@ -3883,7 +3883,10 @@ def clinic_rewrite():
         return _clinic_json({"error": CLINIC_REENTER_MESSAGE, "reenter": True}, 401)
     try:
         data = request.get_json(silent=True) or {}
-        resume_text = clinic.remove_identifiers(str(data.get('resume_text') or '').strip())
+        resume_text = str(data.get('resume_text') or '').strip()
+        if _too_long(resume_text, MAX_RESUME_CHARS):   # before the clean-up, which reads all of it
+            return _clinic_json({"error": "Please check your CV first."}, 400)
+        resume_text = clinic.remove_identifiers(resume_text)
         job_description = str(data.get('job_description') or '').strip()
         if len(resume_text) < 50 or _too_long(resume_text, MAX_RESUME_CHARS):
             return _clinic_json({"error": "Please check your CV first."}, 400)
