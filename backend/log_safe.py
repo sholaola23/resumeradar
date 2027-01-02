@@ -67,4 +67,8 @@ def describe(error):
     """Return e.g. 'APIStatusError (status 429)' or 'KeyError'."""
     name = type(error).__name__
     status = getattr(error, 'status_code', None)
+    if type(error).__module__.startswith('resend.'):
+        # Resend keeps the status in `code`, sometimes as text.
+        code = str(getattr(error, 'code', ''))
+        status = int(code) if re.fullmatch(r'[1-5][0-9]{2}', code) else None
     return f"{name} (status {status})" if isinstance(status, int) else name

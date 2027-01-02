@@ -26,6 +26,35 @@ test.describe('Scan with a CV and a job description', () => {
     await expect(page.locator('#missingKeywords')).not.toBeEmpty();
   });
 
+  test('a file we cannot score says why beside the file, not under the scan button', async ({ page, guard }) => {
+    guard.allowConsole.push(/status of 400/);
+    await page.goto('/');
+    const files = page.locator('#resumeFile');
+    const error = page.locator('#uploadError');
+    await files.setInputFiles({ name: 'photo.png', mimeType: 'image/png', buffer: Buffer.from('x') });
+    await expect(error).toHaveText("That file isn't a PDF or DOCX. Please choose one of those or paste your CV text.");
+    // The refused file is dropped, so Scan can't send it.
+    expect(await files.evaluate((el: HTMLInputElement) => el.files!.length)).toBe(0);
+    const docx = await (await page.request.get('/__user-check/short-cv.docx')).body();
+    await files.setInputFiles({
+      name: 'short_cv.docx',
+      mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+      buffer: docx,
+    });
+    await expect(error).toBeHidden();
+    await page.locator('#jobDescription').fill(fixtures.job_description);
+    await page.locator('#scanBtn').click();
+    await expect(error).toHaveText("We found almost no text in that file, so we can't score it. Please paste your CV text instead.");
+    await expect(error).toBeInViewport();
+    await expect(page.locator('#removeFile')).toBeFocused();
+    await expect(page.locator('#errorMessage')).toBeHidden();
+    await expect(page.locator('#results')).toBeHidden();
+    await checkPage(page, 'file with almost no text');
+    await page.keyboard.press('Enter'); // Remove takes its error with it
+    await expect(error).toBeHidden();
+    await expect(page.locator('#dropZone')).toBeFocused();
+  });
+
   test('scan with pasted text shows the results page with suggestions', async ({ page }) => {
     await scanPasted(page);
     await expect(page.locator('#scoreHeading')).toContainText(/keyword coverage|match/i);
@@ -191,7 +220,7 @@ test.describe('CV file too large', () => {
 
   for (const [label, file, message] of [
     ['a file over 5 MB', pdf(LIMIT + 1), TOO_LARGE],
-    ['a file of the wrong type', { ...pdf(10), name: 'cv.txt', mimeType: 'text/plain' }, 'Please upload a PDF or DOCX file.'],
+    ['a file of the wrong type', { ...pdf(10), name: 'cv.txt', mimeType: 'text/plain' }, "That file isn't a PDF or DOCX. Please choose one of those or paste your CV text."],
   ] as const) {
     test(`home page: ${label} is refused and never sent`, async ({ page }) => {
       const sent: string[] = [];
@@ -550,7 +579,7 @@ for (const [state, label] of [
       await button.click();
       expect((await call).status()).toBe(state === 'budget-spent' ? 503 : 500);
       await expect(page.locator('#coverLetterError')).toContainText(
-        state === 'budget-spent' ? 'temporarily unavailable' : 'Could not generate cover letter',
+        state === 'budget-spent' ? 'free AI allowance for today has been used up. Please try again tomorrow.' : 'Could not generate cover letter',
       );
       // The note above already says the key points work, so the error doesn't repeat it.
       await expect(page.locator('#coverLetterError')).not.toContainText('key points above');
@@ -693,7 +722,7 @@ test.describe('Broken AI replies', () => {
     await expectScanResults(page);
     const cv = /Your CV is long, so the AI only read about the first \d\d% of it\./;
     const job = /The job description is long, so the AI only read about the first \d\d% of it\./;
-    for (const said of [cv, job, /The keyword results cover all of it\./]) await expect(page.locator('#aiRestNote')).toHaveText(said);
+    for (const said of [cv, job, /The advice can miss, or be wrong about, anything after that\./, /The keyword results cover all of it\./]) await expect(page.locator('#aiRestNote')).toHaveText(said);
     await expect(page.locator('#aiSuggestions')).toContainText('Clear SQL and Python work');
     await page.locator('#aiRestNote').scrollIntoViewIfNeeded();
     await checkPage(page, 'results long CV');
@@ -702,11 +731,39 @@ test.describe('Broken AI replies', () => {
     expect(await page.evaluate(() => navigator.clipboard.readText())).toMatch(cv);
     await page.locator('#generateCoverLetterBtn').click();
     await expect(page.locator('#coverLetterBody')).not.toBeEmpty();
-    for (const said of [cv, job]) await expect(page.locator('#coverLetterError')).toHaveText(said);
+    for (const said of [cv, job, /Check the letter against your full CV and job description before you send it/]) await expect(page.locator('#coverLetterError')).toHaveText(said);
     await expect(page.locator('#coverLetterError')).toHaveClass('cl-note'); // the letter was written, so not an error
     await page.locator('#coverLetterError').scrollIntoViewIfNeeded();
     await checkPage(page, 'cover letter long CV');
   });
+
+  for (const [name, cvCut, jobCut, advice] of [
+    ['only a long CV', true, false, 'Check the letter against your full CV before you send it, for anything it gets wrong or leaves out.'],
+    ['only a long job advert', false, true, 'Read the rest of the job description, and add anything important that the letter leaves out.'],
+    ['nothing too long', false, false, ''],
+  ] as const) {
+    test(`${name}: each note names only what was cut`, async ({ page }) => {
+      await page.goto('/');
+      await page.locator('#jobDescription').fill(fixtures.job_description + (jobCut ? '\nYou will keep the stock records up to date.'.repeat(80) : ''));
+      await page.locator('.tab-btn[data-tab="paste"]').click();
+      await page.locator('#resumeText').fill(fixtures.cv_text + (cvCut ? '\nKept weekly stock records for the shop.'.repeat(200) : ''));
+      await page.locator('#scanBtn').click();
+      await expectScanResults(page);
+      await expect(page.locator('#aiSuggestions')).toContainText('Clear SQL and Python work');
+      await page.locator('#copyReportBtn').click();
+      await expect(page.locator('#toastMessage')).toContainText('Report copied');
+      const copied = await page.evaluate(() => navigator.clipboard.readText());
+      await page.locator('#generateCoverLetterBtn').click();
+      await expect(page.locator('#coverLetterBody p')).not.toHaveCount(0); // written
+      if (advice) await expect(page.locator('#coverLetterError')).toContainText(`% of it. ${advice}`);
+      else await expect(page.locator('#coverLetterError')).toBeHidden();
+      const letterNote = (await page.locator('#coverLetterError').textContent()) ?? '';
+      for (const text of [(await page.locator('#aiRestNote').textContent()) ?? '', copied, letterNote]) {
+        expect(text.includes('Your CV is long')).toBe(cvCut);
+        expect(text.includes('The job description is long')).toBe(jobCut);
+      }
+    });
+  }
 
   test('a reply with nothing usable gives the report without AI', async ({ page }) => {
     for (const text of ['Sorry, I cannot help with that.', '', '{"summary": "Cut o', '```json']) {
@@ -869,7 +926,7 @@ test.describe('Report: download and email', () => {
     expect((await download).suggestedFilename()).toMatch(/\.pdf$/);
   });
 
-  test('a wrong address shows its error by the field, or in front of the email dialog', async ({ page, guard }) => {
+  test('a wrong address shows its error by the field', async ({ page, guard }) => {
     guard.allowConsole.push(/status of 400/);
     await scanPasted(page);
     await page.locator('#emailReportBtn').click();
@@ -881,17 +938,393 @@ test.describe('Report: download and email', () => {
     await expect(input).toHaveAccessibleDescription('Please provide a valid email address.');
     await expect(input).toBeFocused();
     await checkPage(page, 'email dialog error');
-    // Typing clears it. An address only the server refuses gets the toast.
-    await input.fill('jordan@example');
+    // Typing clears it. An address only the server refuses gets the same error.
+    await input.fill('jordan@exa;mple.com');
     await expect(page.locator('#emailError')).toBeEmpty();
     await expect(input).not.toHaveAttribute('aria-invalid');
+    const refused = page.waitForResponse(isApi('/api/email-report'));
     await page.locator('#sendEmailBtn').click();
-    await expect(page.locator('#toast')).toBeVisible();
-    const inFront = await page.locator('#toast').evaluate((toast) => {
-      const box = toast.getBoundingClientRect();
-      return toast.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
+    expect((await refused).status()).toBe(400);
+    await expect(page.locator('#emailError')).toHaveText('Please provide a valid email address.');
+    await expect(input).toHaveAttribute('aria-invalid', 'true');
+    await expect(input).toBeFocused();
+    await expect(page.locator('#emailSendError')).toBeHidden();
+  });
+
+  test('a wrong address is also caught on leaving the field, and Cancel still works', async ({ page }) => {
+    await scanPasted(page);
+    await page.locator('#emailReportBtn').click();
+    const input = page.locator('#emailInput');
+    await input.press('Tab'); // an empty field is not an error yet
+    await expect(page.locator('#emailError')).toBeEmpty();
+    await input.fill('jordan@example');
+    await expect(page.locator('#emailError')).toBeEmpty(); // nor while typing
+    await input.press('Tab');
+    await expect(page.locator('#emailError')).toHaveText('Please provide a valid email address.');
+    await expect(input).not.toBeFocused();
+    await input.fill('jordan@example');
+    await page.locator('#cancelModal').click();
+    await expect(page.locator('#emailModal')).toBeHidden();
+  });
+
+  const NOT_SENT = "The email wasn't sent. Please try again in a few minutes, or download your report instead.";
+  const NOT_CONFIRMED = "We couldn't confirm the email was sent. Check your inbox and spam folder before trying again.";
+  const askForReport = async (page: Page, address: string) => {
+    await page.locator('#emailReportBtn').click();
+    await page.locator('#emailInput').fill(address);
+    await page.locator('#sendEmailBtn').click();
+  };
+  const outboxFor = async (page: Page, address: string) =>
+    ((await (await page.request.get('/__user-check/outbox')).json()) as any[]).filter((m) => m.to.includes(address));
+  // The email box's controls that something else sits on top of.
+  const coveredInBox = (page: Page) => page.evaluate(() => ['emailInput', 'cancelModal', 'sendEmailBtn', 'closeModal', 'toastClose'].filter((id) => {
+    const el = document.getElementById(id)!;
+    const r = el.getBoundingClientRect();
+    return ![r.top + 2, r.bottom - 2].every((y) => el.contains(document.elementFromPoint(r.x + r.width / 2, y)));
+  }));
+  const pressConfirm = async (page: Page, address: string) => {
+    const token = /confirm-email\?t=([^\s"&]+)/.exec((await outboxFor(page, address)).at(-1).text)?.[1];
+    const inbox = await page.context().newPage();
+    await inbox.goto(`/confirm-email?t=${token}`);
+    await inbox.getByRole('button').first().click();
+    await expect(inbox.locator('body')).toContainText(/confirmed/i);
+    await inbox.close();
+    await page.bringToFront();
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  };
+
+  test('an email that was refused says so in the box, and the message stays', async ({ page, guard }) => {
+    guard.allowConsole.push(/status of 500/);
+    await scanPasted(page);
+    await page.request.post('/__user-check/resend/down');
+    await askForReport(page, 'jordan@example.com');
+    const error = page.locator('#emailSendError');
+    await expect(page.locator('#emailModal').getByRole('alert').filter({ hasText: NOT_SENT })).toBeVisible();
+    await expect(page.locator('#sendEmailBtn')).toBeFocused();
+    await expect(page.locator('#emailInput')).toHaveValue('jordan@example.com');
+    await page.waitForTimeout(4000); // longer than the pop-up message it replaced
+    await expect(error).toBeInViewport({ ratio: 1 });
+    const box = (await error.boundingBox())!;
+    const buttons = (await page.locator('#emailFormStep .modal-actions').boundingBox())!;
+    expect(box.y + box.height, 'error above the buttons').toBeLessThanOrEqual(buttons.y);
+    await checkPage(page, 'email not sent');
+    await page.locator('#emailInput').fill('sam@example.com');
+    await expect(error).toBeHidden();
+    // It really can be tried again.
+    await page.request.post('/__user-check/resend/ok');
+    await page.locator('#sendEmailBtn').click();
+    await expect(page.locator('#emailWaitText')).toContainText('sam@example.com');
+  });
+
+  const isRoute = /\/api\/email-report$/;
+  // Every way the answer can be lost after the email has gone.
+  const LOST: Record<string, (page: Page) => Promise<unknown>> = {
+    'between us and Resend': (page) => page.request.post('/__user-check/resend/lost'),
+    'between us and the visitor': (page) => page.route(isRoute, async (route) => {
+      await route.fetch();
+      await route.abort('connectionreset');
+    }, { times: 1 }),
+    'behind a gateway error page': (page) => page.route(isRoute, async (route) => {
+      await route.fetch();
+      await route.fulfill({ status: 502, contentType: 'text/html', body: '<h1>Bad gateway</h1>' });
+    }, { times: 1 }),
+    'cut short': (page) => page.route(isRoute, async (route) => {
+      await route.fetch();
+      await route.fulfill({ status: 200, contentType: 'application/json', body: '{"stat' });
+    }, { times: 1 }),
+  };
+  for (const [how, lose] of Object.entries(LOST)) {
+    test(`an answer lost ${how} never says the email failed or was sent`, async ({ page, guard }) => {
+      guard.allowConsole.push(/status of 50[02]|ERR_CONNECTION_RESET/);
+      const address = `lost.${test.info().project.name}@example.com`;
+      await scanPasted(page);
+      await lose(page);
+      await askForReport(page, address);
+      const error = page.locator('#emailSendError');
+      await expect(error).toHaveText(NOT_CONFIRMED);
+      await expect(page.locator('#toast')).toBeHidden();
+      await page.request.post('/__user-check/resend/ok');
+      if (how === 'between us and Resend') await checkPage(page, 'email not confirmed');
+
+      // The link did arrive, so pressing it still brings the report, once.
+      expect(await outboxFor(page, address)).toHaveLength(1);
+      const lostReport = how === 'between us and the visitor';
+      if (lostReport) await lose(page);
+      await pressConfirm(page, address);
+      if (lostReport) {
+        // Now the report's own answer is lost: say so, and don't send it again.
+        await expect.poll(async () => (await outboxFor(page, address)).length).toBe(2);
+        await expect(error).toHaveText(NOT_CONFIRMED);
+        await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+        await page.waitForTimeout(6000); // past the next check for a confirmed address
+      } else {
+        await expect(page.locator('#toastMessage')).toContainText(`Report sent to ${address}`, { timeout: 20_000 });
+      }
+      expect(await outboxFor(page, address)).toHaveLength(2);
     });
-    expect(inFront, 'the error is in front of the dialog').toBe(true);
+  }
+
+  test('a lost report is not sent twice when the page did not see the address confirmed', async ({ page, guard }) => {
+    guard.allowConsole.push(/ERR_CONNECTION_RESET/);
+    const address = `twice.${test.info().project.name}@example.com`;
+    await scanPasted(page);
+    await askForReport(page, address);
+    await page.locator('#emailChangeBtn').click(); // the page stops waiting for the link
+    const [link] = await outboxFor(page, address);
+    const token = /confirm-email\?t=([^\s"&]+)/.exec(link.text)?.[1] ?? '';
+    expect((await page.request.post('/confirm-email', { form: { t: token } })).status()).toBe(200);
+    await LOST['between us and the visitor'](page);
+    await page.locator('#emailInput').fill(address.toUpperCase());
+    await page.locator('#sendEmailBtn').click();
+    await expect(page.locator('#emailSendError')).toHaveText(NOT_CONFIRMED);
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await page.waitForTimeout(6000); // past the next check for a confirmed address
+    const all = (await (await page.request.get('/__user-check/outbox')).json()) as any[];
+    expect(all.map((m) => m.attachments.length)).toEqual([0, 1]);
+  });
+
+  test('a report that fails while the box is closed says why, and the box shows it when opened', async ({ page, guard }) => {
+    guard.allowConsole.push(/status of 500/);
+    const address = `closed.${test.info().project.name}@example.com`;
+    await scanPasted(page);
+    await askForReport(page, address);
+    await page.locator('#closeModal').click();
+    await expect(page.locator('#emailModal')).toBeHidden();
+    await page.request.post('/__user-check/resend/down');
+    await pressConfirm(page, address);
+    await expect(page.locator('#toastMessage')).toHaveText(NOT_SENT);
+    await page.waitForTimeout(4000); // longer than a passing message
+    await expect(page.locator('#toast')).toBeVisible();
+    await expect(page.locator('#emailModal')).toBeHidden();
+    await page.setViewportSize({ width: test.info().project.name === 'phone-375' ? 375 : 1280, height: 553 });
+    await page.locator('#emailReportBtn').click();
+    await expect(page.locator('#emailSendError')).toHaveText(NOT_SENT);
+    await expect(page.locator('#emailSendError')).toBeFocused(); // no keyboard over it
+    await expect.poll(async () => {
+      const box = (await page.locator('#emailSendError').boundingBox())!;
+      const buttons = (await page.locator('#emailFormStep .modal-actions').boundingBox())!;
+      return box.y >= 0 && box.y + box.height <= buttons.y;
+    }, 'the reason is on screen, above the buttons').toBe(true);
+    await expect(page.locator('#emailInput')).toHaveValue(address);
+    await expect(page.locator('#toast')).toBeHidden(); // said once
+    await checkPage(page, 'email box opened after a report failed');
+  });
+
+  // The page must never open the box, or put focus on a button, under someone's typing.
+  for (const [what, fail] of [
+    ['loses one answer', (page: Page) => LOST['between us and the visitor'](page)],
+    ['loses every answer', (page: Page) => page.request.post('/__user-check/resend/lost')],
+    ['is refused', (page: Page) => page.request.post('/__user-check/resend/down')],
+  ] as [string, (page: Page) => Promise<unknown>][]) {
+    test(`a report that ${what} while the visitor types does not take their keys`, async ({ page, guard }) => {
+      guard.allowConsole.push(/status of 500|ERR_CONNECTION_RESET/);
+      const address = `typing.${what.length}.${test.info().project.name}@example.com`;
+      await scanPasted(page);
+      await askForReport(page, address);
+      await expect(page.locator('#emailWaitText')).toContainText(address);
+      await page.locator('#closeModal').click();
+      await page.locator('#rescanUpdatedBtn').click();
+      await page.locator('[data-tab=paste]').click();
+      const cv = page.locator('#resumeText');
+      await cv.fill('');
+      await cv.focus();
+      await fail(page);
+      let sends = 0;
+      page.on('request', (r) => { if (isRoute.test(r.url())) sends += 1; });
+      const token = /confirm-email\?t=([^\s"&]+)/.exec((await outboxFor(page, address)).at(-1).text)?.[1] ?? '';
+      expect((await page.request.post('/confirm-email', { form: { t: token } })).status()).toBe(200);
+      let typed = '';
+      const until = Date.now() + 15_000;
+      let after = 0; // words typed once the message is up
+      while (after < 15 && Date.now() < until) {
+        await page.keyboard.type('word ', { delay: 20 });
+        typed += 'word ';
+        if (await page.locator('#toast').isVisible()) after += 1;
+      }
+      expect(after, 'the failure came while typing').toBe(15);
+      await expect(cv).toBeFocused();
+      await expect(cv).toHaveValue(typed);
+      await expect(page.locator('#emailModal')).toBeHidden();
+      await expect(page.locator('#toastMessage')).toHaveText(what === 'is refused' ? NOT_SENT : NOT_CONFIRMED);
+      expect(sends).toBe(1);
+    });
+  }
+
+  // Send is pressed and the box closed before the answer comes.
+  const closeWhileSending = async (page: Page, address: string, mode: 'lost' | 'down') => {
+    await page.request.post(`/__user-check/resend/${mode}`);
+    await page.route(isRoute, async (route) => {
+      await new Promise((done) => setTimeout(done, 700));
+      await route.continue();
+    }, { times: 1 });
+    // Typing in the field ends an earlier try, so leave it alone when it already has the address.
+    if ((await page.locator('#emailInput').inputValue()) !== address) await page.locator('#emailInput').fill(address);
+    await page.locator('#sendEmailBtn').click();
+    await page.locator('#closeModal').click();
+    await expect(page.locator('#toastMessage')).toHaveText(mode === 'down' ? NOT_SENT : NOT_CONFIRMED);
+    await page.request.post('/__user-check/resend/ok');
+  };
+  const newerScan = async (page: Page) => {
+    await page.locator('#rescanUpdatedBtn').click();
+    await page.locator('#demoScanBtn').click();
+    await expect(page.locator('#exampleNote')).toBeVisible();
+  };
+
+  test('an address the visitor turned down does not come back', async ({ page, guard }) => {
+    guard.allowConsole.push(/status of 500/);
+    await scanPasted(page);
+    await page.locator('#emailReportBtn').click();
+    await closeWhileSending(page, `mistyped.${test.info().project.name}@example.com`, 'lost');
+    await page.locator('#emailReportBtn').click();
+    await page.locator('#emailChangeBtn').click();
+    await expect(page.locator('#toast')).toBeHidden();
+    await page.locator('#cancelModal').click();
+    await page.locator('#emailReportBtn').click();
+    await expect(page.locator('#emailInput')).toHaveValue('');
+    await expect(page.locator('#emailSendError')).toBeHidden();
+  });
+
+  test('a message about a report names the earlier scan once a newer one finishes', async ({ page, guard }) => {
+    guard.allowConsole.push(/status of 500/);
+    const address = `newertry.${test.info().project.name}@example.com`;
+    await scanPasted(page);
+    await page.locator('#emailReportBtn').click();
+    await closeWhileSending(page, address, 'down');
+    await newerScan(page);
+    await expect(page.locator('#toastMessage')).toHaveText('The report from your earlier scan was not sent. To get it, run that scan again.');
+    await expect(page.locator('#toastClose')).toBeVisible();
+    await page.locator('#emailReportBtn').click();
+    await expect(page.locator('#emailInput')).toHaveValue('');
+    await expect(page.locator('#emailSendError')).toBeHidden(); // it is not about this report
+  });
+
+  test('a second try that is refused while the box is closed says so, not only that the first may have gone', async ({ page, guard }) => {
+    guard.allowConsole.push(/status of 500/);
+    const address = `second.${test.info().project.name}@example.com`;
+    await scanPasted(page);
+    await page.request.post('/__user-check/resend/lost');
+    await askForReport(page, address);
+    await expect(page.locator('#emailSendError')).toHaveText(NOT_CONFIRMED);
+    await closeWhileSending(page, address, 'down');
+    await page.locator('#emailReportBtn').click();
+    await expect(page.locator('#emailSendError')).toHaveText(NOT_SENT);
+    await page.locator('#closeModal').click();
+    // The first link still works.
+    await pressConfirm(page, address);
+    await expect(page.locator('#toastMessage')).toHaveText(`Report sent to ${address}!`, { timeout: 20_000 });
+  });
+
+  test('"Email the newest instead" still says why the newest did not go', async ({ page, guard }) => {
+    guard.allowConsole.push(/status of 500/);
+    const address = `why.${test.info().project.name}@example.com`;
+    await scanPasted(page);
+    await askForReport(page, `first.${address}`);
+    await expect(page.locator('#emailWaitText')).toContainText(address);
+    await page.locator('#closeModal').click();
+    await newerScan(page);
+    await page.locator('#emailReportBtn').click();
+    await page.getByRole('button', { name: 'Email the newest instead' }).click();
+    await closeWhileSending(page, address, 'down');
+    await page.locator('#emailReportBtn').click();
+    await page.getByRole('button', { name: 'Email the newest instead' }).click();
+    await expect(page.locator('#emailSendError')).toBeVisible();
+    await expect(page.locator('#emailSendError')).toHaveText(NOT_SENT);
+    await expect(page.locator('#emailInput')).toHaveValue(address);
+  });
+
+  test('a message that arrives above a phone keyboard leaves the field in view', async ({ page, guard }) => {
+    guard.allowConsole.push(/status of 500/);
+    const address = `keys.${test.info().project.name}@example.com`;
+    await page.setViewportSize({ width: 375, height: 667 });
+    await scanPasted(page);
+    await askForReport(page, address);
+    await expect(page.locator('#emailWaitText')).toContainText(address);
+    await page.locator('#closeModal').click();
+    await newerScan(page);
+    await page.locator('#emailReportBtn').click();
+    await page.getByRole('button', { name: 'Email the newest instead' }).click();
+    await page.setViewportSize({ width: 375, height: 300 }); // the keyboard is up
+    await page.locator('#emailInput').pressSequentially('sam');
+    await page.request.post('/__user-check/resend/down');
+    const token = /confirm-email\?t=([^\s"&]+)/.exec((await outboxFor(page, address)).at(-1).text)?.[1] ?? '';
+    await page.request.post('/confirm-email', { form: { t: token } });
+    await expect(page.locator('#toastClose')).toBeVisible({ timeout: 20_000 });
+    await expect(page.locator('#emailInput')).toBeFocused();
+    expect((await coveredInBox(page)).filter((id) => id !== 'closeModal')).toEqual([]);
+    // And when the keyboard comes up after the message.
+    await page.setViewportSize({ width: 375, height: 667 });
+    await expect.poll(() => coveredInBox(page)).toEqual([]);
+    await page.setViewportSize({ width: 375, height: 300 });
+    await expect.poll(async () => (await coveredInBox(page)).filter((id) => id !== 'closeModal')).toEqual([]);
+  });
+
+  for (const mode of ['lost', 'down'] as const) {
+    test(`focus moved to Cancel while a send is ${mode === 'lost' ? 'lost' : 'refused'} stays there`, async ({ page, guard }) => {
+      guard.allowConsole.push(/status of 500/);
+      await scanPasted(page);
+      await page.request.post(`/__user-check/resend/${mode}`);
+      let sends = 0;
+      let release = () => {};
+      const held = new Promise<void>((done) => { release = done; });
+      await page.route(isRoute, async (route) => { sends += 1; await held; await route.continue(); });
+      await askForReport(page, `cancel.${mode}.${test.info().project.name}@example.com`);
+      await expect.poll(() => sends).toBe(1);
+      const cancel = page.locator('#cancelModal');
+      for (let i = 0; i < 8 && !(await cancel.evaluate((el) => el === document.activeElement)); i += 1) await page.keyboard.press('Tab');
+      await expect(cancel).toBeFocused();
+      release();
+      await expect(page.locator('#emailSendError')).toHaveText(mode === 'lost' ? NOT_CONFIRMED : NOT_SENT);
+      await expect(page.locator('#sendEmailBtn')).toBeEnabled();
+      await expect(cancel).toBeFocused();
+      await page.keyboard.press('Space');
+      await expect(page.locator('#emailModal')).toBeHidden();
+      await page.waitForTimeout(500);
+      expect(sends).toBe(1);
+    });
+  }
+
+  test('a report that fails while the box waits puts focus on the reason, not on Send', async ({ page, guard }) => {
+    guard.allowConsole.push(/status of 500/);
+    const address = `waiting.${test.info().project.name}@example.com`;
+    await scanPasted(page);
+    await askForReport(page, address);
+    await expect(page.locator('#emailWaitText')).toContainText(address);
+    await page.request.post('/__user-check/resend/lost');
+    let sends = 0;
+    page.on('request', (r) => { if (isRoute.test(r.url())) sends += 1; });
+    await pressConfirm(page, address);
+    await expect(page.locator('#emailSendError')).toBeFocused();
+    await expect(page.locator('#emailSendError')).toHaveText(NOT_CONFIRMED);
+    await page.keyboard.press('Space');
+    await page.keyboard.press('Enter');
+    await page.waitForTimeout(1000);
+    expect(sends).toBe(1);
+  });
+
+  test('a message that arrives while the box is open covers none of it on a short screen', async ({ page, guard }) => {
+    guard.allowConsole.push(/status of 500/);
+    for (const size of [{ width: 320, height: 568 }, { width: 375, height: 553 }]) {
+      await page.setViewportSize(size);
+      const address = `late.${size.width}.${test.info().project.name}@example.com`;
+      await scanPasted(page);
+      await askForReport(page, address);
+      await expect(page.locator('#emailWaitText')).toContainText(address);
+      await page.locator('#closeModal').click();
+      await page.locator('#rescanUpdatedBtn').click();
+      await page.locator('#demoScanBtn').click();
+      await expect(page.locator('#exampleNote')).toBeVisible();
+      await page.locator('#emailReportBtn').click();
+      await page.getByRole('button', { name: 'Email the newest instead' }).click();
+      await page.request.post('/__user-check/resend/down');
+      await pressConfirm(page, address);
+      await expect(page.locator('#toastClose')).toBeVisible({ timeout: 20_000 });
+      expect(await coveredInBox(page), `covered at ${size.width} x ${size.height}`).toEqual([]);
+      await page.locator('#toastClose').click();
+      const top = async () => (await page.locator('#emailModal .modal').boundingBox())!.y;
+      await expect.poll(top, 'the box takes the space back').toBeLessThan(20);
+      await page.request.post('/__user-check/resend/ok');
+      await page.reload();
+    }
   });
 
   test('email dialog fits above the keyboard, also with page zoom', async ({ page }) => {
@@ -976,7 +1409,7 @@ test.describe('Report: download and email', () => {
     await page.bringToFront();
     await page.evaluate(() => window.dispatchEvent(new Event('focus')));
   }
-  async function askForReport(page: Page, address: string) {
+  async function askAndWait(page: Page, address: string) {
     await page.locator('#emailReportBtn').click();
     await page.locator('#emailInput').fill(address);
     await page.locator('#sendEmailBtn').click();
@@ -988,7 +1421,7 @@ test.describe('Report: download and email', () => {
     await scanPasted(page);
     const shownScore = async () => /\d+%/.exec((await page.locator('#scoreHeadingValue').textContent())!)![0];
     const score = await shownScore();
-    await askForReport(page, address);
+    await askAndWait(page, address);
     await page.locator('#closeModal').click();
     await page.locator('#rescanUpdatedBtn').click();
     await page.locator('#demoScanBtn').click();
@@ -1009,7 +1442,7 @@ test.describe('Report: download and email', () => {
   test('starting on the newest report then cancelling keeps the earlier request', async ({ page }) => {
     const address = `kept.${test.info().project.name}@example.com`;
     await scanPasted(page);
-    await askForReport(page, address);
+    await askAndWait(page, address);
     await page.locator('#closeModal').click();
     await page.locator('#rescanUpdatedBtn').click();
     await page.locator('#demoScanBtn').click();
@@ -1027,7 +1460,7 @@ test.describe('Report: download and email', () => {
   test('"Use a different address" ends the wait, so a mistyped address never gets the report', async ({ page }) => {
     const address = `typo.${test.info().project.name}@example.com`;
     await scanPasted(page);
-    await askForReport(page, address);
+    await askAndWait(page, address);
     await page.locator('#emailChangeBtn').click();
     await page.locator('#cancelModal').click();
     let asked = 0;
@@ -1066,7 +1499,7 @@ test.describe('Report: download and email', () => {
   test('a request from an earlier scan can be cancelled', async ({ page }) => {
     const address = `dropped.${test.info().project.name}@example.com`;
     await scanPasted(page);
-    await askForReport(page, address);
+    await askAndWait(page, address);
     await expect(page.locator('#emailDropBtn')).toBeHidden();
     await page.locator('#closeModal').click();
     await page.locator('#rescanUpdatedBtn').click();
@@ -1087,7 +1520,7 @@ test.describe('Report: download and email', () => {
   test('nothing offers to cancel once the report is being sent', async ({ page }) => {
     const address = `slow.${test.info().project.name}@example.com`;
     await scanPasted(page);
-    await askForReport(page, address);
+    await askAndWait(page, address);
     await page.locator('#closeModal').click();
     await page.locator('#rescanUpdatedBtn').click();
     await page.locator('#demoScanBtn').click();
@@ -1105,14 +1538,262 @@ test.describe('Report: download and email', () => {
     release();
     await expect(page.locator('#toast')).toContainText(`The report from your earlier scan was sent to ${address}.`, { timeout: 20_000 });
     // The buttons are back for the next request.
-    await askForReport(page, address);
+    await askAndWait(page, address);
     await expect(page.locator('#emailChangeBtn')).toBeVisible();
+  });
+
+  test('opening the box while the report is going out cannot send it twice', async ({ page }) => {
+    const address = `once.${test.info().project.name}@example.com`;
+    await scanPasted(page);
+    await askAndWait(page, address);
+    await page.locator('#closeModal').click();
+    let release = () => {};
+    const held = new Promise<void>((done) => { release = done; });
+    const sending = page.waitForRequest('**/api/email-report', { timeout: 20_000 });
+    await page.route('**/api/email-report', async (route) => { await held; await route.continue(); });
+    await confirmNewest(page, address);
+    await sending;
+    await page.locator('#emailReportBtn').click();
+    await expect(page.locator('#emailWaitText')).toContainText('Address confirmed. Sending');
+    await expect(page.locator('#sendEmailBtn')).toBeHidden();
+    release();
+    await expect(page.locator('#toast')).toContainText(`Report sent to ${address}!`, { timeout: 20_000 });
+    await expect(page.locator('#emailModal')).toBeHidden();
+    expect((await outbox(page)).filter((m) => /Your ResumeRadar Report/.test(m.subject))).toHaveLength(1);
+    await page.locator('#emailReportBtn').click();
+    await expect(page.locator('#sendEmailBtn')).toBeVisible(); // and the form is back afterwards
+  });
+
+  // The first link arrives but its answer is lost, and then something else happens
+  // before the link is pressed. The confirm page has promised a report.
+  test('reopening the box while a link is being sent keeps the address, and the report still follows', async ({ page, guard }) => {
+    guard.allowConsole.push(/status of 500/);
+    const address = `reopen.${test.info().project.name}@example.com`;
+    await scanPasted(page);
+    await page.request.post('/__user-check/resend/lost');
+    let release = () => {};
+    const held = new Promise<void>((done) => { release = done; });
+    await page.route('**/api/email-report', async (route) => { await held; await route.continue(); });
+    await page.locator('#emailReportBtn').click();
+    await page.locator('#emailInput').fill(address);
+    await page.locator('#sendEmailBtn').click();
+    await page.locator('#closeModal').click();
+    await page.locator('#emailReportBtn').click();
+    await expect(page.locator('#emailInput')).toHaveValue(address);
+    await expect(page.locator('#emailInput')).toBeFocused(); // not left on the page behind
+    release();
+    await expect(page.locator('#emailSendError')).toContainText("We couldn't confirm the email was sent.");
+    await page.request.post('/__user-check/resend/ok');
+    await confirmNewest(page, address);
+    await expect(page.locator('#toastMessage')).toHaveText(`Report sent to ${address}!`, { timeout: 20_000 });
+  });
+
+  test('pressing Send while the lost link is confirmed sends one report', async ({ page, guard }) => {
+    guard.allowConsole.push(/ERR_CONNECTION_RESET/);
+    const address = `pause.${test.info().project.name}@example.com`;
+    await scanPasted(page);
+    // The first link goes out, but the answer never reaches the page.
+    await page.route('**/api/email-report', async (route) => { await route.fetch(); await route.abort('connectionreset'); }, { times: 1 });
+    await page.locator('#emailReportBtn').click();
+    await page.locator('#emailInput').fill(address);
+    await page.locator('#sendEmailBtn').click();
+    await expect(page.locator('#emailSendError')).toBeVisible();
+    const link = (await outbox(page)).find((m) => m.to.includes(address))!;
+    await page.request.post('/confirm-email', { form: { t: /confirm-email\?t=([^\s"&]+)/.exec(link.text)![1] } });
+    // A slow send, and the visitor comes back to the page while it runs.
+    let posts = 0;
+    await page.route('**/api/email-report', async (route) => {
+      posts += 1;
+      await new Promise((done) => setTimeout(done, 7000)); // longer than one 5-second check
+      await route.continue();
+    });
+    await page.locator('#sendEmailBtn').click();
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await expect(page.locator('#toastMessage')).toHaveText(`Report sent to ${address}!`, { timeout: 20_000 });
+    await page.waitForTimeout(8000); // time for a second one to arrive
+    expect(posts).toBe(1);
+    expect((await outbox(page)).filter((m) => /Your ResumeRadar Report/.test(m.subject))).toHaveLength(1);
+  });
+
+  test('a second try that is refused does not stop the first link from working', async ({ page, guard }) => {
+    guard.allowConsole.push(/status of 500/);
+    const address = `again.${test.info().project.name}@example.com`;
+    await scanPasted(page);
+    await page.request.post('/__user-check/resend/lost');
+    await page.locator('#emailReportBtn').click();
+    await page.locator('#emailInput').fill(address);
+    await page.locator('#sendEmailBtn').click();
+    await expect(page.locator('#emailSendError')).toContainText("We couldn't confirm the email was sent.");
+    await page.request.post('/__user-check/resend/down');
+    await page.locator('#sendEmailBtn').click();
+    await expect(page.locator('#emailSendError')).toContainText("The email wasn't sent.");
+    await page.request.post('/__user-check/resend/ok');
+    await confirmNewest(page, address);
+    await expect(page.locator('#toastMessage')).toHaveText(`Report sent to ${address}!`, { timeout: 20_000 });
+    expect((await outbox(page)).filter((m) => /Your ResumeRadar Report/.test(m.subject))).toHaveLength(1);
+  });
+
+  test('a lost link for the newest report leaves the earlier request working', async ({ page, guard }) => {
+    guard.allowConsole.push(/status of 500/);
+    const address = `both.${test.info().project.name}@example.com`;
+    await scanPasted(page);
+    await askAndWait(page, address);
+    await page.locator('#closeModal').click();
+    await page.locator('#rescanUpdatedBtn').click();
+    await page.locator('#demoScanBtn').click();
+    await expect(page.locator('#exampleNote')).toBeVisible();
+    await page.locator('#emailReportBtn').click();
+    await page.getByRole('button', { name: 'Email the newest instead' }).click();
+    await expect(page.locator('#emailSendError')).toBeHidden();
+    await page.request.post('/__user-check/resend/lost');
+    await page.locator('#emailInput').fill(`other.${address}`);
+    await page.locator('#sendEmailBtn').click();
+    await expect(page.locator('#emailSendError')).toContainText("We couldn't confirm the email was sent.");
+    await page.request.post('/__user-check/resend/ok');
+    await page.locator('#cancelModal').click();
+    await confirmNewest(page, address);
+    await expect(page.locator('#toastMessage')).toHaveText(`The report from your earlier scan was sent to ${address}.`, { timeout: 20_000 });
+    // And the newest one's link works too.
+    await confirmNewest(page, `other.${address}`);
+    await expect(page.locator('#toastMessage')).toHaveText(`Report sent to other.${address}!`, { timeout: 20_000 });
+  });
+
+  // The first link's answer is lost, then a second try gets no answer at all, from the status check either.
+  for (const [when, early] of [['after the connection is back', false], ['before the page has checked again', true]] as const) {
+    test(`a second try while offline does not stop the first link from working, confirmed ${when}`, async ({ page, guard }) => {
+      guard.allowConsole.push(/status of 500|ERR_INTERNET_DISCONNECTED/);
+      const address = `offline.${early}.${test.info().project.name}@example.com`;
+      await scanPasted(page);
+      await page.request.post('/__user-check/resend/lost');
+      await askForReport(page, address);
+      await expect(page.locator('#emailSendError')).toHaveText(NOT_CONFIRMED);
+      await page.request.post('/__user-check/resend/ok');
+      const down = /\/api\/email-report/;
+      let [tries, offline] = [0, true];
+      await page.route(down, (route) => {
+        if (/email-report$/.test(route.request().url())) tries += 1;
+        return offline ? route.abort('internetdisconnected') : route.fallback();
+      });
+      await page.locator('#sendEmailBtn').click();
+      await expect.poll(() => tries).toBe(1);
+      await expect(page.locator('#sendEmailBtn')).toBeEnabled();
+      if (early) await pressConfirm(page, address);
+      const checked = page.waitForResponse(/email-report\/status$/);
+      offline = false;
+      if (!early) {
+        await checked;
+        await pressConfirm(page, address);
+      }
+      await expect(page.locator('#toastMessage')).toHaveText(`Report sent to ${address}!`, { timeout: 20_000 });
+      await page.waitForTimeout(6000); // past the next check
+      expect((await outboxFor(page, address)).map((m) => m.attachments.length)).toEqual([0, 1]);
+    });
+  }
+
+  test('lost links for two scans both still work', async ({ page, guard }) => {
+    guard.allowConsole.push(/status of 500/);
+    const address = `two.${test.info().project.name}@example.com`;
+    await scanPasted(page);
+    await page.request.post('/__user-check/resend/lost');
+    await askForReport(page, address);
+    await expect(page.locator('#emailSendError')).toHaveText(NOT_CONFIRMED);
+    await page.locator('#cancelModal').click();
+    await page.locator('#rescanUpdatedBtn').click();
+    await page.locator('#demoScanBtn').click();
+    await expect(page.locator('#exampleNote')).toBeVisible();
+    await page.locator('#emailReportBtn').click();
+    await page.getByRole('button', { name: 'Email the newest instead' }).click();
+    await page.locator('#emailInput').fill(`other.${address}`);
+    await page.locator('#sendEmailBtn').click();
+    await expect(page.locator('#emailSendError')).toBeVisible();
+    await expect(page.locator('#emailSendError')).toHaveText(NOT_CONFIRMED);
+    await page.request.post('/__user-check/resend/ok');
+    await page.locator('#cancelModal').click();
+    await confirmNewest(page, address);
+    await expect(page.locator('#toastMessage')).toHaveText(`The report from your earlier scan was sent to ${address}.`, { timeout: 20_000 });
+    await confirmNewest(page, `other.${address}`);
+    await expect(page.locator('#toastMessage')).toHaveText(`Report sent to other.${address}!`, { timeout: 20_000 });
+  });
+
+  // A tall phone has room for both, so check the short ones too.
+  test('a message that stays is moved clear of the box when the box opens after it', async ({ page, guard }) => {
+    guard.allowConsole.push(/status of 500/);
+    const address = `under.${test.info().project.name}@example.com`;
+    await scanPasted(page);
+    await askAndWait(page, address);
+    await page.locator('#closeModal').click();
+    await page.locator('#rescanUpdatedBtn').click();
+    await page.locator('#demoScanBtn').click();
+    await expect(page.locator('#exampleNote')).toBeVisible();
+    await page.request.post('/__user-check/resend/down');
+    await confirmNewest(page, address);
+    await expect(page.locator('#toastClose')).toBeVisible({ timeout: 20_000 });
+    for (const size of [{ width: 320, height: 568 }, { width: 375, height: 553 }, page.viewportSize()!]) {
+      await page.setViewportSize(size);
+      await page.locator('#emailReportBtn').click();
+      await expect(page.locator('#emailInput')).toBeFocused();
+      expect(await coveredInBox(page), `covered at ${size.width} x ${size.height}`).toEqual([]);
+      await page.locator('#cancelModal').click();
+    }
+  });
+
+  test('the form for the newest report never opens with an earlier error', async ({ page, guard }) => {
+    guard.allowConsole.push(/status of 500/);
+    const address = `stale.${test.info().project.name}@example.com`;
+    await scanPasted(page);
+    await page.request.post('/__user-check/resend/lost');
+    await page.locator('#emailReportBtn').click();
+    await page.locator('#emailInput').fill(address);
+    await page.locator('#sendEmailBtn').click();
+    await expect(page.locator('#emailSendError')).toBeVisible();
+    await page.locator('#cancelModal').click();
+    await page.locator('#rescanUpdatedBtn').click();
+    await page.locator('#demoScanBtn').click();
+    await expect(page.locator('#exampleNote')).toBeVisible();
+    await page.locator('#emailReportBtn').click();
+    await expect(page.locator('#emailWaitText')).toContainText('about your earlier scan');
+    await page.getByRole('button', { name: 'Email the newest instead' }).click();
+    await expect(page.locator('#emailInput')).toBeVisible();
+    await expect(page.locator('#emailSendError')).toBeHidden();
+  });
+
+  test('an earlier report that fails while the box is open leaves the buttons clear, and the keyboard reaches its close button', async ({ page, guard }) => {
+    guard.allowConsole.push(/status of 500/);
+    const address = `over.${test.info().project.name}@example.com`;
+    await scanPasted(page);
+    await askAndWait(page, address);
+    await page.locator('#closeModal').click();
+    await page.locator('#rescanUpdatedBtn').click();
+    await page.locator('#demoScanBtn').click();
+    await expect(page.locator('#exampleNote')).toBeVisible();
+    await page.locator('#emailReportBtn').click();
+    await page.getByRole('button', { name: 'Email the newest instead' }).click();
+    await page.request.post('/__user-check/resend/down');
+    await confirmNewest(page, address);
+    await expect(page.locator('#toastClose')).toBeVisible({ timeout: 20_000 });
+    const box = async (id: string) => (await page.locator(id).boundingBox())!;
+    const [toast, cancel] = [await box('#toast'), await box('#cancelModal')];
+    expect(toast.y + toast.height).toBeLessThan(cancel.y);
+    await checkPage(page, 'email dialog with an earlier report message');
+    await page.locator('#sendEmailBtn').focus();
+    await page.keyboard.press('Tab');
+    await expect(page.locator('#toastClose')).toBeFocused();
+    await page.keyboard.press('Tab');
+    await expect(page.locator('#closeModal')).toBeFocused();
+    await page.keyboard.press('Shift+Tab');
+    await expect(page.locator('#toastClose')).toBeFocused();
+    await page.keyboard.press('Shift+Tab');
+    await expect(page.locator('#sendEmailBtn')).toBeFocused();
+    await page.locator('#toastClose').focus();
+    await page.keyboard.press('Enter');
+    await expect(page.locator('#toast')).toBeHidden();
+    await expect(page.locator('#emailModal')).toBeVisible();
   });
 
   test('the sent message shows while the form is on screen', async ({ page }) => {
     const address = `form.${test.info().project.name}@example.com`;
     await scanPasted(page);
-    await askForReport(page, address);
+    await askAndWait(page, address);
     await page.locator('#closeModal').click();
     await page.locator('#rescanUpdatedBtn').click();
     await expect(page.locator('#results')).toBeHidden();
@@ -1124,24 +1805,152 @@ test.describe('Report: download and email', () => {
   for (const [how, answer, said] of [
     ['is refused', { status: 429, json: { error: 'Too many requests. Please wait a few minutes and try again.' } }, 'The report from your earlier scan was not sent. Too many requests. Please wait a few minutes and try again.'],
     ['may have gone', null, 'We could not confirm that the report from your earlier scan was sent. Check your inbox before running that scan again.'],
+    ['Resend refuses', 'down', 'The report from your earlier scan was not sent. To get it, run that scan again.'],
+    ['Resend may have sent', 'lost', 'We could not confirm that the report from your earlier scan was sent. Check your inbox before running that scan again.'],
   ] as const) test(`an earlier report that ${how} says so`, async ({ page, guard }) => {
-    guard.allowConsole.push(/status of 429|ERR_FAILED/);
+    guard.allowConsole.push(/status of (429|500)|ERR_FAILED/);
     const address = `failed.${how.length}.${test.info().project.name}@example.com`;
     await scanPasted(page);
-    await askForReport(page, address);
+    await askAndWait(page, address);
     await page.locator('#closeModal').click();
     await page.locator('#rescanUpdatedBtn').click();
     await page.locator('#demoScanBtn').click();
     await expect(page.locator('#exampleNote')).toBeVisible();
-    await page.route('**/api/email-report', (route) => (answer ? route.fulfill(answer) : route.abort()));
+    let sends = 0;
+    page.on('request', (r) => { if (r.url().endsWith('/api/email-report')) sends += 1; });
+    if (typeof answer === 'string') await page.request.post(`/__user-check/resend/${answer}`);
+    else await page.route('**/api/email-report', (route) => (answer ? route.fulfill(answer) : route.abort()));
     await confirmNewest(page, address);
     await expect(page.locator('#toastMessage')).toHaveText(said, { timeout: 20_000 });
+    // It stays until it is closed, because the visitor may still be in their inbox.
+    await page.waitForTimeout(6000); // longer than a passing message, and than one 5-second check
+    await expect(page.locator('#toastMessage')).toBeVisible();
+    expect(sends, 'the page never tries again by itself').toBe(1);
+    await checkPage(page, `earlier report ${how}`);
+    await page.locator('#emailReportBtn').focus();
+    await page.locator('#toastClose').focus();
+    await page.keyboard.press('Enter');
+    await expect(page.locator('#toast')).toBeHidden();
+    await expect(page.locator('#toastLive')).toBeEmpty();
+    await expect(page.locator('#emailReportBtn')).toBeFocused();
+    await page.locator('#copyReportBtn').click();
+    await expect(page.locator('#toast')).toBeVisible();
+    await expect(page.locator('#toastClose')).toBeHidden(); // a passing message has nothing to close
   });
+
+  test('an older confirm link points to the newest email', async ({ page }) => {
+    const address = `older.${test.info().project.name}@example.com`;
+    const send = async () => {
+      await page.locator('#emailInput').fill(address);
+      await page.locator('#sendEmailBtn').click();
+      await expect(page.locator('#emailWaitText')).toContainText(`We've sent a confirmation link to ${address}`);
+    };
+    await scanPasted(page);
+    await page.locator('#emailReportBtn').click();
+    await send();
+    await page.locator('#closeModal').click();
+    await page.locator('#rescanUpdatedBtn').click();
+    await page.locator('#demoScanBtn').click();
+    await expect(page.locator('#exampleNote')).toBeVisible();
+    await page.locator('#emailReportBtn').click();
+    await page.getByRole('button', { name: 'Email the newest instead' }).click();
+    await send();
+
+    const mine = async (subject: RegExp) => (await outbox(page)).filter((m) => m.to.includes(address) && subject.test(m.subject));
+    const links = await mine(/Confirm/);
+    expect(links).toHaveLength(2);
+    const older = await page.context().newPage();
+    await older.goto(`/confirm-email?t=${/confirm-email\?t=([^\s"&]+)/.exec(links[0].text)?.[1]}`);
+    await expect(older.locator('main')).toContainText('If you asked more than once from the same page, use the link in the newest email.');
+    await expect(older.locator('main')).toContainText("if it's still waiting for this link");
+    await checkPage(older, 'confirm page before the press');
+    await older.getByRole('button').click();
+    await expect(older.locator('main')).toContainText('If you asked again from the same page, press the link in the newest email instead.');
+    await checkPage(older, 'confirm page after the press');
+    await older.close();
+    await page.bringToFront();
+    await page.waitForTimeout(6000); // longer than one 5-second check
+    expect(await mine(/Your ResumeRadar Report/), 'the older link sends nothing').toHaveLength(0);
+
+    await confirmNewest(page, address);
+    await expect(page.locator('#toastMessage')).toHaveText(`Report sent to ${address}!`, { timeout: 20_000 });
+    expect(await mine(/Your ResumeRadar Report/)).toHaveLength(1);
+  });
+
+  test('two tabs can each get their own report, and the confirm page does not say otherwise', async ({ page }) => {
+    const address = `tabs.${test.info().project.name}@example.com`;
+    const ask = async (tab: Page) => {
+      await tab.locator('#emailReportBtn').click();
+      await tab.locator('#emailInput').fill(address);
+      await tab.locator('#sendEmailBtn').click();
+      await expect(tab.locator('#emailWaitText')).toContainText(`We've sent a confirmation link to ${address}`);
+    };
+    await scanPasted(page);
+    await ask(page);
+    const second = await page.context().newPage();
+    await second.goto('/');
+    await second.locator('#demoScanBtn').click();
+    await expect(second.locator('#exampleNote')).toBeVisible();
+    await ask(second);
+
+    const mine = async (subject: RegExp) => (await outbox(page)).filter((m) => m.to.includes(address) && subject.test(m.subject));
+    const links = await mine(/Confirm/);
+    expect(links).toHaveLength(2);
+    for (const [i, tab] of [page, second].entries()) {
+      const link = await page.context().newPage();
+      await link.goto(`/confirm-email?t=${/confirm-email\?t=([^\s"&]+)/.exec(links[i].text)?.[1]}`);
+      await expect(link.locator('main')).toContainText('If you asked more than once from the same page');
+      await link.getByRole('button').click();
+      await expect(link.locator('main')).toContainText('If you asked again from the same page');
+      await link.close();
+      await tab.bringToFront();
+      await expect(tab.locator('#toastMessage')).toHaveText(`Report sent to ${address}!`, { timeout: 20_000 });
+      expect(await mine(/Your ResumeRadar Report/)).toHaveLength(i + 1);
+    }
+  });
+
+  // The confirm page can't know whether the scan page is still waiting, so it must not promise a report.
+  for (const [how, giveUp] of [
+    ['the request was cancelled', async (page: Page) => {
+      await page.locator('#closeModal').click();
+      await page.locator('#rescanUpdatedBtn').click();
+      await page.locator('#demoScanBtn').click();
+      await expect(page.locator('#exampleNote')).toBeVisible();
+      await page.locator('#emailReportBtn').click();
+      await page.getByRole('button', { name: 'Cancel request' }).click();
+    }],
+    ['another address was wanted', async (page: Page) => { await page.locator('#emailChangeBtn').click(); }],
+    ['the page was reloaded', async (page: Page) => { await page.reload(); }],
+  ] as [string, (page: Page) => Promise<unknown>][]) {
+    test(`the confirm page promises no report when ${how}`, async ({ page }) => {
+      const address = `gone.${how.replace(/ /g, '-')}.${test.info().project.name}@example.com`;
+      await scanPasted(page);
+      await page.locator('#emailReportBtn').click();
+      await page.locator('#emailInput').fill(address);
+      await page.locator('#sendEmailBtn').click();
+      await expect(page.locator('#emailWaitText')).toContainText(`We've sent a confirmation link to ${address}`);
+      await giveUp(page);
+
+      const mine = async (subject: RegExp) => (await outbox(page)).filter((m) => m.to.includes(address) && subject.test(m.subject));
+      const link = await page.context().newPage();
+      await link.goto(`/confirm-email?t=${/confirm-email\?t=([^\s"&]+)/.exec((await mine(/Confirm/))[0].text)?.[1]}`);
+      await expect(link.locator('main')).toContainText("if it's still waiting for this link");
+      await expect(link.getByRole('button')).toHaveText('Confirm my address');
+      await link.getByRole('button').click();
+      await expect(link.locator('main')).toContainText("If it's still waiting for this link, it will send your report within a few seconds.");
+      await expect(link.locator('main')).toContainText('If no report arrives, ask for it again.');
+      await expect(link.locator('main')).not.toContainText('Your report will');
+      await link.close();
+      await page.bringToFront();
+      await page.waitForTimeout(6000); // longer than one 5-second check
+      expect(await mine(/Your ResumeRadar Report/), 'no report').toHaveLength(0);
+    });
+  }
 
   test('the newest report can be emailed instead of an earlier one', async ({ page }) => {
     const address = `newer.${test.info().project.name}@example.com`;
     await scanPasted(page);
-    await askForReport(page, address);
+    await askAndWait(page, address);
     await page.locator('#closeModal').click();
     await page.locator('#rescanUpdatedBtn').click();
     await page.locator('#demoScanBtn').click();
@@ -1329,12 +2138,94 @@ test.describe('Clear scan history', () => {
 });
 
 test.describe('Was this useful?', () => {
+  test('the bar at the bottom never hides Send comment from the keyboard', async ({ page }) => {
+    await page.setViewportSize({ width: 375, height: 667 });
+    await scanPasted(page);
+    await page.locator('#feedbackNo').focus();
+    await page.keyboard.press('Enter');
+    await expect(page.locator('#feedbackComment')).toBeFocused();
+    // Put the button at the very bottom of the window, behind the bar. The browser
+    // counts it as on screen there, so without scroll padding it would not move it.
+    const send = page.locator('#feedbackSend');
+    await send.evaluate((el) =>
+      window.scrollBy({ top: el.getBoundingClientRect().bottom - window.innerHeight, behavior: 'instant' }),
+    );
+    await page.keyboard.press('Tab');
+    await expect(send).toBeFocused();
+    await expect(page.locator('#stickyCta')).toBeVisible();
+    // How far the button reaches below the top of the bar, once scrolling ends.
+    await expect
+      .poll(async () => {
+        const box = (await send.boundingBox())!;
+        return box.y + box.height - (await page.locator('#stickyCta').boundingBox())!.y;
+      })
+      .toBeLessThanOrEqual(0);
+  });
+
+  for (const outcome of ['empty', 'failed', 'sent'] as const) {
+    test(`small screen: the message is on screen after Send comment (${outcome})`, async ({ page, guard }) => {
+      await page.setViewportSize({ width: 320, height: 568 });
+      if (outcome === 'failed') {
+        guard.allowConsole.push(/status of 503/);
+        await page.route('**/api/feedback', (route) => route.fulfill({ status: 503, body: '{}' }));
+      }
+      await scanPasted(page);
+      // Not every browser holds its place when the form closes, as Chromium does.
+      await page.addStyleTag({ content: '* { overflow-anchor: none !important; }' });
+      await page.locator('#feedbackYes').click();
+      if (outcome !== 'empty') await page.locator('#feedbackComment').fill('Clear and quick.');
+      // Put the button just above the bar, where the message is off the top.
+      const send = page.locator('#feedbackSend');
+      // The bar shows only after the scroll event that follows the click.
+      await expect(page.locator('#stickyCta')).toBeVisible();
+      const barTop = (await page.locator('#stickyCta').boundingBox())!.y;
+      await send.evaluate((el, top) => {
+        el.focus({ preventScroll: true });
+        window.scrollBy({ top: el.getBoundingClientRect().bottom - top, behavior: 'instant' });
+      }, barTop);
+      await page.keyboard.press('Enter');
+      const status = page.locator('#feedbackStatus');
+      await expect(status).toHaveText({ empty: /Write a comment first/, failed: /could not send/, sent: /has been sent/ }[outcome]);
+      // toBeVisible() passes for text scrolled out of view, so check where it is.
+      await expect(status).toBeInViewport({ ratio: 1 });
+      if (outcome === 'empty') await expect(page.locator('#feedbackComment')).toBeInViewport({ ratio: 1 });
+    });
+  }
+
+  test('a slow reply does not move the page once the visitor has scrolled away', async ({ page, guard }) => {
+    guard.allowConsole.push(/status of 503/);
+    await page.setViewportSize({ width: 320, height: 568 });
+    let reply = () => {};
+    const held = new Promise<void>((resolve) => (reply = resolve));
+    await page.route('**/api/feedback', async (route) => {
+      await held;
+      await route.fulfill({ status: 503, body: '{}' });
+    });
+    await scanPasted(page);
+    await page.locator('#feedbackYes').click();
+    await page.locator('#feedbackComment').fill('Clear and quick.');
+    await page.locator('#feedbackSend').click();
+    await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
+    reply();
+    await expect(page.locator('#feedbackStatus')).toHaveText(/could not send/);
+    await page.waitForTimeout(500); // long enough for a smooth scroll to have started
+    expect(await page.evaluate(() => window.scrollY)).toBe(0);
+  });
+
   test('vote yes and send a comment', async ({ page }) => {
     await scanPasted(page);
     await page.locator('#feedbackYes').scrollIntoViewIfNeeded();
     await page.locator('#feedbackYes').click();
     await expect(page.locator('#feedbackForm')).toBeVisible();
-    await page.locator('#feedbackComment').fill('Clear and quick, thanks.');
+    // The note must be seen before typing starts, and read out with the box.
+    const comment = page.locator('#feedbackComment');
+    const note = page.getByText('Please leave out names, contact details and anything from your CV.', { exact: true });
+    await expect(note).toBeVisible();
+    await expect(comment).toHaveAccessibleDescription(/^Please leave out names, contact details/);
+    const noteBox = (await note.boundingBox())!;
+    expect(noteBox.y + noteBox.height).toBeLessThanOrEqual((await comment.boundingBox())!.y);
+    await checkPage(page, 'feedback comment form');
+    await comment.fill('Clear and quick, thanks.');
     const call = page.waitForResponse(isApi('/api/feedback'));
     await page.locator('#feedbackSend').click();
     expect((await call).status()).toBe(200);

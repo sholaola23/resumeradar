@@ -659,6 +659,7 @@ ol.top-missing-list > .top-missing-item::before { content: counter(fix); positio
 .feedback-status.is-error { color: var(--danger); }
 .feedback-form { margin-top: var(--space-16); }
 .feedback-form > label:first-child { display: block; margin-bottom: var(--space-8); font-weight: 600; }
+.feedback-note { margin-bottom: var(--space-8); }
 .feedback-privacy { margin: var(--space-8) 0 var(--space-12); color: var(--gray-600); font-size: var(--text-small); }
 .feedback-consent { margin-bottom: var(--space-16); }
 
@@ -691,6 +692,8 @@ ol.top-missing-list > .top-missing-item::before { content: counter(fix); positio
     align-items: flex-start;
     justify-content: center;
     padding: var(--space-12);
+    /* app.js sets this when a message is already at the top as the box opens. */
+    border-top: var(--toast-room, 0) solid transparent;
     overflow-y: auto;
     background: var(--scrim);
 }
@@ -722,10 +725,18 @@ ol.top-missing-list > .top-missing-item::before { content: counter(fix); positio
 /* ---- Toast and pinned rescan bar ---- */
 .toast { position: fixed; right: var(--space-16); bottom: max(16px, env(safe-area-inset-bottom)); left: var(--space-16); z-index: 1001; display: flex; align-items: center; gap: var(--space-12); padding: var(--space-16) var(--space-24); border-radius: var(--radius-sm); background: var(--ink); box-shadow: var(--shadow); color: var(--paper); font-weight: 600; }
 .toast.toast-error { background: var(--danger); }
+.toast.toast-top { top: max(16px, env(safe-area-inset-top)); bottom: auto; }
+.toast .modal-close:not(:hover) { color: inherit; }
+.toast .modal-close:focus-visible { outline-color: var(--paper); }
 .sticky-cta-bar { position: fixed; right: 0; bottom: 0; left: 0; z-index: 100; padding: var(--space-12) var(--space-16); border-top: 1px solid var(--gray-200); background: var(--paper); }
 .sticky-cta-bar button { width: 100%; }
 @media (min-width: 600px) { .toast { right: var(--space-32); bottom: var(--space-32); left: auto; } }
-@media (min-width: 840px) { .sticky-cta-bar { display: none !important; } }
+/* Keeps a control reached by keyboard clear of the bar. In rem, as the bar grows with the reader's text size. */
+html { scroll-padding-bottom: 5.5rem; }
+@media (min-width: 840px) {
+    html { scroll-padding-bottom: 0; }
+    .sticky-cta-bar { display: none !important; }
+}
 
 /* ---- Role pages ---- */
 .role-guide-title { margin-bottom: var(--space-16); }

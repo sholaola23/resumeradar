@@ -557,12 +557,16 @@ class EveryPlaceTests(unittest.TestCase):
 class ScoreTests(unittest.TestCase):
     JOB = 'Required: Python, Kubernetes and Terraform. You will run our cloud services with a small team.'
 
+    # Enough words to be scanned at all, and none of them a skill the job asks for.
+    REST = ('<w:p><w:r><w:t>Looked after the same customers every week, answered their questions by phone, '
+            'and wrote a short note for the next shift each evening.</w:t></w:r></w:p>')
+
     def scan(self, *body):
         product.limiter.enabled = False
         self.addCleanup(setattr, product.limiter, 'enabled', True)
         with redirect_stdout(io.StringIO()):
             reply = product.app.test_client().post('/api/scan', data={
-                'job_description': self.JOB, 'resume_file': (io.BytesIO(saved(document(*body))), 'cv.docx')})
+                'job_description': self.JOB, 'resume_file': (io.BytesIO(saved(document(*body, self.REST))), 'cv.docx')})
         return reply.status_code, reply.get_json()
 
     def test_skills_in_a_sidebar_count_as_much_as_on_the_page(self):
@@ -574,7 +578,9 @@ class ScoreTests(unittest.TestCase):
             self.assertEqual(sidebar[name], plain[name], name)
 
     def test_a_break_inside_a_skill_changes_nothing(self):
+        self.JOB = 'Required: Python and machine learning. You will run our cloud services with a small team.'
         _, plain = self.scan(para(run('Did machine learning in Python for five years.')))
+        self.assertIn('machine learning', str(plain['matched_keywords']).lower())
         for before, after in (('machine ', 'learning'), ('machine', ' learning')):
             for kind in ('page', 'column'):
                 _, reply = self.scan(para(run('Did ' + before), f'<w:r><w:br w:type="{kind}"/></w:r>',
@@ -600,7 +606,7 @@ class ScoreTests(unittest.TestCase):
 
     def test_a_cv_we_cannot_read_in_full_gets_no_score(self):
         status, reply = self.scan(para(run('Ran Python services')), '<w:altChunk r:id="rId1"/>')
-        self.assertEqual((status, reply), (400, {'error': CANNOT_READ}))
+        self.assertEqual((status, reply), (400, {'error': CANNOT_READ, 'bad_file': True}))
 
 
 def as_read_before(doc):

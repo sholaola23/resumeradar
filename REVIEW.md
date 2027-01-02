@@ -100,7 +100,7 @@ A miss found later becomes a new item in its own small PR, with its source.
 - Style, naming or tidying, and older wording the change didn't touch.
 - "resume" where it is part of an existing page URL, title or the product name.
 - The builder's code still being in the repo (`backend/cv_builder.py`, `cv_*_generator.py`, `bundle_credits.py`, `stripe_utils.py`, `paystack_utils.py`, and the old Stripe and Paystack names in `render.yaml`). It stays switched off, not deleted.
-- The 429 "Daily limit reached" message and the "temporarily unavailable due to high demand" message. These are the limits working.
+- The 429 "Daily limit reached" message and the "free AI allowance for today has been used up" message. These are the limits working.
 - A finding the reviewer can't back with a file and line, a failing input or the exact test that would prove it.
 
 ## How the Claude review workflow runs this checklist

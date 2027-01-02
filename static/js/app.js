@@ -422,6 +422,8 @@ document.addEventListener('DOMContentLoaded', () => {
         resumeFile.value = '';
         fileSelected.style.display = 'none';
         dropZone.style.display = 'block';
+        uploadError.hidden = true; // it was about the file just removed
+        dropZone.focus();
     });
 
     function handleFileSelect(file) {
@@ -434,7 +436,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
         if (!allowedTypes.includes(file.type) && !allowedExtensions.includes(ext)) {
             resumeFile.value = ''; // or the Scan button would still send it
-            showUploadError('Please upload a PDF or DOCX file.');
+            showUploadError("That file isn't a PDF or DOCX. Please choose one of those or paste your CV text.");
             return;
         }
 
@@ -562,7 +564,9 @@ document.addEventListener('DOMContentLoaded', () => {
             if (!response.ok || data.error) {
                 trackEvent('scan_failed');
                 setLoading(false);
-                showError(data.error || 'Something went wrong. Please try again.');
+                const message = data.error || 'Something went wrong. Please try again.';
+                if (data.bad_file) showUploadError(message, removeFileBtn);
+                else showError(message);
                 return;
             }
 
@@ -570,6 +574,7 @@ document.addEventListener('DOMContentLoaded', () => {
             lastJobView = data.job_description_view || [];
             delete data.job_description_view;
             lastScanData = data;
+            ageMissedError();
             lastJobText = jobDescription;
             setExample(isExample);
             document.dispatchEvent(new CustomEvent('rr:new-scan')); // before drawing, which can fail part-way
@@ -982,20 +987,51 @@ Nice to Have
         modalReturnFocus = document.activeElement;
         emailModal.style.display = 'flex';
         fitModalToViewport();
-        if (emailConfirmWait) {
-            // Still waiting for a click on the confirm link: show that, not a blank form.
-            if (emailConfirmWait.scan !== lastScanData) {
-                emailWaitText.textContent = `The report from your earlier scan is waiting for you to confirm ${emailConfirmWait.email}.`;
-                emailChangeBtn.textContent = 'Email the newest instead';
-                emailDropBtn.hidden = false;
-            }
+        clearToast();
+        if (reportsGoingOut) {
+            // A blank form here could send the same report a second time.
             showEmailStep('wait');
+            return;
+        }
+        if (sendEmailBtn.disabled) {
+            // The last press of Send is still being answered: keep its address in the form.
+            showEmailStep('form');
+            emailInput.focus();
+            return;
+        }
+        const wait = emailConfirmWait || unconfirmedWaits[unconfirmedWaits.length - 1];
+        // A second try for the newest report was refused, while the first one's link may still
+        // work: say why it was refused, which the wait's words don't.
+        const refused = wait && wait.unconfirmed && missedSendError && missedSendError.scan === wait.scan
+            && missedSendError.msg !== EMAIL_UNCONFIRMED;
+        if (wait && !refused) {
+            // Still waiting for a click on the confirm link: show that, not a blank form.
+            showWait(wait, wait.scan !== lastScanData);
             return;
         }
         showEmailStep('form');
         emailInput.value = '';
         clearEmailError();
-        emailInput.focus();
+        emailSendError.hidden = true;
+        if (!showMissedError()) emailInput.focus();
+    }
+
+    // A message that stays would cover this box's buttons. Move it to the top, and start the
+    // box below it if the two would still overlap.
+    function clearToast() {
+        const toast = document.getElementById('toast');
+        const dialog = emailModal.querySelector('.modal');
+        emailModal.style.removeProperty('--toast-room');
+        dialog.style.scrollPaddingTop = '';
+        if (toast.style.display !== 'flex' || toastClose.hidden) return;
+        toast.classList.add('toast-top');
+        const message = toast.getBoundingClientRect();
+        const box = dialog.getBoundingClientRect();
+        if (message.bottom <= box.top || message.left >= box.right || message.right <= box.left) return;
+        const room = message.bottom - emailModal.getBoundingClientRect().top;
+        if (emailModal.offsetHeight - room >= 200) emailModal.style.setProperty('--toast-room', `${room}px`);
+        // Above a phone's keyboard there is no space for both: only keep the field clear of it.
+        else dialog.style.scrollPaddingTop = `${message.bottom - box.top}px`;
     }
 
     function showEmailStep(step) {
@@ -1014,17 +1050,23 @@ Nice to Have
     emailChangeBtn.addEventListener('click', () => {
         // "Use a different address": a mistyped address must not get the report, so that wait
         // ends now. "Email the newest instead" (shown with Cancel request) keeps the earlier
-        // request until the newer one replaces it (startConfirmWait). Go by what the button
+        // request until the newer one's link goes out (startConfirmWait). Go by what the button
         // says: another scan can finish while the box is open.
-        if (emailDropBtn.hidden) stopConfirmWait();
+        clearEmailError();
+        emailSendError.hidden = true; // it was about another try
+        const another = emailDropBtn.hidden;
+        if (another) {
+            stopWait(shownWait);
+            dropMissedError();
+        }
         showEmailStep('form');
-        emailInput.focus();
+        if (another || !showMissedError()) emailInput.focus();
     });
 
     // Only for a request from an earlier scan: it may have gone to a mistyped address.
     const emailDropBtn = document.getElementById('emailDropBtn');
     emailDropBtn.addEventListener('click', () => {
-        stopConfirmWait();
+        stopWait(shownWait);
         closeModal();
         showToast('The report from your earlier scan will not be sent.');
     });
@@ -1042,12 +1084,13 @@ Nice to Have
             return;
         }
         if (e.key !== 'Tab') return;
-        const focusable = Array.from(emailModal.querySelectorAll('button, input, a[href]'))
+        // A message that stays until it is closed sits above the box, so its button is included.
+        const focusable = [toastClose, ...emailModal.querySelectorAll('button, input, a[href]')]
             .filter(el => !el.disabled && el.offsetParent !== null);
         if (!focusable.length) return;
         const first = focusable[0];
         const last = focusable[focusable.length - 1];
-        if (!emailModal.contains(document.activeElement)) {
+        if (!focusable.includes(document.activeElement) && !emailModal.contains(document.activeElement)) {
             e.preventDefault();
             first.focus();
         } else if (e.shiftKey && document.activeElement === first) {
@@ -1075,6 +1118,7 @@ Nice to Have
         }
         emailModal.style.setProperty('--modal-top', `${visualViewport.offsetTop}px`);
         emailModal.style.setProperty('--modal-height', `${visualViewport.height}px`);
+        clearToast();
         // The keyboard has just shrunk the dialog: keep the field being typed in on screen.
         if (document.activeElement === emailInput) keepTypingInView();
     }
@@ -1091,6 +1135,7 @@ Nice to Have
 
     // Beside the field, not in the toast: focus stays in the field, so a phone's
     // keyboard stays open and would hide the toast.
+    const EMAIL_INVALID = 'Please provide a valid email address.';
     const emailError = document.getElementById('emailError');
     function showEmailError(msg) {
         emailInput.setAttribute('aria-invalid', 'true');
@@ -1106,7 +1151,98 @@ Nice to Have
         emailInput.removeAttribute('aria-invalid');
         emailError.textContent = '';
     }
-    emailInput.addEventListener('input', clearEmailError);
+    emailInput.addEventListener('input', () => {
+        clearEmailError();
+        emailSendError.hidden = true;
+        // A changed address must not get the report of the last try.
+        stopUnconfirmedWait();
+    });
+    // Checked on leaving the field too. The server has the last word.
+    const looksLikeEmail = (value) => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(value);
+    function checkLeftEmail() {
+        const email = emailInput.value.trim();
+        // Still the active element: only the window lost focus, or Send put focus back.
+        if (!email || looksLikeEmail(email) || document.activeElement === emailInput) return;
+        if (emailModal.style.display !== 'flex' || emailFormStep.hidden) return;
+        emailInput.setAttribute('aria-invalid', 'true');
+        emailError.textContent = EMAIL_INVALID;
+        keepTypingInView();
+    }
+    // The error moves the buttons down, so when a press took focus away, wait for
+    // it to finish: otherwise a press on Cancel would miss.
+    let pressing = false;
+    document.addEventListener('mousedown', () => { pressing = true; }, true);
+    document.addEventListener('mouseup', () => { pressing = false; }, true);
+    emailInput.addEventListener('blur', () => {
+        if (pressing) document.addEventListener('mouseup', () => setTimeout(checkLeftEmail), { once: true });
+        else checkLeftEmail();
+    });
+
+    // Why the email didn't go, above the buttons until the next try or a changed address.
+    const emailSendError = document.getElementById('emailSendError');
+    let missedSendError = null; // { email, msg, earlier, scan, said }: it came while the box was closed
+    function dropMissedError() {
+        // Gone from the page too, or it would contradict what happens next.
+        if (missedSendError && document.getElementById('toastMessage').textContent === missedSendError.said) hideToast();
+        missedSendError = null;
+    }
+    // A new scan has finished, so "try again" or "download" would now be about the wrong report.
+    function ageMissedError() {
+        if (!missedSendError) return;
+        const { earlier, said } = missedSendError;
+        missedSendError = null;
+        const toast = document.getElementById('toast');
+        if (toast.style.display === 'flex' && document.getElementById('toastMessage').textContent === said) showToast(earlier, 'keep');
+    }
+    // Puts it in the form and returns true, if there is one.
+    function showMissedError() {
+        if (!missedSendError) return false;
+        const { email, msg } = missedSendError;
+        dropMissedError();
+        emailInput.value = email;
+        focusSendError(msg);
+        return true;
+    }
+    // On the message, not on Send, or a key pressed at this moment would send again. Not on the
+    // field either: a phone's keyboard would open over the message.
+    function focusSendError(msg) {
+        emailSendError.hidden = false;
+        emailSendError.textContent = msg;
+        emailSendError.focus({ preventScroll: true });
+        // Centred: on a phone the buttons are pinned over the bottom of the box.
+        setTimeout(() => emailSendError.scrollIntoView({ block: 'center' }), 60);
+    }
+    // earlier: what to say instead if another scan has finished by the time it is read.
+    function showSendError(email, msg, earlier) {
+        if (emailModal.style.display !== 'flex') {
+            // Never open the box by itself: the visitor may be typing on the page, and their
+            // next key would press a button. A message that stays says why instead.
+            const said = msg === EMAIL_INVALID ? `The email to ${email} wasn't sent. ${msg}` : msg;
+            missedSendError = { email, msg, earlier, scan: lastScanData, said };
+            showToast(said, 'keep');
+            return;
+        }
+        // Their own press of Send, which had focus. Anything else came by itself.
+        const pressedSend = sendEmailBtn.disabled;
+        // Disabling Send can drop its focus to the page. Anywhere else, the visitor moved it.
+        const movedOn = ![sendEmailBtn, document.body].includes(document.activeElement);
+        if (emailFormStep.hidden) emailInput.value = email;
+        clearEmailError();
+        showEmailStep('form');
+        if (msg === EMAIL_INVALID) {
+            showEmailError(msg);
+            return;
+        }
+        if (!pressedSend) {
+            focusSendError(msg);
+            return;
+        }
+        emailSendError.hidden = false;
+        announce(emailSendError, msg);
+        sendEmailBtn.disabled = false; // it can't take focus while disabled
+        if (!movedOn) sendEmailBtn.focus({ preventScroll: true });
+        setTimeout(() => emailSendError.scrollIntoView({ block: 'center' }), 60);
+    }
 
     // Return in the email field sends, as it would in a form.
     emailInput.addEventListener('keydown', (e) => {
@@ -1120,6 +1256,7 @@ Nice to Have
         emailModal.style.display = 'none';
         emailModal.style.removeProperty('--modal-top');
         emailModal.style.removeProperty('--modal-height');
+        emailModal.style.removeProperty('--toast-room');
         if (modalReturnFocus && document.contains(modalReturnFocus)) modalReturnFocus.focus();
         modalReturnFocus = null;
     }
@@ -1131,82 +1268,155 @@ Nice to Have
     // Every 5 seconds for the first 5 minutes, then every 15, then every 60
     // if the server says to slow down: well inside the status route's limit.
     const CONFIRM_WAIT_MS = 60 * 60 * 1000; // the link's own lifetime
-    let emailConfirmWait = null; // { email, scan, timer, until, started, busy, slow }
+    let emailConfirmWait = null; // { email, scan, timer, until, started, busy, slow, unconfirmed, linkOnly }
+    const unconfirmedWaits = []; // the same, for links that may not have gone out: one per scan, newest last
+    let shownWait = null; // the one the box shows
+    let reportsGoingOut = 0; // confirmed, and the email is being sent
 
     function confirmPollDelay(wait) {
         if (wait.slow) return 60000;
         return Date.now() - wait.started < 5 * 60 * 1000 ? 5000 : 15000;
     }
 
-    function stopConfirmWait() {
-        if (emailConfirmWait && emailConfirmWait.timer) clearTimeout(emailConfirmWait.timer);
-        emailConfirmWait = null;
+    function stopWait(wait) {
+        if (!wait) return;
+        clearTimeout(wait.timer);
+        if (wait === emailConfirmWait) emailConfirmWait = null;
+        if (unconfirmedWaits.includes(wait)) unconfirmedWaits.splice(unconfirmedWaits.indexOf(wait), 1);
     }
 
-    function startConfirmWait(email, scan) {
-        stopConfirmWait();
-        const now = Date.now();
-        emailConfirmWait = { email, scan, timer: null, until: now + CONFIRM_WAIT_MS, started: now, busy: false, slow: false };
-        emailWaitText.textContent = `We've sent a confirmation link to ${email}. Check your inbox (and spam folder).`;
-        emailChangeBtn.textContent = 'Use a different address';
-        emailDropBtn.hidden = true;
+    // earlier: asked for from a scan that is no longer the newest.
+    function showWait(wait, earlier = false) {
+        shownWait = wait;
+        emailWaitText.textContent = wait.unconfirmed
+            ? `We couldn't confirm the email to ${wait.email}${earlier ? ' about your earlier scan' : ''} was sent. Check your inbox and spam folder for a confirmation link.`
+            : earlier ? `The report from your earlier scan is waiting for you to confirm ${wait.email}.`
+            : `We've sent a confirmation link to ${wait.email}. Check your inbox (and spam folder).`;
+        emailChangeBtn.textContent = earlier ? 'Email the newest instead' : 'Use a different address';
+        emailDropBtn.hidden = !earlier;
         emailWaitActions.hidden = false;
         showEmailStep('wait');
-        scheduleConfirmCheck();
     }
 
-    function scheduleConfirmCheck() {
-        const wait = emailConfirmWait;
-        if (!wait) return;
+    function newWait(email, scan, unconfirmed) {
+        const now = Date.now();
+        return { email, scan, timer: null, until: now + CONFIRM_WAIT_MS, started: now, busy: false, slow: false, unconfirmed, linkOnly: !unconfirmed };
+    }
+
+    // The link went out. This request replaces any other.
+    function startConfirmWait(email, scan) {
+        stopWait(emailConfirmWait);
+        [...unconfirmedWaits].forEach(stopWait);
+        emailConfirmWait = newWait(email, scan, false);
+        showWait(emailConfirmWait);
+        scheduleConfirmCheck(emailConfirmWait);
+    }
+
+    // We don't know if the link went out. The form stays up with its message, and if
+    // the link did arrive and is pressed, the report still follows. Requests from
+    // earlier scans carry on beside it.
+    // linkOnly: the lost email can only have been the link, not the report itself.
+    function startUnconfirmedWait(email, scan, linkOnly) {
+        stopWait(unconfirmedWaits.find(wait => wait.scan === scan));
+        const wait = newWait(email, scan, true);
+        wait.linkOnly = linkOnly;
+        unconfirmedWaits.push(wait);
+        scheduleConfirmCheck(wait);
+    }
+
+    // Ends the newest report's, and returns it. An earlier scan's is for another report,
+    // and is still wanted.
+    function stopUnconfirmedWait() {
+        const wait = unconfirmedWaits.find(each => each.scan === lastScanData);
+        if (!wait) return null;
+        stopWait(wait);
+        return wait;
+    }
+
+    function scheduleConfirmCheck(wait) {
         wait.timer = setTimeout(() => checkConfirmed(wait), confirmPollDelay(wait));
     }
 
-    async function checkConfirmed(wait) {
-        if (wait !== emailConfirmWait || wait.busy) return;
-        // A new scan doesn't end the wait: the report that was asked for is still sent.
-        if (Date.now() > wait.until) {
-            stopConfirmWait();
-            if (emailModal.style.display === 'flex') showEmailStep('form');
-            return;
-        }
-        wait.busy = true;
-        let confirmed = false;
+    // Has this address confirmed it wants this scan's report? null if we couldn't find out.
+    // reportSent: this scan's report has been emailed, or may have been.
+    async function askConfirmed(email, scan) {
         try {
             const response = await fetch('/api/email-report/status', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ email: wait.email, scan_data: ResumeRadarScan.reportPayload(wait.scan) }),
+                body: JSON.stringify({ email, scan_data: ResumeRadarScan.reportPayload(scan) }),
             });
-            if (response.ok) confirmed = (await response.json()).confirmed === true;
-            wait.slow = response.status === 429;
+            const result = response.ok ? await response.json() : null;
+            return { confirmed: result && result.confirmed === true, reportSent: Boolean(result && result.report_sent), slow: response.status === 429 };
         } catch (err) {
-            // Network blip: try again on the next tick.
-        } finally {
-            wait.busy = false;
+            return { confirmed: null, reportSent: false, slow: false }; // network blip
         }
-        if (wait !== emailConfirmWait) return;
+    }
+
+    const isWaiting = (wait) => wait === emailConfirmWait || unconfirmedWaits.includes(wait);
+    async function checkConfirmed(wait) {
+        if (!isWaiting(wait) || wait.busy) return;
+        // A new scan doesn't end the wait: the report that was asked for is still sent.
+        if (Date.now() > wait.until) {
+            stopWait(wait);
+            if (emailModal.style.display === 'flex' && wait === shownWait) showEmailStep('form');
+            return;
+        }
+        wait.busy = true;
+        const { confirmed, reportSent, slow } = await askConfirmed(wait.email, wait.scan);
+        wait.slow = slow;
+        wait.busy = false;
+        if (!isWaiting(wait)) return;
+        // The server emails a report only to a confirmed address, so whatever was lost was the link.
+        if (confirmed === false) wait.linkOnly = true;
         if (confirmed) {
-            stopConfirmWait();
+            stopWait(wait);
+            if (!wait.linkOnly && reportSent) {
+                // The lost email may have been the report: don't send it twice.
+                const shown = emailModal.style.display === 'flex' && wait === shownWait && !emailWaitStep.hidden;
+                if (wait.scan !== lastScanData) {
+                    if (shown) closeModal();
+                    showToast(EARLIER_UNCONFIRMED, 'keep');
+                } else if (shown || emailModal.style.display !== 'flex') {
+                    showSendError(wait.email, EMAIL_UNCONFIRMED, EARLIER_UNCONFIRMED);
+                }
+                return;
+            }
+            if (wait.unconfirmed && wait.scan === lastScanData && emailModal.style.display === 'flex') showEmailStep('wait');
             emailWaitText.textContent = `Address confirmed. Sending your report to ${wait.email}...`;
             // Too late to cancel or change the address, so don't offer it.
             if (emailWaitActions.contains(document.activeElement)) emailWaitText.focus();
             emailWaitActions.hidden = true;
-            await sendReportEmail(wait.email, wait.scan);
+            reportsGoingOut += 1;
+            try {
+                await sendReportEmail(wait.email, wait.scan, true);
+            } finally {
+                reportsGoingOut -= 1;
+            }
+            // The box was showing another request: put that back.
+            if (!reportsGoingOut && !emailWaitStep.hidden && isWaiting(shownWait)) showWait(shownWait, shownWait.scan !== lastScanData);
         } else {
-            scheduleConfirmCheck();
+            scheduleConfirmCheck(wait);
         }
     }
 
     // Coming back from the inbox: check straight away rather than on the next tick.
     function checkConfirmedNow() {
-        if (!emailConfirmWait || emailConfirmWait.busy || document.visibilityState !== 'visible') return;
-        clearTimeout(emailConfirmWait.timer);
-        checkConfirmed(emailConfirmWait);
+        if (document.visibilityState !== 'visible') return;
+        [emailConfirmWait, ...unconfirmedWaits].forEach(wait => {
+            if (!wait || wait.busy) return;
+            clearTimeout(wait.timer);
+            checkConfirmed(wait);
+        });
     }
     document.addEventListener('visibilitychange', checkConfirmedNow);
     window.addEventListener('focus', checkConfirmedNow);
 
-    async function sendReportEmail(email, scan) {
+    const EMAIL_UNCONFIRMED = "We couldn't confirm the email was sent. Check your inbox and spam folder before trying again.";
+    const EARLIER_UNCONFIRMED = 'We could not confirm that the report from your earlier scan was sent. Check your inbox before running that scan again.';
+    // Returns true when the email surely wasn't sent.
+    // confirmed: what askConfirmed said just before. If false, this email can only be the confirm link.
+    async function sendReportEmail(email, scan, confirmed) {
         const response = await fetch('/api/email-report', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
@@ -1222,7 +1432,8 @@ Nice to Have
         // An earlier scan's report can finish while the box is being used for the newest one.
         const earlier = scan !== lastScanData;
         const boxIsOurs = !earlier || (!emailWaitStep.hidden && !emailConfirmWait);
-        if (response && response.ok && !result.error) {
+        if (response && response.ok && result.success) {
+            if (!earlier) missedSendError = null;
             if (boxIsOurs) {
                 if (emailModal.style.display === 'flex') closeModal();
                 showEmailStep('form');
@@ -1231,11 +1442,13 @@ Nice to Have
             return;
         }
 
-        // No reply, or one from a sending fault: the report may still have gone.
-        const maybeSent = !response || response.status === 500 || !result.error;
-        const message = !earlier ? result.error || 'Failed to send email. Please try again.'
-            : maybeSent ? 'We could not confirm that the report from your earlier scan was sent. Check your inbox before running that scan again.'
-            : `The report from your earlier scan was not sent. ${result.error}`;
+        // No answer, or one that isn't ours (a gateway's error page): it may have gone.
+        const unconfirmed = result.unconfirmed || (!result.error && (!response || response.ok || response.status >= 500));
+        const message = result.error || (unconfirmed
+            ? EMAIL_UNCONFIRMED
+            : "The email wasn't sent. Please try again in a few minutes, or download your report instead.");
+        const earlierMessage = unconfirmed ? EARLIER_UNCONFIRMED
+            : `The report from your earlier scan was not sent. ${response.status < 500 && result.error ? result.error : 'To get it, run that scan again.'}`;
         // If the API isn't configured, fall back to mailto
         if (message.includes('not configured')) {
             showToast('Email service not set up yet. Opening email client...', true);
@@ -1247,19 +1460,34 @@ Nice to Have
             closeModal();
             return;
         }
-        if (boxIsOurs && !emailWaitStep.hidden) showEmailStep('form');
-        showToast(message, true);
+        if (earlier) {
+            // Send in the box would send the newest report, so this can't go beside it. A
+            // sending fault's own advice (try again, download) is about the newest one too.
+            if (boxIsOurs) {
+                if (emailModal.style.display === 'flex') closeModal();
+                showEmailStep('form');
+            }
+            showToast(earlierMessage, 'keep');
+        } else {
+            showSendError(email, message, earlierMessage);
+        }
+        // Not after a lost report: that may have gone, and the message says to check the inbox.
+        if (unconfirmed && confirmed !== true && emailInput.value.trim() === email) startUnconfirmedWait(email, scan, confirmed === false);
+        return !unconfirmed;
     }
 
     sendEmailBtn.addEventListener('click', async () => {
         const email = emailInput.value.trim();
 
-        if (!email || !email.includes('@')) {
-            showEmailError('Please provide a valid email address.');
+        if (!looksLikeEmail(email)) {
+            showEmailError(EMAIL_INVALID);
             return;
         }
 
         if (!lastScanData) return;
+        dropMissedError();
+        // Paused while this try runs, so the report can't be sent twice.
+        const paused = stopUnconfirmedWait();
 
         // Show loading state
         const sendText = sendEmailBtn.querySelector('.send-text');
@@ -1268,9 +1496,14 @@ Nice to Have
         sendLoading.style.display = 'inline';
         sendEmailBtn.disabled = true;
         clearEmailError();
+        emailSendError.hidden = true;
 
         try {
-            await sendReportEmail(email, lastScanData);
+            const scan = lastScanData;
+            const { confirmed } = await askConfirmed(email, scan);
+            const refused = await sendReportEmail(email, scan, confirmed);
+            // Nothing went out this time, but the last try's link may still arrive.
+            if (refused && paused && confirmed !== true && emailInput.value.trim() === paused.email) startUnconfirmedWait(paused.email, scan, paused.linkOnly);
         } finally {
             sendText.style.display = 'inline';
             sendLoading.style.display = 'none';
@@ -1324,11 +1557,12 @@ Nice to Have
     // ============================================================
     // TOAST NOTIFICATION
     // ============================================================
-    // kind: false (it worked), true (it failed) or 'progress' (still working: no tick, and
-    // it stays until the result's own message replaces it).
+    // kind: false (it worked), true (it failed), 'keep' (it failed, and the message stays until
+    // it is closed: the visitor may be in their inbox) or 'progress' (still working: no tick,
+    // and it stays until the result's own message replaces it).
     let toastTimer = null;
     function showToast(message, kind = false) {
-        const isError = kind === true;
+        const isError = kind === true || kind === 'keep';
         const toast = document.getElementById('toast');
         const toastMessage = document.getElementById('toastMessage');
         const toastIcon = toast.querySelector('.toast-icon');
@@ -1340,16 +1574,32 @@ Nice to Have
         toast.style.display = 'flex';
         announce(document.getElementById('toastLive'), message);
 
+        toastClose.hidden = kind !== 'keep';
+        if (emailModal.style.display === 'flex') {
+            clearToast();
+            if (document.activeElement === emailInput) keepTypingInView();
+        }
+
         clearTimeout(toastTimer); // or the last message's timer would hide this one early
-        if (kind === 'progress') return;
+        if (kind === 'progress' || kind === 'keep') return;
         // Auto-hide after 3 seconds
-        toastTimer = setTimeout(() => {
-            toast.style.display = 'none';
-            // Don't leave the message (which can hold an email address) in the page.
-            const live = document.getElementById('toastLive');
-            if (live && live.textContent === message) live.textContent = '';
-        }, 3000);
+        toastTimer = setTimeout(hideToast, 3000);
     }
+    function hideToast() {
+        document.getElementById('toast').style.display = 'none';
+        if (emailModal.style.display === 'flex') clearToast(); // the box takes the space back
+        // Don't leave the message (which can hold an email address) in the page.
+        const live = document.getElementById('toastLive');
+        if (live && live.textContent === document.getElementById('toastMessage').textContent) live.textContent = '';
+    }
+    const toastClose = document.getElementById('toastClose');
+    let toastReturnFocus = null;
+    toastClose.addEventListener('focus', (e) => { toastReturnFocus = e.relatedTarget; });
+    toastClose.addEventListener('click', () => {
+        hideToast();
+        if (toastReturnFocus && document.contains(toastReturnFocus)) toastReturnFocus.focus();
+        toastReturnFocus = null;
+    });
 
     // ============================================================
     // RENDER RESULTS
@@ -2510,7 +2760,10 @@ Nice to Have
         errorMessage.style.display = 'none';
         uploadError.hidden = false;
         announce(uploadError, msg);
-        if (focusEl) focusEl.focus();
+        if (!focusEl) return;
+        // An instant scroll first, as in showError.
+        uploadError.scrollIntoView({ block: 'center', behavior: 'instant' });
+        focusEl.focus({ preventScroll: true });
     }
 
     function hideError() {
